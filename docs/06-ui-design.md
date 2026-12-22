@@ -52,6 +52,10 @@ Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, De
   - Nurse tabs: General → Vitals → Note → Send to the doctor.
   - Lab tabs: General (tests ordered, fasting, note from the doctor) → Sample (label, tube, taken / not fasting) →
     Results (high/low marked by themselves) → Check and send (in-charge approves; technicians send for approval).
+  - Scan room tabs: General (scan ordered, urgent, doctor's question, safety) → Prepare (tick list, machine) → Images
+    (arrive from the machine; retake) → Send to the radiologist (who, how soon).
+  - Radiologist tabs: General (doctor's question, earlier scans) → Images (zoom, brightness, measure, compare old) →
+    Report (template, what I see, conclusion) → Sign and send (tell the doctor now for an important finding).
   - Receptionist tabs: General → Problem → Check → Send to the doctor. What reception writes shows on the doctor's
     General tab as "From reception" before the patient walks in.
   - **General** = everything basic on one page: phone and address, flags (diabetic, allergies), today's BP/sugar/pulse/
