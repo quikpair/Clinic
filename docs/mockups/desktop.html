@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClinicFlow desktop — mock-up</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Atkinson+Hyperlegible+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --base:#F4F6F5; --panel:#FFFFFF; --rail:#1B2430; --ink:#1B2430; --muted:#5D6B74; --line:#DCE2E0;
+  --blue:#1767A8; --blue-soft:#E4EEF7; --haldi:#E3A21A; --haldi-soft:#FBF1DA;
+  --ok:#2E7D57; --ok-soft:#E2F1E8; --bad:#B93D2A; --bad-soft:#F7E3DF;
+  --font:"Atkinson Hyperlegible",system-ui,sans-serif; --mono:"Atkinson Hyperlegible Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#C9D1CE;font:14px/1.45 var(--font);color:var(--ink);padding:24px}
+.switch{display:flex;gap:8px;margin:0 auto 14px;max-width:1360px}
+.switch button{font:inherit;padding:6px 14px;border-radius:6px;border:1px solid #9AA7A3;background:#E9EEEC;cursor:pointer}
+.switch button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.window{max-width:1360px;min-width:1240px;margin:0 auto;height:820px;background:var(--base);border-radius:10px;overflow:hidden;
+  box-shadow:0 30px 60px -20px rgba(20,35,40,.45);display:grid;grid-template-rows:34px 28px 1fr 26px}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+/* title + menu */
+.titlebar{display:flex;align-items:center;gap:8px;padding:0 12px;background:#E6EBE9;border-bottom:1px solid var(--line)}
+.dots span{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
+.dots span:nth-child(1){background:#EE6A5F}.dots span:nth-child(2){background:#F5BE4F}.dots span:nth-child(3){background:#62C554}
+.titlebar .t{flex:1;text-align:center;color:var(--muted);font-size:13px}
+.search{width:300px;height:24px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--muted);
+  font-size:12px;display:flex;align-items:center;padding:0 8px;justify-content:space-between}
+kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 4px;background:#F4F6F5;color:var(--muted)}
+.menubar{display:flex;gap:2px;padding:0 8px;background:#EEF2F0;border-bottom:1px solid var(--line);font-size:13px}
+.menubar span{padding:4px 10px;border-radius:4px}
+.menubar span:hover{background:#DDE4E1}
+
+/* body */
+.body{display:grid;grid-template-columns:64px 1fr;min-height:0}
+.rail{background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:6px}
+.rail button{width:48px;height:48px;border:0;border-radius:8px;background:transparent;color:#AFC0C8;font:11px var(--font);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer}
+.rail button svg{width:20px;height:20px}
+.rail button[aria-current=true]{background:#2C3A47;color:#fff}
+.rail button.off{opacity:.35;cursor:not-allowed}
+.rail .sp{flex:1}
+.work{display:grid;grid-template-rows:36px 1fr;min-width:0;min-height:0}
+.tabs{display:flex;align-items:flex-end;gap:2px;padding:0 8px;background:#E6EBE9;border-bottom:1px solid var(--line)}
+.tab{height:30px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:6px 6px 0 0;font-size:13px;color:var(--muted);cursor:default}
+.tab[aria-selected=true]{background:var(--base);color:var(--ink);font-weight:700;box-shadow:0 -2px 0 var(--blue) inset}
+.tab .x{color:#9AA7A3}
+
+.view{display:none;min-height:0}
+.view.on{display:grid}
+#clinic{grid-template-columns:300px 1fr 300px;min-height:0}
+.pane{min-height:0;overflow:auto;border-right:1px solid var(--line)}
+.pane:last-child{border-right:0}
+.phead{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 8px}
+.phead h2{font-size:15px;margin:0}
+.btn{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;color:var(--ink)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
+
+/* now calling — the one bold element */
+.now{margin:0 14px 12px;background:var(--ink);color:#fff;border-radius:10px;padding:14px 16px;display:grid;grid-template-columns:auto 1fr;gap:4px 16px;align-items:center}
+.now .tok{grid-row:span 2;font:600 54px/1 var(--mono);color:var(--haldi);letter-spacing:-1px}
+.now .who{font-size:17px;font-weight:700}
+.now .room{color:#B6C4CB;font-size:13px}
+.now .acts{grid-column:1/-1;display:flex;gap:8px;margin-top:10px}
+.now .acts button{flex:1;font:inherit;font-size:13px;border-radius:6px;padding:6px;border:1px solid #3B4C5A;background:#24323F;color:#fff;cursor:pointer}
+.now .acts button.next{background:var(--haldi);border-color:var(--haldi);color:var(--ink);font-weight:700}
+
+.q{list-style:none;margin:0;padding:0 8px 12px}
+.q li{display:grid;grid-template-columns:52px 1fr auto;gap:8px;align-items:center;padding:8px 6px;border-radius:6px;cursor:pointer}
+.q li:hover{background:#E9EEEC}
+.q li[aria-selected=true]{background:var(--blue-soft)}
+.q .n{font:600 15px var(--mono)}
+.q .nm{font-weight:700}
+.q .sub{font-size:12px;color:var(--muted)}
+.pill{font-size:11px;padding:2px 8px;border-radius:10px;white-space:nowrap}
+.pill.wait{background:var(--haldi-soft);color:#7A5306}
+.pill.in{background:var(--blue-soft);color:var(--blue)}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.grouplabel{font-size:12px;color:var(--muted);padding:10px 14px 4px}
+
+/* day schedule */
+.daybar{display:flex;align-items:center;gap:8px;padding:12px 14px 8px}
+.daybar h2{font-size:15px;margin:0 8px 0 0}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg span{padding:4px 10px;font-size:13px;background:#fff}
+.seg span.on{background:var(--ink);color:#fff}
+.sched{display:grid;grid-template-columns:56px repeat(3,1fr);margin:0 14px 14px;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.sched .hd{padding:8px;border-bottom:1px solid var(--line);font-weight:700;font-size:13px}
+.sched .hd small{display:block;font-weight:400;color:var(--muted)}
+.col{position:relative;border-left:1px solid var(--line);height:600px;background:repeating-linear-gradient(#fff 0 59px,#EEF2F0 59px 60px)}
+.times{height:600px;position:relative}
+.times span{position:absolute;right:8px;font:12px var(--mono);color:var(--muted);transform:translateY(-7px)}
+.ap{position:absolute;left:6px;right:6px;border-radius:6px;padding:4px 8px;font-size:12px;border-left:4px solid;overflow:hidden}
+.ap b{display:block;font-size:13px}
+.ap.ok{background:var(--ok-soft);border-color:var(--ok)}
+.ap.wait{background:var(--haldi-soft);border-color:var(--haldi)}
+.ap.book{background:var(--blue-soft);border-color:var(--blue)}
+.ap.bad{background:var(--bad-soft);border-color:var(--bad);text-decoration:line-through;color:#7d2d20}
+.ap .src{float:right;color:var(--muted);font-size:11px}
+.nowline{position:absolute;left:0;right:0;height:2px;background:var(--bad)}
+
+/* inspector */
+.card{margin:0 14px 12px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px}
+.pt{display:flex;gap:12px;align-items:center}
+.av{width:44px;height:44px;border-radius:50%;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:700}
+.pt h3{margin:0;font-size:16px}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:4px 8px;font-size:13px;margin-top:10px}
+.kv dt{color:var(--muted)}.kv dd{margin:0}
+.card h4{margin:0 0 8px;font-size:13px}
+.vis{font-size:13px;border-top:1px solid var(--line);padding:6px 0}
+.vis:first-of-type{border-top:0}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 14px}
+
+/* status bar */
+.status{display:flex;align-items:center;background:#E6EBE9;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.status > *{padding:0 12px;border-right:1px solid var(--line);height:100%;display:flex;align-items:center;gap:6px}
+.status .sync{cursor:pointer;color:var(--ink);font-weight:700}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.status.offline .dot{background:var(--haldi)}
+.status .fill{flex:1;border-right:0}
+.offline-banner{display:none}
+
+/* super admin */
+#admin{grid-template-columns:240px 1fr;min-height:0}
+.list{background:#fff}
+.list .item{padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.list .item[aria-selected=true]{background:var(--blue-soft)}
+.list .item small{display:block;color:var(--muted)}
+.adm{overflow:auto;padding:16px 22px}
+.adm h2{margin:0 0 2px;font-size:20px}
+.adm .lead{color:var(--muted);margin:0 0 16px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.box{background:#fff;border:1px solid var(--line);border-radius:8px;padding:14px}
+.box h3{margin:0 0 4px;font-size:15px}
+.box p.h{margin:0 0 10px;color:var(--muted);font-size:13px}
+.mod{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px solid #EEF2F0}
+.mod small{display:block;color:var(--muted);font-size:12px}
+.tg{width:36px;height:20px;border-radius:10px;background:#C5CFCB;position:relative;border:0;cursor:pointer;flex:none}
+.tg::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.tg[aria-checked=true]{background:var(--ok)}
+.tg[aria-checked=true]::after{left:18px}
+.tg[disabled]{opacity:.5;cursor:not-allowed}
+.sa{display:grid;grid-template-columns:22px 1fr 150px auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #EEF2F0}
+.grip{color:#9AA7A3;cursor:grab;text-align:center}
+.bar{height:8px;background:#E4E9E7;border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--blue)}
+.bar.hot i{background:var(--haldi)}
+.bar.full i{background:var(--bad)}
+.sa small{color:var(--muted);font-size:12px}
+.radio{display:grid;gap:6px}
+.radio label{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:6px;padding:8px 10px;cursor:pointer}
+.radio label:has(input:checked){border-color:var(--blue);background:var(--blue-soft)}
+.radio small{display:block;color:var(--muted)}
+.rule{font-size:12px;color:var(--muted);margin-top:10px;background:#F4F6F5;border-radius:6px;padding:8px 10px}
+@media (prefers-reduced-motion:reduce){.tg::after{transition:none}}
+</style>
+</head>
+<body>
+<div class="switch" role="group" aria-label="Mock-up screen">
+  <button aria-pressed="true" data-v="clinic">Clinic app — reception</button>
+  <button aria-pressed="false" data-v="admin">Super admin — tenant</button>
+</div>
+
+<div class="window">
+  <div class="titlebar">
+    <div class="dots"><span></span><span></span><span></span></div>
+    <div class="t" id="wtitle">ClinicFlow — Al Shifa Clinic, Perinthalmanna</div>
+    <div class="search">Search patients, bills, commands <kbd>Ctrl K</kbd></div>
+  </div>
+  <nav class="menubar" aria-label="Menu" id="menubar">
+    <span>File</span><span>Edit</span><span>View</span><span>Patients</span><span>Booking</span><span>Queue</span><span>Billing</span><span>Window</span><span>Help</span>
+  </nav>
+
+  <div class="body">
+    <nav class="rail" aria-label="Modules">
+      <button aria-current="true" title="Today"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Today</button>
+      <button title="Booking"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Booking</button>
+      <button title="Patients"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Patients</button>
+      <button title="Doctor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3v6a6 6 0 0 0 12 0V3M12 15v3a3 3 0 0 0 6 0v-2"/><circle cx="18" cy="14" r="2"/></svg>Doctor</button>
+      <button title="Billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Billing</button>
+      <button class="off" title="Pharmacy — not in this clinic's plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/></svg>Pharmacy</button>
+      <div class="sp"></div>
+      <button title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</button>
+    </nav>
+
+    <div class="work">
+      <div class="tabs" role="tablist" id="tabs">
+        <div class="tab" role="tab" aria-selected="true">Today's queue</div>
+        <div class="tab" role="tab" aria-selected="false">Fathima K. <span class="x">×</span></div>
+        <div class="tab" role="tab" aria-selected="false">Bill INV/26-27/S1/0042 <span class="x">×</span></div>
+      </div>
+
+      <!-- CLINIC VIEW -->
+      <section class="view on" id="clinic" aria-label="Today's queue">
+        <div class="pane">
+          <div class="now" aria-live="polite">
+            <div class="tok" id="tok">A-14</div>
+            <div class="who" id="who">Muhammed Rafi, 34</div>
+            <div class="room">Dr. Anu Mathew, Room 2</div>
+            <div class="acts"><button>Call again</button><button class="next" id="nextBtn">Call next <kbd style="background:transparent;border-color:#7a5a10;color:#1B2430">F9</kbd></button></div>
+          </div>
+          <div class="phead"><h2>Waiting (6)</h2><button class="btn primary">New walk-in <kbd style="background:transparent;border-color:#5f8fbd;color:#fff">F2</kbd></button></div>
+          <ul class="q" id="queue" role="listbox" aria-label="Waiting patients">
+            <li role="option" aria-selected="true"><span class="n">A-15</span><span><span class="nm">Fathima K.</span><span class="sub"> 52 · Dr. Anu · booked 10:30</span></span><span class="pill wait">12 min</span></li>
+            <li role="option"><span class="n">A-16</span><span><span class="nm">Sreejith P.</span><span class="sub"> 41 · Dr. Anu · walk-in</span></span><span class="pill wait">8 min</span></li>
+            <li role="option"><span class="n">B-07</span><span><span class="nm">Ayesha Nasrin</span><span class="sub"> 6 · Dr. Hari · WhatsApp</span></span><span class="pill in">Vitals</span></li>
+            <li role="option"><span class="n">B-08</span><span><span class="nm">Joseph Varghese</span><span class="sub"> 67 · Dr. Hari · link</span></span><span class="pill wait">4 min</span></li>
+            <li role="option"><span class="n">C-03</span><span><span class="nm">Lakshmi Devi</span><span class="sub"> 29 · Dr. Sana · widget</span></span><span class="pill wait">2 min</span></li>
+            <li role="option"><span class="n">A-17</span><span><span class="nm">Abdul Salam</span><span class="sub"> 58 · Dr. Anu · walk-in</span></span><span class="pill wait">just now</span></li>
+          </ul>
+          <div class="grouplabel">Done today (23)</div>
+          <ul class="q">
+            <li><span class="n">A-13</span><span><span class="nm">Nisha Thomas</span><span class="sub"> Bill paid ₹650</span></span><span class="pill ok">Done</span></li>
+            <li><span class="n">B-06</span><span><span class="nm">Rajan M.</span><span class="sub"> Did not come</span></span><span class="pill bad">No-show</span></li>
+          </ul>
+        </div>
+
+        <div class="pane">
+          <div class="daybar"><h2>Tuesday 22 Dec</h2>
+            <div class="seg"><span class="on">Day</span><span>Week</span><span>List</span></div>
+            <span style="flex:1"></span><button class="btn">Today</button><button class="btn primary">Book <kbd style="background:transparent;border-color:#5f8fbd;color:#fff">F3</kbd></button>
+          </div>
+          <div class="sched">
+            <div class="hd"></div>
+            <div class="hd">Dr. Anu Mathew<small>General medicine, Room 2</small></div>
+            <div class="hd">Dr. Hari Krishnan<small>Paediatrics, Room 3</small></div>
+            <div class="hd">Dr. Sana Ibrahim<small>Gynaecology, Room 1</small></div>
+            <div class="times"><span style="top:0">9:00</span><span style="top:60px">9:30</span><span style="top:120px">10:00</span><span style="top:180px">10:30</span><span style="top:240px">11:00</span><span style="top:300px">11:30</span><span style="top:360px">12:00</span><span style="top:420px">12:30</span><span style="top:480px">1:00</span><span style="top:540px">1:30</span></div>
+            <div class="col">
+              <div class="ap ok" style="top:4px;height:52px"><b>Nisha Thomas</b>Done, billed</div>
+              <div class="ap ok" style="top:64px;height:52px"><b>Muhammed Rafi</b>With doctor</div>
+              <div class="ap wait" style="top:184px;height:52px"><span class="src">desk</span><b>Fathima K.</b>Waiting, A-15</div>
+              <div class="ap book" style="top:304px;height:52px"><span class="src">WhatsApp</span><b>Shameer A.</b>Booked</div>
+              <div class="ap book" style="top:424px;height:52px"><span class="src">link</span><b>Priya Nair</b>Booked</div>
+              <div class="nowline" style="top:205px"></div>
+            </div>
+            <div class="col">
+              <div class="ap bad" style="top:34px;height:52px"><b>Rajan M.</b>No-show</div>
+              <div class="ap wait" style="top:154px;height:52px"><span class="src">WhatsApp</span><b>Ayesha Nasrin</b>Vitals, B-07</div>
+              <div class="ap wait" style="top:214px;height:52px"><span class="src">link</span><b>Joseph Varghese</b>Waiting, B-08</div>
+              <div class="ap book" style="top:334px;height:52px"><span class="src">API</span><b>Thomas K.</b>Booked</div>
+              <div class="nowline" style="top:205px"></div>
+            </div>
+            <div class="col">
+              <div class="ap ok" style="top:64px;height:52px"><b>Reshma V.</b>Done</div>
+              <div class="ap wait" style="top:184px;height:52px"><span class="src">widget</span><b>Lakshmi Devi</b>Waiting, C-03</div>
+              <div class="ap book" style="top:364px;height:112px"><b>Antenatal clinic</b>4 booked of 6</div>
+              <div class="nowline" style="top:205px"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pane">
+          <div class="phead"><h2>Patient</h2><button class="btn">Open <kbd>Enter</kbd></button></div>
+          <div class="card">
+            <div class="pt"><div class="av">FK</div><div><h3>Fathima K.</h3><span class="sub" style="color:var(--muted);font-size:13px">Female, 52 · MRN CLN-S1-000412</span></div></div>
+            <dl class="kv"><dt>Phone</dt><dd>+91 98470 12345</dd><dt>Token</dt><dd>A-15, Dr. Anu</dd><dt>Booked by</dt><dd>Reception desk, 09:12</dd><dt>Allergies</dt><dd style="color:var(--bad);font-weight:700">Penicillin</dd></dl>
+          </div>
+          <div class="card">
+            <h4>Last visits</h4>
+            <div class="vis">14 Nov, Dr. Anu: Hypertension review. BP 148/92.</div>
+            <div class="vis">2 Oct, Dr. Anu: Fever, 3 days. Paracetamol.</div>
+            <div class="vis">18 Aug, Lab: HbA1c 6.4 %</div>
+          </div>
+          <div class="card">
+            <h4>Due</h4>
+            <div class="vis">Consultation ₹400, not billed yet</div>
+          </div>
+          <div class="actions"><button class="btn">Record vitals</button><button class="btn">Reschedule</button><button class="btn">Bill <kbd>F6</kbd></button><button class="btn">Send to WhatsApp</button></div>
+        </div>
+      </section>
+
+      <!-- SUPER ADMIN VIEW -->
+      <section class="view" id="admin" aria-label="Super admin tenant">
+        <div class="pane list">
+          <div class="phead"><h2>Tenants (38)</h2><button class="btn primary">New tenant</button></div>
+          <div class="item" aria-selected="true">Al Shifa Clinic<small>3 clinics, cloud + hub</small></div>
+          <div class="item">Dr. Meera's Skin Care<small>1 clinic, booking only</small></div>
+          <div class="item">Kottakkal Family Health<small>2 clinics, offline only</small></div>
+          <div class="item">Smile Dental Studio<small>1 clinic, cloud, trial 9 days left</small></div>
+          <div class="item">Malabar Child Care<small>1 clinic, own Supabase</small></div>
+        </div>
+        <div class="adm">
+          <h2>Al Shifa Clinic</h2>
+          <p class="lead">3 clinics, 14 users, 5 devices. Last backup today at 02:00, copied to Google Drive and R2.</p>
+          <div class="grid2">
+            <div class="box">
+              <h3>Modules</h3>
+              <p class="h">Switch a module off and its screens hide; its data stays.</p>
+              <div class="mod"><span>Booking<small>Link, widget, WhatsApp bot, Booking API</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Booking"></button></div>
+              <div class="mod"><span>Reception and queue<small>Walk-ins, tokens, TV display</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Reception"></button></div>
+              <div class="mod"><span>Doctor and records<small>Vitals, consultation, prescriptions</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Doctor"></button></div>
+              <div class="mod"><span>Billing<small>Bills, payments, day close</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Billing"></button></div>
+              <div class="mod"><span>Pharmacy<small>Needs Billing. Stock, batches, expiry</small></span><button class="tg" role="switch" aria-checked="false" aria-label="Pharmacy"></button></div>
+              <div class="mod"><span>Laboratory<small>Orders, samples, results</small></span><button class="tg" role="switch" aria-checked="false" aria-label="Laboratory"></button></div>
+              <div class="mod"><span>WhatsApp<small>Inbox, reminders, reports on WhatsApp</small></span><button class="tg" role="switch" aria-checked="true" aria-label="WhatsApp"></button></div>
+            </div>
+            <div class="box">
+              <h3>Database</h3>
+              <p class="h">Where this tenant's data lives.</p>
+              <div class="radio">
+                <label><input type="radio" name="db"> <span>Create for me<small>A new database on our Postgres server</small></span></label>
+                <label><input type="radio" name="db" checked> <span>Own Postgres<small>postgres://alshifa@db.alshifa.in:5432/clinic, connected, version 16</small></span></label>
+                <label><input type="radio" name="db"> <span>Supabase project<small>Paste the connection string</small></span></label>
+                <label><input type="radio" name="db"> <span>Offline only<small>Data stays on the clinic hub PC</small></span></label>
+              </div>
+              <div class="rule">Hub PC "Reception-PC" holds a full copy. Last sync 4 seconds ago.</div>
+            </div>
+            <div class="box" style="grid-column:1/-1">
+              <h3>File storage</h3>
+              <p class="h">New files go to the first account with room. When it fills or fails, the next one takes over. Drag to change the order.</p>
+              <div class="sa"><span class="grip">⋮⋮</span><span><b>Cloudflare R2, account 1</b><br><small>Primary, fills up to 9.5 GB, now full</small></span><div class="bar full"><i style="width:100%"></i></div><small>9.5 / 9.5 GB</small></div>
+              <div class="sa"><span class="grip">⋮⋮</span><span><b>Cloudflare R2, account 2</b><br><small>Takes new files now, fills up to 9.5 GB</small></span><div class="bar hot"><i style="width:64%"></i></div><small>6.1 / 9.5 GB</small></div>
+              <div class="sa"><span class="grip">⋮⋮</span><span><b>Supabase storage</b><br><small>Next after R2 account 2</small></span><div class="bar"><i style="width:3%"></i></div><small>0.03 / 1 GB</small></div>
+              <div class="sa"><span class="grip">⋮⋮</span><span><b>Hub PC disk</b><br><small>Second copy of every file, works without internet</small></span><div class="bar"><i style="width:22%"></i></div><small>15.6 / 70 GB</small></div>
+              <div style="display:flex;gap:8px;margin-top:10px"><button class="btn">Add account</button><button class="btn">Test all</button><button class="btn">Lock for this tenant</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer class="status" id="status">
+    <span class="sync" id="sync" tabindex="0" role="button" title="Click to try offline"><span class="dot"></span><span id="synctext">Online, synced 4 s ago</span></span>
+    <span>Hub: Reception-PC</span>
+    <span>Clinic: Perinthalmanna</span>
+    <span>Printer: TVS RP3160</span>
+    <span class="fill"></span>
+    <span>Anu (Reception)</span>
+  </footer>
+</div>
+
+<script>
+const views={clinic:{title:"ClinicFlow — Al Shifa Clinic, Perinthalmanna"},admin:{title:"ClinicFlow Super admin — Tenants"}};
+document.querySelectorAll('.switch button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.switch button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===b.dataset.v));
+  document.getElementById('wtitle').textContent=views[b.dataset.v].title;
+  document.getElementById('tabs').style.visibility=b.dataset.v==='clinic'?'visible':'hidden';
+});
+document.querySelectorAll('.tg').forEach(t=>t.onclick=()=>t.setAttribute('aria-checked',t.getAttribute('aria-checked')!=='true'));
+document.querySelectorAll('#queue li').forEach(li=>li.onclick=()=>{
+  document.querySelectorAll('#queue li').forEach(x=>x.setAttribute('aria-selected',x===li));
+});
+const sync=document.getElementById('sync'),st=document.getElementById('status'),txt=document.getElementById('synctext');
+let off=false,pending=0;
+function toggle(){off=!off;st.classList.toggle('offline',off);
+  txt.textContent=off?'Internet down, working on Hub. 3 changes waiting':'Online, synced just now';}
+sync.onclick=toggle;sync.onkeydown=e=>{if(e.key==='Enter')toggle()};
+const q=document.getElementById('queue');
+document.getElementById('nextBtn').onclick=()=>{
+  const li=q.querySelector('li');if(!li)return;
+  document.getElementById('tok').textContent=li.querySelector('.n').textContent;
+  document.getElementById('who').textContent=li.querySelector('.nm').textContent;
+  li.remove();
+};
+</script>
+</body>
+</html>

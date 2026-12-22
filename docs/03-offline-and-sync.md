@@ -1,0 +1,84 @@
+# 03 — Hybrid online / offline and sync
+
+Goal: **the clinic never stops because the internet stopped.** Bookings, check-in, tokens, consultation and bills
+all keep working. When the internet comes back, everything syncs by itself.
+
+## 1. Local-first
+
+- Every desktop and mobile app has a local **SQLite (SQLCipher)** database and runs the same Rust services against it.
+- The UI always reads and writes the **local** database → instant screens, no spinners, same speed online or offline.
+- A background sync task moves changes to and from the tenant's cloud DB (or the hub).
+
+## 2. Which data lives on which device (sync scopes)
+
+Patient data on phones must be limited.
+
+| Device | Gets |
+|---|---|
+| Hub PC | Everything of the tenant (or of its clinic, for large tenants) |
+| Counter PC | Its clinic: masters + last 90 days of appointments/bills + today's queue; patient records on demand |
+| Doctor mobile | Own schedule ± 7 days, own patients' recent visits; others on demand (online) |
+| Display (TV) | Today's queue only, no names unless the clinic allows |
+| PWA | Nothing stored except a short read cache |
+
+Scopes are rules in `sync::scopes`, evaluated on the server; a device can never pull rows outside its scope.
+
+## 3. The change log
+
+Every synced table has: `id (UUIDv7)`, `clinic_id`, `version (i64)`, `updated_at (HLC)`, `updated_by_device`,
+`deleted_at`. Each write appends to `change_log(seq, table, row_id, op, fields_changed, hlc, device_id)` in the same
+transaction.
+
+- **Push:** the device sends its unsent log entries in batches; the server applies them in one transaction per batch
+  and answers with accepted / adjusted / refused per entry.
+- **Pull:** the device asks "changes since cursor N for my scope"; the server streams them.
+- Online: push immediately after a write + pull on a WebSocket nudge (`tenant:changed`), fallback poll every 30 s.
+- **HLC** (hybrid logical clock) orders changes even when PC clocks are wrong.
+
+## 4. Conflict rules (per kind of data)
+
+| Kind | Examples | Rule |
+|---|---|---|
+| Append-only records | visit notes, vitals, prescriptions, payments, bill lines, audit | Never conflict — both kept |
+| Owned documents | a bill, an encounter | Belongs to the device that created it; others request edits (lease), as Billing app docs/18 §7g |
+| Master data | patient details, doctors, services, price list | Field-level last-writer-wins by HLC; both values kept in history |
+| Scarce resources | appointment slots, token numbers | Server decides; loser is flagged, never silently dropped (§6) |
+| Duplicates | same patient registered on two PCs offline | "Possible duplicate" list → merge screen (phone + name + DOB match) |
+
+A **Sync issues** screen (Reception › Sync, and Super admin health board) lists anything that needs a person.
+
+## 5. Numbers made offline
+
+MRN, bill numbers and token numbers can't wait for the server. Each device has a **node code** (`S1`, `S2`, `M3`…):
+
+- Bill no.: `INV/26-27/S1/0042` — unique without asking anyone.
+- MRN: global UUID internally; the printed MRN is `CLN-S1-000123`, or reserved blocks of numbers handed to each device
+  while online (block of 200), so printed MRNs stay short. Tenant chooses.
+- Tokens: per clinic per day; the hub owns the counter. Without a hub, each device takes its own range (A-1…, B-1…).
+
+## 6. Bookings while offline
+
+- Public booking (link / widget / WhatsApp / API) always books **in the cloud**, so it is the truth for online slots.
+- A counter PC offline can still book; the slot is marked "pending". On sync, if the cloud already gave that slot away,
+  the clinic sees **Double booked — 10:30 Dr. Anu** with *Move*, *Keep both (overbook)* or *Call patient*.
+- Clinics can keep some slots "walk-in / desk only" so the two channels rarely collide.
+
+## 7. Clinic hub and LAN
+
+- One desktop install can be switched to **Hub** (Settings › This PC › Make this the clinic hub). It runs the embedded
+  Axum server on the LAN (default port 7420, TLS with a self-signed cert pinned at pairing).
+- Other devices find it by **mDNS** (`_clinicflow._tcp`) or a typed IP, pair once with a 6-digit code shown on the hub.
+- Device order of preference: **Cloud** → **Hub** (if cloud unreachable) → **Own local copy**. The status bar shows
+  which one is in use: `● Online` · `◐ Hub (internet down)` · `○ Offline — 12 changes waiting`.
+- Hub ↔ cloud uses the same protocol as device ↔ cloud. Devices synced through the hub don't sync twice.
+
+## 8. Offline-only tenants
+
+No cloud DB. The hub is the server for everything. Off-PC safety comes from backups (doc 04 §6): Google Drive / S3 /
+USB, scheduled, encrypted, and "waiting for internet" when there is none. Later the tenant can connect a cloud DB and
+the hub uploads its data (go hybrid).
+
+## 9. What must be designed in from day one (even before sync ships)
+
+UUIDv7 ids, `version`/`updated_at`/`deleted_at` columns, the change log written in the same transaction, node codes in
+numbering, no server-only defaults (no `SERIAL` business numbers, no DB triggers that the SQLite side can't mirror).
