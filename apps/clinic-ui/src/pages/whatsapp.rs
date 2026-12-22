@@ -1,0 +1,364 @@
+//! WhatsApp: the inbox (patients, the bot, replies from the phone app) and, for admins, connecting the number with
+//! Meta's Embedded Signup — a new number, or the clinic's existing WhatsApp Business app (coexistence).
+
+use crate::api::{self, Data};
+use crate::app::Ctx;
+use crate::model::{Conversation, Message, WaNumber, WaSession};
+use crate::signup;
+use crate::util::{ago, ago_text, clock, now_ms};
+use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+const DAY_MS: i64 = 24 * 3_600_000;
+
+#[component]
+pub fn WhatsApp(is_admin: bool) -> impl IntoView {
+    let tab = RwSignal::new("inbox".to_owned());
+    view! {
+        {is_admin.then(|| view! {
+            <div style="margin-bottom:.8rem">
+                <Chips options=vec![("inbox".into(), "Inbox".into()), ("settings".into(), "Number".into())] selected=tab label="WhatsApp"/>
+            </div>
+        })}
+        {move || if tab.get() == "settings" { view! { <Settings/> }.into_any() } else { view! { <Inbox/> }.into_any() }}
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+#[component]
+fn Settings() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let session = RwSignal::new(None::<WaSession>);
+    let numbers = RwSignal::new(Vec::<WaNumber>::new());
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let ok = RwSignal::new(None::<String>);
+
+    let load = move || {
+        spawn_local(async move {
+            match api::get::<Data<Vec<WaNumber>>>("/whatsapp/numbers").await {
+                Ok(n) => numbers.set(n.data),
+                Err(e) => {
+                    ctx.check(&e);
+                    error.set(Some(e));
+                }
+            }
+        })
+    };
+    load();
+    spawn_local(async move {
+        match api::get::<Data<WaSession>>("/whatsapp/session").await {
+            Ok(Data { data: s }) => {
+                // Load Facebook's SDK now, so the popup opens straight from the click.
+                if s.driver == "meta"
+                    && let Some(app) = s.app_id.clone()
+                {
+                    let v = s.graph_version.clone();
+                    spawn_local(async move {
+                        let _ = signup::load_sdk(&app, &v).await;
+                    });
+                }
+                session.set(Some(s));
+            }
+            Err(e) => error.set(Some(e)),
+        }
+    });
+
+    let connect = move |coexistence: bool| {
+        let Some(s) = session.get() else { return };
+        if busy.get() {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        ok.set(None);
+        spawn_local(async move {
+            let result = if s.driver == "meta" {
+                match (s.app_id.as_deref(), s.config_id.as_deref()) {
+                    (Some(app), Some(cfg)) => signup::embedded_signup(app, cfg, &s.graph_version, coexistence).await,
+                    _ => Err("WhatsApp signup is not set up on the server yet (app id and configuration id).".into()),
+                }
+            } else {
+                // Local / demo server: no Meta popup; the server's fake Meta finishes the same steps.
+                Ok(Some(signup::SignupResult { code: "demo".into(), waba_id: format!("demo-{}", now_ms()), phone_number_id: None, business_id: None, coexistence }))
+            };
+            match result {
+                Ok(Some(r)) => {
+                    let body = json!({"code": r.code, "waba_id": r.waba_id, "phone_number_id": r.phone_number_id, "business_id": r.business_id, "coexistence": r.coexistence});
+                    match api::post::<Data<WaNumber>>("/whatsapp/onboarding/complete", body).await {
+                        Ok(n) => {
+                            ok.set(Some(format!("Connected {}", n.data.display_phone_number)));
+                            load();
+                        }
+                        Err(e) => error.set(Some(e)),
+                    }
+                }
+                Ok(None) => error.set(Some("The Meta window was closed before the end. Nothing was connected.".into())),
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+
+    let disconnect = move |id: String| {
+        spawn_local(async move {
+            match api::delete::<Value>(&format!("/whatsapp/numbers/{id}")).await {
+                Ok(_) => load(),
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+
+    view! {
+        <ErrorNote error=error/>
+        {move || ok.get().map(|m| view! { <p class="note ok">{m}</p> })}
+        {move || session.get().filter(|s| s.driver != "meta").map(|_| view! {
+            <p class="note warn">"This server is in test mode: connecting uses a stand-in for Meta and no real messages are sent."</p>
+        })}
+        <div class="panel list" style="margin-bottom:1rem">
+            {move || {
+                let list: Vec<WaNumber> = numbers.get().into_iter().filter(|n| n.active == 1).collect();
+                if list.is_empty() {
+                    return view! { <Empty title="No WhatsApp number connected" hint="Connect the number patients already message, or a new number for ClinicFlow."/> }.into_any();
+                }
+                list.into_iter().map(|n| {
+                    let id = n.id.clone();
+                    let coexist = n.onboarding_type == "coexistence";
+                    view! {
+                        <div class="li" style="align-items:flex-start">
+                            <div class="grow">
+                                <div class="row">
+                                    <strong>{n.display_phone_number.clone()}</strong>
+                                    {n.verified_name.clone().map(|v| view! { <span class="muted">{v}</span> })}
+                                    {if coexist { view! { <Badge tone="wa">"Also on the phone app"</Badge> }.into_any() } else { view! { <Badge tone="info">"ClinicFlow only"</Badge> }.into_any() }}
+                                    {n.quality_rating.clone().map(|q| view! { <Badge tone=if q == "GREEN" { "ok" } else { "warn" }>{format!("Quality {}", q.to_lowercase())}</Badge> })}
+                                </div>
+                                <div class="muted">{format!("Connected {}", ago_text(n.connected_at))}</div>
+                                {coexist.then(|| view! {
+                                    <div class="muted" style="margin-top:.3rem">
+                                        {match (n.history_synced_at, n.history_sync_requested_at, &n.sync_error) {
+                                            (_, _, Some(e)) => format!("Old chats: {e}"),
+                                            (Some(t), _, _) => format!("Old chats and contacts copied ({})", ago_text(t)),
+                                            (None, Some(_), _) => "Copying old chats and contacts from the phone…".to_owned(),
+                                            _ => "Old chats will be copied in a moment.".to_owned(),
+                                        }}
+                                        <br/>
+                                        "Replies sent from the phone show in the inbox, and the bot keeps quiet in that chat for a few hours. Type #bot on the phone to hand a chat back."
+                                    </div>
+                                })}
+                            </div>
+                            <button class="btn small" on:click=move |_| disconnect(id.clone())>"Disconnect"</button>
+                        </div>
+                    }
+                }).collect_view().into_any()
+            }}
+        </div>
+        <div class="panel">
+            <div class="section">
+                <h2>"Connect WhatsApp"</h2>
+                <p class="muted">"Meta opens a window. Sign in with the Facebook account that manages the clinic's business."</p>
+            </div>
+            <div class="section">
+                <button class="btn wa" disabled=move || busy.get() || session.get().is_none_or(|s| !s.ready) on:click=move |_| connect(true)>
+                    "Connect the WhatsApp Business app"
+                </button>
+                <p class="muted" style="margin:.4rem 0 0">"Keep using WhatsApp on the clinic phone. You scan a QR code with the app; the last six months of chats are copied in."</p>
+            </div>
+            <div class="section">
+                <button class="btn" disabled=move || busy.get() || session.get().is_none_or(|s| !s.ready) on:click=move |_| connect(false)>
+                    "Connect a new number"
+                </button>
+                <p class="muted" style="margin:.4rem 0 0">"For a number that is not on any WhatsApp app. It will be used only through ClinicFlow."</p>
+            </div>
+        </div>
+    }
+}
+
+// ---------------------------------------------------------------- inbox
+
+#[derive(Clone, Deserialize)]
+struct Thread {
+    conversation: Conversation,
+    data: Vec<Message>,
+}
+
+fn state_badge(c: &Conversation) -> (&'static str, &'static str) {
+    if c.bot_paused_until.is_some_and(|t| t > now_ms()) {
+        return ("wa", "Phone app");
+    }
+    match c.state.as_str() {
+        "bot" => ("info", "Bot"),
+        "human" => ("warn", "Staff"),
+        _ => ("", "Closed"),
+    }
+}
+
+#[component]
+fn Inbox() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let filter = RwSignal::new(String::new());
+    let convs = RwSignal::new(Vec::<Conversation>::new());
+    let open = RwSignal::new(None::<String>);
+    let thread = RwSignal::new(None::<Thread>);
+    let text = RwSignal::new(String::new());
+    let error = RwSignal::new(None::<String>);
+
+    let load_list = move || {
+        spawn_local(async move {
+            let f = filter.get_untracked();
+            let path = if f.is_empty() { "/whatsapp/conversations".to_owned() } else { format!("/whatsapp/conversations?state={f}") };
+            match api::get::<Data<Vec<Conversation>>>(&path).await {
+                Ok(c) => convs.set(c.data),
+                Err(e) => ctx.check(&e),
+            }
+        })
+    };
+    let load_thread = move || {
+        if let Some(id) = open.get_untracked() {
+            spawn_local(async move {
+                if let Ok(t) = api::get::<Thread>(&format!("/whatsapp/conversations/{id}/messages")).await
+                    && open.get_untracked().as_deref() == Some(t.conversation.id.as_str())
+                {
+                    thread.set(Some(t));
+                }
+            })
+        }
+    };
+    Effect::new(move |_| {
+        filter.track();
+        load_list();
+    });
+    Effect::new(move |_| {
+        open.track();
+        thread.set(None);
+        load_thread();
+    });
+    let tick = set_interval_with_handle(
+        move || {
+            load_list();
+            load_thread();
+        },
+        std::time::Duration::from_secs(5),
+    )
+    .ok();
+    on_cleanup(move || {
+        if let Some(h) = tick {
+            h.clear();
+        }
+    });
+
+    let send = move || {
+        let Some(id) = open.get() else { return };
+        let body = text.get();
+        if body.trim().is_empty() {
+            return;
+        }
+        error.set(None);
+        spawn_local(async move {
+            match api::post::<Value>(&format!("/whatsapp/conversations/{id}/reply"), json!({"text": body})).await {
+                Ok(_) => {
+                    text.set(String::new());
+                    load_thread();
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+    let set_state = move |state: &'static str| {
+        let Some(id) = open.get() else { return };
+        spawn_local(async move {
+            let _ = api::post::<Value>(&format!("/whatsapp/conversations/{id}/state"), json!({"state": state})).await;
+            load_thread();
+            load_list();
+        })
+    };
+
+    view! {
+        <div class="inbox" class:picked=move || open.get().is_some()>
+            <section class="panel convs" aria-label="Chats">
+                <div class="section">
+                    <Chips options=vec![("".into(), "All".into()), ("human".into(), "Needs reply".into()), ("bot".into(), "Bot".into()), ("closed".into(), "Closed".into())] selected=filter label="Show"/>
+                </div>
+                <div class="list">
+                    {move || {
+                        let list = convs.get();
+                        if list.is_empty() {
+                            return view! { <Empty title="No chats yet" hint="Messages from patients show here as they arrive."/> }.into_any();
+                        }
+                        list.into_iter().map(|c| {
+                            let id = c.id.clone();
+                            let id2 = c.id.clone();
+                            let (tone, label) = state_badge(&c);
+                            view! {
+                                <button class="li" class:on=move || open.get().as_deref() == Some(id.as_str()) on:click=move |_| open.set(Some(id2.clone()))>
+                                    <div class="grow" style="min-width:0">
+                                        <div class="spread">
+                                            <strong>{c.contact_name.clone().unwrap_or_else(|| format!("+{}", c.wa_id))}</strong>
+                                            <span class="muted">{c.last_message_at.map(ago).unwrap_or_default()}</span>
+                                        </div>
+                                        <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{c.last_message_preview.clone().unwrap_or_default()}</div>
+                                        <div class="tags">
+                                            <Badge tone=tone>{label}</Badge>
+                                            {(c.unread > 0).then(|| view! { <Badge tone="bad">{format!("{} new", c.unread)}</Badge> })}
+                                        </div>
+                                    </div>
+                                </button>
+                            }
+                        }).collect_view().into_any()
+                    }}
+                </div>
+            </section>
+            <section class="panel chat" aria-label="Chat">
+                {move || match thread.get() {
+                    None => view! { <Empty title="Pick a chat" hint="Replies go out from the clinic's WhatsApp number."/> }.into_any(),
+                    Some(t) => {
+                        let c = t.conversation.clone();
+                        let window_open = c.last_inbound_at.is_some_and(|at| now_ms() - at < DAY_MS);
+                        view! {
+                            <div class="section spread">
+                                <div>
+                                    <button class="btn ghost small back" on:click=move |_| open.set(None)>"‹ Chats"</button>
+                                    <strong>{c.contact_name.clone().unwrap_or_else(|| format!("+{}", c.wa_id))}</strong>
+                                    <span class="muted">{format!("  +{}", c.wa_id)}</span>
+                                </div>
+                                <div class="row">
+                                    {(c.state != "human").then(|| view! { <button class="btn small" on:click=move |_| set_state("human")>"Take over"</button> })}
+                                    {(c.state != "bot").then(|| view! { <button class="btn small" on:click=move |_| set_state("bot")>"Give to bot"</button> })}
+                                    {(c.state != "closed").then(|| view! { <button class="btn small" on:click=move |_| set_state("closed")>"Done"</button> })}
+                                </div>
+                            </div>
+                            <div class="msgs">
+                                {t.data.into_iter().map(|m| {
+                                    let who = match m.source.as_str() { "bot" => "Bot", "staff" => "Staff", "business_app" => "From the phone", "history" => "Old chat", _ => "" };
+                                    let tick = match m.status.as_str() { "queued" => "sending…", "sent" => "✓", "delivered" => "✓✓", "read" => "✓✓ read", "failed" => "not sent", _ => "" };
+                                    view! {
+                                        <div class="bubble" class:out=m.direction == "out">
+                                            <div>{m.body.clone().unwrap_or_else(|| format!("[{}]", m.kind))}</div>
+                                            {m.error.clone().map(|e| view! { <div class="note bad">{e}</div> })}
+                                            <div class="meta">{format!("{who} {} {tick}", clock(m.created_at))}</div>
+                                        </div>
+                                    }
+                                }).collect_view()}
+                            </div>
+                            {if window_open {
+                                view! {
+                                    <form class="composer" on:submit=move |ev| { ev.prevent_default(); send(); }>
+                                        <input class="input grow" placeholder="Type a reply" aria-label="Reply" prop:value=move || text.get() on:input=move |ev| text.set(event_target_value(&ev))/>
+                                        <button class="btn wa" type="submit">"Send"</button>
+                                    </form>
+                                }.into_any()
+                            } else {
+                                view! { <p class="note warn" style="margin:.6rem">"More than 24 hours since the patient's last message. WhatsApp allows a reply only after they write again."</p> }.into_any()
+                            }}
+                        }.into_any()
+                    }
+                }}
+                <ErrorNote error=error/>
+            </section>
+        </div>
+    }
+}

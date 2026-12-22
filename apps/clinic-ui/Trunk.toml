@@ -1,0 +1,10 @@
+[build]
+target = "index.html"
+dist = "dist"
+
+[serve]
+port = 8080
+
+# During `trunk serve`, the API runs at :7420 (cargo run -p clinicflow-server -- --demo).
+[[proxy]]
+backend = "http://127.0.0.1:7420/api"

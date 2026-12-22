@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/store", "crates/notify", "crates/api", "apps/server"]
+members = ["crates/domain", "crates/store", "crates/notify", "crates/api", "apps/server", "crates/ui-kit", "apps/clinic-ui"]
 # The Tauri shell is built on its own (desktop/mobile toolchains), see apps/clinic/README.md.
 exclude = ["apps/clinic/src-tauri"]
 
@@ -37,6 +37,12 @@ rand = "0.8"
 async-trait = "0.1"
 base64 = "0.22"
 leptos = { version = "0.8", features = ["csr"] }
+gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlHeadElement", "HtmlScriptElement", "Node", "EventTarget", "Event", "MessageEvent", "Location", "Storage"] }
+console_error_panic_hook = "0.1"
 
 [profile.dev]
 # Small target folder: no debug info for dependencies, no incremental cache.

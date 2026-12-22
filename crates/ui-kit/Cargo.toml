@@ -1,0 +1,10 @@
+[package]
+name = "clinicflow-ui-kit"
+description = "Shared Leptos building blocks and the ClinicFlow look (desktop, tablet, phone by container width)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clinicflow-domain.workspace = true
+leptos.workspace = true

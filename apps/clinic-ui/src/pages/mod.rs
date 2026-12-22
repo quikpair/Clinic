@@ -1,0 +1,10 @@
+pub mod billing;
+pub mod login;
+pub mod pharmacy;
+pub mod today;
+pub mod whatsapp;
+
+/// Payment method chips shared by the two counters.
+pub fn methods() -> Vec<(String, String)> {
+    [("cash", "Cash"), ("upi", "UPI"), ("card", "Card")].into_iter().map(|(a, b)| (a.to_owned(), b.to_owned())).collect()
+}
