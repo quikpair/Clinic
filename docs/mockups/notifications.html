@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClinicFlow — notification bell (mock-up)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Atkinson+Hyperlegible+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --base:#F4F6F5; --rail:#1B2430; --ink:#1B2430; --muted:#5D6B74; --line:#DCE2E0;
+  --blue:#1767A8; --blue-soft:#E4EEF7; --haldi:#E3A21A; --haldi-soft:#FBF1DA;
+  --ok:#2E7D57; --ok-soft:#E2F1E8; --bad:#B93D2A; --bad-soft:#F7E3DF;
+  --font:"Atkinson Hyperlegible",system-ui,sans-serif; --mono:"Atkinson Hyperlegible Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#C9D1CE;font:15px/1.45 var(--font);color:var(--ink);padding:20px}
+button,input{font:inherit;color:inherit}
+button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+[hidden]{display:none !important}
+
+.controls{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin:0 auto 14px;max-width:1360px}
+.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.group > span{font-size:13px;color:#3d4a50;margin-right:2px}
+.group button{padding:6px 11px;border-radius:6px;border:1px solid #9AA7A3;background:#E9EEEC;cursor:pointer;font-size:13px}
+.group button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+.frame{container:win/inline-size;margin:0 auto;width:100%;max-width:1360px;transition:max-width .25s}
+.frame[data-size=tablet]{max-width:834px}
+.frame[data-size=phone]{max-width:390px}
+.window{height:min(780px,calc(100dvh - 90px));min-height:600px;background:var(--base);border-radius:10px;overflow:hidden;
+  box-shadow:0 30px 60px -20px rgba(20,35,40,.45);display:flex;flex-direction:column;position:relative}
+.frame[data-size=tablet] .window{border-radius:18px}
+.frame[data-size=phone] .window{border-radius:28px}
+
+.titlebar{flex:none;height:34px;display:flex;align-items:center;padding:0 12px;background:#E6EBE9;border-bottom:1px solid var(--line)}
+.dots span{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
+.dots span:nth-child(1){background:#EE6A5F}.dots span:nth-child(2){background:#F5BE4F}.dots span:nth-child(3){background:#62C554}
+.titlebar .t{flex:1;text-align:center;color:var(--muted);font-size:13px;margin-right:54px}
+
+.body{flex:1;min-height:0;display:grid;grid-template-columns:76px 1fr}
+.rail{background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:4px}
+.rail button{width:62px;height:56px;border:0;border-radius:8px;background:transparent;color:#AFC0C8;font-size:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer}
+.rail button[aria-current=true]{background:#2C3A47;color:#fff}
+.rail svg,.bottomnav svg{width:20px;height:20px}
+.work{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
+
+/* top bar with the bell — the same on every screen */
+.topbar{flex:none;height:58px;display:flex;align-items:center;gap:10px;padding:0 16px;background:#fff;border-bottom:1px solid var(--line)}
+.topbar b{flex:1;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;border-radius:14px;background:var(--ok-soft);color:var(--ok);white-space:nowrap}
+.chip .d{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.bell{position:relative;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;cursor:pointer;flex:none}
+.bell svg{width:22px;height:22px}
+.bell[aria-expanded=true]{background:var(--blue-soft);border-color:var(--blue);color:var(--blue)}
+.badge{position:absolute;top:-6px;right:-6px;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:var(--blue);color:#fff;
+  font:700 12px/22px var(--font);text-align:center;border:2px solid #fff}
+.badge.urgent{background:var(--bad)}
+.me{width:40px;height:40px;border-radius:50%;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:700;font-size:14px;flex:none}
+
+/* page behind (just enough to feel real) */
+.page{flex:1;min-height:0;overflow:auto;padding:18px}
+.page h1{margin:0 0 4px;font-size:21px}
+.page .sub{color:var(--muted);margin:0 0 14px;font-size:14px}
+.counts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:16px}
+.counts div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.counts b{display:block;font:600 26px var(--mono)}
+.counts span{font-size:13px;color:var(--muted)}
+.rows{background:#fff;border:1px solid var(--line);border-radius:12px}
+.rows div{display:flex;gap:12px;padding:12px 14px;border-top:1px solid #EEF2F0;align-items:center}
+.rows div:first-child{border-top:0}
+.rows .tok{font:600 15px var(--mono);width:48px}
+.rows .g{flex:1;min-width:0}
+.rows small{display:block;color:var(--muted);font-size:13px}
+
+/* the panel */
+.scrim{position:absolute;inset:0;z-index:30;background:transparent}
+.panel{position:absolute;z-index:31;top:64px;right:12px;width:420px;max-height:calc(100% - 76px);background:#fff;border:1px solid var(--line);
+  border-radius:14px;box-shadow:0 24px 50px -12px rgba(20,35,40,.35);display:flex;flex-direction:column;overflow:hidden}
+.ph{display:flex;align-items:center;gap:8px;padding:14px 16px 8px}
+.ph h2{margin:0;font-size:17px;flex:1}
+.link{border:0;background:none;color:var(--blue);cursor:pointer;font-size:14px;padding:10px 4px;min-height:44px}
+.xbtn{display:none}
+.tabs{display:flex;gap:6px;padding:0 16px 10px;border-bottom:1px solid var(--line)}
+.tabs button{border:1px solid var(--line);background:#fff;border-radius:20px;padding:8px 14px;cursor:pointer;font-size:14px;min-height:40px}
+.tabs button[aria-selected=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tabs .n{font:600 12px var(--mono);margin-left:4px;opacity:.85}
+.list{flex:1;min-height:0;overflow:auto;padding:4px 0 8px}
+.grp{font-size:13px;color:var(--muted);padding:12px 16px 4px;font-weight:700}
+.it{display:grid;grid-template-columns:36px minmax(0,1fr);gap:4px 12px;padding:12px 16px;border-left:4px solid transparent;position:relative}
+.it + .it{border-top:1px solid #EEF2F0}
+.it.unread{background:#F7FAFD;border-left-color:var(--blue)}
+.it.urgent{background:#FFF7F5;border-left-color:var(--bad)}
+.ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;grid-row:span 3;background:var(--blue-soft);color:var(--blue)}
+.ic svg{width:19px;height:19px}
+.ic.lab{background:var(--ok-soft);color:var(--ok)}
+.ic.bad{background:var(--bad-soft);color:var(--bad)}
+.ic.wait{background:var(--haldi-soft);color:#7A5306}
+.it .top{display:flex;gap:8px;align-items:baseline}
+.it .top b{flex:1;font-size:15px;line-height:1.3}
+.it time{font-size:12px;color:var(--muted);white-space:nowrap}
+.it p{margin:0;font-size:13.5px;color:#33424B}
+.it .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 14px;cursor:pointer;white-space:nowrap;font-size:14px;min-height:44px}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
+.btn.go{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:700}
+.btn.danger{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:700}
+.tag{font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:8px;display:inline-block;margin-right:6px}
+.tag.todo{background:var(--haldi-soft);color:#7A5306}
+.tag.urg{background:var(--bad);color:#fff}
+.empty{text-align:center;padding:40px 24px;color:var(--muted)}
+.empty b{display:block;color:var(--ink);font-size:16px;margin-bottom:4px}
+.pf{border-top:1px solid var(--line);padding:4px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+.pf .link{white-space:nowrap}
+
+/* settings inside the panel */
+.set{flex:1;overflow:auto;padding:6px 16px 14px}
+.set p{font-size:13px;color:var(--muted);margin:4px 0 10px}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,64px);gap:6px;align-items:center;padding:8px 0;border-top:1px solid #EEF2F0;font-size:14px}
+.srow.h{border-top:0;font-size:12px;color:var(--muted);text-align:center}
+.srow.h span:first-child{text-align:left}
+.srow small{display:block;font-size:12px;color:var(--muted)}
+.tg{justify-self:center;width:44px;height:28px;border-radius:14px;border:0;background:#C9D2CF;position:relative;cursor:pointer}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .15s}
+.tg[aria-checked=true]{background:var(--ok)}
+.tg[aria-checked=true]::after{left:19px}
+.tg:disabled{opacity:.55;cursor:not-allowed}
+.quiet{background:var(--base);border-radius:10px;padding:10px 12px;margin-top:12px;font-size:14px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+
+/* toasts */
+.toasts{position:absolute;z-index:40;right:16px;bottom:16px;display:flex;flex-direction:column;gap:10px;width:380px;max-width:calc(100% - 24px);pointer-events:none}
+.toast{pointer-events:auto;background:var(--ink);color:#fff;border-radius:12px;padding:12px 14px;box-shadow:0 16px 36px -10px rgba(20,35,40,.5);
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;animation:in .22s ease-out}
+.toast b{font-size:15px}
+.toast p{margin:0;font-size:13.5px;opacity:.9;grid-column:1}
+.toast .acts{grid-column:1/-1;display:flex;gap:8px;margin-top:6px}
+.toast .btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
+.toast .btn.primary{background:#fff;color:var(--ink);border-color:#fff}
+.toast.urgent{background:var(--bad)}
+.toast.urgent .btn.primary{color:var(--bad)}
+.toast .x{border:0;background:none;color:#fff;opacity:.8;cursor:pointer;width:36px;height:36px;font-size:20px;grid-row:1;grid-column:2}
+@keyframes in{from{transform:translateY(12px);opacity:0}to{transform:none;opacity:1}}
+
+.bottomnav{flex:none;display:none;height:64px;border-top:1px solid var(--line);background:#fff}
+.bottomnav button{flex:1;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--muted);cursor:pointer}
+.bottomnav button[aria-current=true]{color:var(--blue);font-weight:700}
+
+.note{max-width:1360px;margin:14px auto 0;color:#3d4a50;font-size:13.5px}
+
+/* ===== TABLET ===== */
+@container win (max-width:1099px){
+  .titlebar{display:none}
+  .panel{width:min(420px,calc(100% - 24px))}
+}
+/* ===== PHONE ===== */
+@container win (max-width:699px){
+  .body{grid-template-columns:1fr}
+  .rail{display:none}
+  .bottomnav{display:flex}
+  .topbar{padding:0 12px}
+  .topbar .chip{display:none}
+  .page{padding:12px}
+  .counts{grid-template-columns:repeat(2,1fr)}
+  .scrim{background:rgba(27,36,48,.3)}
+  .panel{top:auto;left:0;right:0;bottom:0;width:auto;max-height:none;height:88%;border-radius:18px 18px 0 0;border:0}
+  .panel::before{content:"";display:block;width:44px;height:5px;border-radius:3px;background:#C5CFCB;margin:8px auto 0}
+  .xbtn{display:inline-block}
+  .toasts{top:66px;bottom:auto;right:12px;left:12px;width:auto;max-width:none}
+}
+@media (max-width:700px){body{padding:8px}}
+@media (prefers-reduced-motion:reduce){.frame,.tg::after{transition:none}.toast{animation:none}}
+</style>
+</head>
+<body>
+
+<div class="controls">
+  <div class="group" role="group" aria-label="Who"><span>Person</span>
+    <button data-role="doctor" aria-pressed="true">Doctor</button>
+    <button data-role="lab" aria-pressed="false">Lab in-charge</button>
+    <button data-role="admin" aria-pressed="false">Clinic admin</button>
+  </div>
+  <div class="group" role="group" aria-label="Screen size"><span>Screen</span>
+    <button data-size="desktop" aria-pressed="true">Desktop</button>
+    <button data-size="tablet" aria-pressed="false">Tablet</button>
+    <button data-size="phone" aria-pressed="false">Phone</button>
+  </div>
+  <div class="group" role="group" aria-label="Try it"><span>Try</span>
+    <button id="sendNormal">A new one arrives</button>
+    <button id="sendUrgent">An urgent one arrives</button>
+  </div>
+</div>
+
+<div class="frame" id="frame" data-size="desktop">
+<div class="window" id="win">
+  <div class="titlebar"><div class="dots"><span></span><span></span><span></span></div><div class="t" id="wtitle">ClinicFlow</div></div>
+  <div class="body">
+    <nav class="rail" id="rail" aria-label="Main"></nav>
+    <div class="work">
+      <header class="topbar">
+        <b id="ptitle">My patients</b>
+        <span class="chip"><span class="d"></span>Online</span>
+        <button class="bell" id="bell" aria-haspopup="dialog" aria-expanded="false" aria-controls="panel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+          <span class="badge" id="badge"></span>
+        </button>
+        <span class="me" id="me">AM</span>
+      </header>
+      <main class="page" id="page"></main>
+      <nav class="bottomnav" id="bottomnav" aria-label="Main"></nav>
+
+      <div class="scrim" id="scrim" hidden></div>
+      <section class="panel" id="panel" role="dialog" aria-label="Notifications" hidden>
+        <div class="ph"><h2 id="phTitle">Notifications</h2>
+          <button class="link" id="markAll">Mark all read</button>
+          <button class="link xbtn" id="closeP">Close</button></div>
+        <div id="listMode">
+          <div class="tabs" role="tablist">
+            <button role="tab" data-tab="all" aria-selected="true">All<span class="n" id="nAll"></span></button>
+            <button role="tab" data-tab="todo" aria-selected="false">To do<span class="n" id="nTodo"></span></button>
+          </div>
+        </div>
+        <div class="list" id="list"></div>
+        <div class="set" id="set" hidden></div>
+        <div class="pf"><span id="pfText">Works on the clinic network when the internet is down</span><button class="link" id="toSet">What I get</button></div>
+      </section>
+
+      <div class="toasts" id="toasts" aria-live="polite"></div>
+    </div>
+  </div>
+</div>
+</div>
+<p class="note">Bell in the top bar of every screen. Badge = unread count, red when something urgent is unread. <b>To do</b> holds work waiting for you and empties itself when the work is done. Desktop and tablet: a panel under the bell. Phone: a sheet from the bottom. New ones pop up for 5 seconds; urgent ones stay until you act.</p>
+
+<script>
+const I={
+  lab:'<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/>',
+  scan:'<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 8v6M9 11h6"/>',
+  pt:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
+  heart:'<path d="M3 12h4l2-5 4 10 2-5h6"/>',
+  cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  pill:'<rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-35 12 12)"/>',
+  money:'<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
+  cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',
+  home:'<path d="M4 11l8-7 8 7v9H4z"/>', list:'<path d="M8 6h12M8 12h12M8 18h12M4 6h0M4 12h0M4 18h0"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>'
+};
+const svg=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
+
+const R={
+ doctor:{name:'Dr. Anu Mathew',me:'AM',title:'My patients',nav:[['home','Today'],['pt','Patients'],['lab','Reports'],['cal','Schedule']],
+  page:`<h1>My patients today</h1><p class="sub">Room 2. 5 waiting, 14 seen</p>
+   <div class="counts"><div><b>5</b><span>Waiting</span></div><div><b>14</b><span>Seen</span></div><div><b>3</b><span>Reports ready</span></div><div><b>2</b><span>Tests pending</span></div></div>
+   <div class="rows"><div><span class="tok">A-15</span><span class="g"><b>Sreejith P., 41</b><small>Headache 2 days. BP 150/96</small></span></div>
+   <div><span class="tok">A-16</span><span class="g"><b>Abdul Salam, 58</b><small>Sugar review</small></span></div>
+   <div><span class="tok">A-17</span><span class="g"><b>Fathima K., 52</b><small>BP review</small></span></div></div>`,
+  items:[
+   {g:'Urgent',ic:'lab',c:'bad',t:'Critical result: Rajan M., 63',p:'Potassium 6.4 (very high). Lab L-229, approved by Ravi.',time:'2 min',urgent:1,todo:1,a:['Open report','Seen']},
+   {g:'Today',ic:'heart',c:'',t:'Vitals done: Sreejith P., A-15',p:'BP 150/96 (high), sugar 212. Sent by Nurse Jisha.',time:'6 min',unread:1,a:['Open patient']},
+   {g:'Today',ic:'lab',c:'lab',t:'Report ready: Nisha Thomas',p:'Lipid profile. LDL 158 (high).',time:'18 min',unread:1,a:['Open report']},
+   {g:'Today',ic:'scan',c:'lab',t:'X-ray reported: Muhammed Rafi',p:'Chest X-ray. Dr. Kiran: no active disease.',time:'40 min',unread:1,a:['Open report']},
+   {g:'Today',ic:'pt',c:'wait',t:'Reception added notes: Abdul Salam, A-16',p:'Sugar 248 at home. Asks for a medicine change.',time:'52 min',a:['Open patient']},
+   {g:'Earlier',ic:'cal',c:'',t:'2 new bookings for tomorrow',p:'Online link and WhatsApp. 16 booked now.',time:'Yesterday',a:['Open schedule']}
+  ],
+  normal:{ic:'lab',c:'lab',t:'Report ready: Fathima K.',p:'HbA1c 7.9 (high).',a:['Open report']},
+  urgent:{ic:'heart',c:'bad',t:'Critical vitals: Shameer A., A-18',p:'SpO₂ 89 %. Nurse asks you to see now.',a:['Open patient','Seen'],todo:1},
+  kinds:[['Report ready','Lab and scan reports you ordered',1,1,0],['Critical result','Clinic admin keeps this on',1,1,1,1],['Patient ready','Vitals done, notes from reception',1,0,0],['Bookings','New, moved or cancelled',1,0,0]]},
+ lab:{name:'Ravi K. (Lab in-charge)',me:'RK',title:'Lab',nav:[['home','Today'],['lab','Tests'],['list','Samples'],['gear','Settings']],
+  page:`<h1>Lab today</h1><p class="sub">Main lab. 2 technicians on duty</p>
+   <div class="counts"><div><b>6</b><span>Take sample</span></div><div><b>9</b><span>Testing</span></div><div><b>4</b><span>To approve</span></div><div><b>31</b><span>Done</span></div></div>
+   <div class="rows"><div><span class="tok">L-231</span><span class="g"><b>Nisha Thomas</b><small>Lipid profile. Entered by Jisha</small></span></div>
+   <div><span class="tok">L-232</span><span class="g"><b>Abdul Salam</b><small>HbA1c, fasting sugar</small></span></div></div>`,
+  items:[
+   {g:'Urgent',ic:'lab',c:'bad',t:'Urgent test ordered: Shameer A.',p:'CBC, dengue NS1. Dr. Anu marked urgent.',time:'1 min',urgent:1,todo:1,a:['Open test','Seen']},
+   {g:'Today',ic:'lab',c:'wait',t:'Approve L-231: Nisha Thomas',p:'Lipid profile, 2 values high.',time:'9 min',unread:1,todo:1,a:['Approve and send','Open']},
+   {g:'Today',ic:'lab',c:'wait',t:'Approve L-232: Abdul Salam',p:'HbA1c 8.4, fasting sugar 168.',time:'14 min',unread:1,todo:1,a:['Approve and send','Open']},
+   {g:'Today',ic:'pt',c:'',t:'New test ordered: Fathima K.',p:'HbA1c. Dr. Anu.',time:'30 min',a:['Open test']},
+   {g:'Earlier',ic:'cloud',c:'',t:'Reagent below reorder level',p:'Glucose reagent: 2 packs left.',time:'Yesterday',a:['Open stock']}
+  ],
+  normal:{ic:'pt',c:'',t:'New test ordered: Sreejith P.',p:'Lipid profile, creatinine. Dr. Anu.',a:['Open test']},
+  urgent:{ic:'lab',c:'bad',t:'Report waiting 2 hours: L-226',p:'Thyroid profile for Dr. Hari is late.',a:['Open','Seen'],todo:1},
+  kinds:[['Test ordered','New tests for the lab',1,1,0],['Waiting for approval','Reports entered by technicians',1,1,1],['Urgent test','Clinic admin keeps this on',1,1,1,1],['Low stock','Reagents and kits',1,0,0]]},
+ admin:{name:'Shabna (Clinic admin)',me:'SA',title:'Clinic today',nav:[['home','Today'],['pt','Staff'],['money','Money'],['gear','Settings']],
+  page:`<h1>Al Shifa Clinic today</h1><p class="sub">Perinthalmanna. 4 doctors on duty</p>
+   <div class="counts"><div><b>86</b><span>Patients</span></div><div><b>₹41,200</b><span>Collected</span></div><div><b>3</b><span>No-shows</span></div><div><b>2</b><span>To approve</span></div></div>
+   <div class="rows"><div><span class="tok">Dr.</span><span class="g"><b>Dr. Anu Mathew</b><small>14 seen, 5 waiting</small></span></div>
+   <div><span class="tok">Dr.</span><span class="g"><b>Dr. Hari Menon</b><small>11 seen, 7 waiting. Running 20 min late</small></span></div></div>`,
+  items:[
+   {g:'Urgent',ic:'cloud',c:'bad',t:'Backup missed for 2 days',p:'Google Drive asked to sign in again.',time:'Today',urgent:1,todo:1,a:['Fix backup','Seen']},
+   {g:'Today',ic:'cal',c:'wait',t:'Leave request: Nurse Jisha',p:'26–27 Dec. Roster has cover for 26th only.',time:'20 min',unread:1,todo:1,a:['Approve','Reject']},
+   {g:'Today',ic:'money',c:'wait',t:'Expense above ₹5,000: AC repair',p:'₹7,800 by Ravi. Bill photo added.',time:'1 h',unread:1,todo:1,a:['Approve','Open']},
+   {g:'Today',ic:'pt',c:'',t:'Dr. Hari running 20 min late',p:'7 patients were told on WhatsApp.',time:'1 h',a:['Open queue']},
+   {g:'Earlier',ic:'pill',c:'',t:'5 medicines expire in 30 days',p:'Worth ₹3,460. Return to supplier?',time:'Yesterday',a:['Open list']}
+  ],
+  normal:{ic:'money',c:'wait',t:'Expense to approve: printer ink',p:'₹5,400 by reception.',a:['Approve','Open'],todo:1},
+  urgent:{ic:'cloud',c:'bad',t:'Reception PC not synced for 6 hours',p:'12 changes waiting on Reception 2.',a:['Open','Seen'],todo:1},
+  kinds:[['Approvals','Leave, expenses above limit',1,1,1],['Backups and sync','Clinic admin keeps this on',1,1,1,1],['Day summary','At 9 pm',0,0,1],['Stock and expiry','Daily, at 9 am',1,0,0]]}
+};
+
+const S={role:'doctor',tab:'todo',items:[],open:false,settings:false};
+const $=id=>document.getElementById(id);
+const unread=()=>S.items.filter(i=>i.unread||i.urgent);
+
+function setRole(r){
+  S.role=r; const c=R[r];
+  S.items=c.items.map(x=>({...x})); S.tab='all';
+  $('wtitle').textContent='ClinicFlow — '+c.name; $('ptitle').textContent=c.title; $('me').textContent=c.me;
+  $('page').innerHTML=c.page;
+  const nav=c.nav.map((n,i)=>`<button ${i?'':'aria-current="true"'}>${svg(n[0])}${n[1]}</button>`).join('');
+  $('rail').innerHTML=nav; $('bottomnav').innerHTML=nav;
+  $('toasts').innerHTML=''; closePanel(); render();
+}
+
+function render(){
+  const u=unread(), urgent=u.some(i=>i.urgent);
+  const b=$('badge'); b.hidden=!u.length; b.textContent=u.length>9?'9+':u.length; b.classList.toggle('urgent',urgent);
+  $('bell').setAttribute('aria-label',`Notifications, ${u.length} unread${urgent?', urgent':''}`);
+  const todo=S.items.filter(i=>i.todo);
+  $('nTodo').textContent=todo.length; $('nAll').textContent=S.items.length;
+  document.querySelectorAll('[data-tab]').forEach(t=>t.setAttribute('aria-selected',t.dataset.tab===S.tab));
+  const show=S.tab==='todo'?todo:S.items;
+  if(!show.length){$('list').innerHTML=`<div class="empty"><b>Nothing waiting for you</b>New work shows here as soon as it is sent to you.</div>`;return}
+  let html='',g='';
+  show.forEach(it=>{
+    const idx=S.items.indexOf(it);
+    if(it.g!==g){g=it.g;html+=`<div class="grp">${g}</div>`}
+    const cls=it.urgent?'urgent':it.unread?'unread':'';
+    const acts=it.a.map((a,k)=>{
+      const kind=k===0?(it.urgent?'danger':/Approve/.test(a)?'go':'primary'):'';
+      return `<button class="btn ${kind}" data-act="${idx}" data-k="${k}">${a}</button>`}).join('');
+    html+=`<article class="it ${cls}"><span class="ic ${it.c}">${svg(it.ic)}</span>
+      <div class="top"><b>${it.urgent?'<span class="tag urg">Urgent</span>':''}${it.todo&&!it.urgent?'<span class="tag todo">To do</span>':''}${it.t}</b><time>${it.time}</time></div>
+      <p>${it.p}</p><div class="acts">${acts}</div></article>`;
+  });
+  $('list').innerHTML=html;
+}
+
+function renderSettings(){
+  const k=R[S.role].kinds;
+  $('set').innerHTML=`<p>Choose how each kind reaches you. The bell always shows everything.</p>
+   <div class="srow h"><span>Kind</span><span>Pop-up</span><span>Phone push</span><span>WhatsApp</span></div>`+
+   k.map(r=>`<div class="srow"><span><b>${r[0]}</b><small>${r[1]}</small></span>${[2,3,4].map(i=>
+     `<button class="tg" role="switch" aria-label="${r[0]}: ${['pop-up','phone push','WhatsApp'][i-2]}" aria-checked="${!!r[i]}" ${r[5]?'disabled':''}></button>`).join('')}</div>`).join('')+
+   `<div class="quiet"><span><b>Quiet hours</b><br><small style="color:var(--muted)">No push or WhatsApp. Urgent still comes.</small></span><b style="font-family:var(--mono)">9 pm – 7 am</b></div>`;
+}
+
+function openPanel(){S.open=true;$('panel').hidden=false;$('scrim').hidden=false;$('bell').setAttribute('aria-expanded','true');
+  setTimeout(()=>$('panel').querySelector('[aria-selected=true]')?.focus(),0)}
+function closePanel(){S.open=false;S.settings=false;$('panel').hidden=true;$('scrim').hidden=true;$('bell').setAttribute('aria-expanded','false');showSettings(false)}
+function showSettings(on){S.settings=on;$('set').hidden=!on;$('list').hidden=on;$('listMode').hidden=on;$('markAll').hidden=on;
+  $('phTitle').textContent=on?'What I get':'Notifications';$('toSet').textContent=on?'Back to notifications':'What I get';
+  $('pfText').textContent=on?'Saved by itself':'Works on the clinic network when the internet is down';
+  if(on)renderSettings()}
+
+function toast(it,i){
+  const el=document.createElement('div'); el.className='toast'+(it.urgent?' urgent':''); el.setAttribute('role',it.urgent?'alert':'status');
+  el.innerHTML=`<b>${it.urgent?'Urgent: ':''}${it.t}</b><button class="x" aria-label="Close">×</button><p>${it.p}</p>
+   <div class="acts">${it.a.map((a,k)=>`<button class="btn ${k?'':'primary'}" data-toast-act="${i}" data-k="${k}">${a}</button>`).join('')}</div>`;
+  $('toasts').prepend(el);
+  const kill=()=>el.remove();
+  el.querySelector('.x').onclick=kill; el.querySelectorAll('[data-toast-act]').forEach(b=>b.onclick=()=>{act(+b.dataset.toastAct,+b.dataset.k);kill()});
+  if(!it.urgent) setTimeout(kill,5000);
+}
+function info(msg){const el=document.createElement('div');el.className='toast';el.setAttribute('role','status');el.innerHTML=`<b>${msg}</b>`;$('toasts').prepend(el);setTimeout(()=>el.remove(),2500)}
+
+function act(i,k){
+  const it=S.items[i]; if(!it)return;
+  const label=it.a[k];
+  if(it.todo && (k===0&&/Approve|Fix/.test(label) || /Seen|Reject/.test(label))){
+    S.items.splice(i,1); info(/Approve/.test(label)?'Approved. Removed from everyone\'s bell':/Reject/.test(label)?'Rejected. They have been told':'Marked as seen');
+  } else { it.unread=0; if(it.urgent&&k===0){it.urgent=0;it.unread=0;it.todo=0} info(label+' (opens the screen)'); }
+  render();
+}
+
+function arrive(kind){
+  const src={...R[S.role][kind]}; src.g=kind==='urgent'?'Urgent':'Today'; src.time='now'; src.unread=1; if(kind==='urgent')src.urgent=1;
+  S.items.unshift(src); S.items.sort((a,b)=>(b.urgent||0)-(a.urgent||0)); render(); toast(src,S.items.indexOf(src));
+}
+
+$('bell').onclick=()=>S.open?closePanel():openPanel();
+$('scrim').onclick=closePanel; $('closeP').onclick=closePanel;
+$('markAll').onclick=()=>{S.items.forEach(i=>{if(!i.urgent)i.unread=0});render()};
+$('toSet').onclick=()=>showSettings(!S.settings);
+$('set').addEventListener('click',e=>{const t=e.target.closest('.tg');if(t&&!t.disabled)t.setAttribute('aria-checked',t.getAttribute('aria-checked')!=='true')});
+$('list').addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)act(+b.dataset.act,+b.dataset.k)});
+document.querySelectorAll('[data-tab]').forEach(t=>t.onclick=()=>{S.tab=t.dataset.tab;render()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.open){closePanel();$('bell').focus()}});
+$('sendNormal').onclick=()=>arrive('normal'); $('sendUrgent').onclick=()=>arrive('urgent');
+document.querySelectorAll('[data-role]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-role]').forEach(x=>x.setAttribute('aria-pressed',x===b));setRole(b.dataset.role)});
+document.querySelectorAll('[data-size]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-size]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('frame').dataset.size=b.dataset.size});
+setRole('doctor'); openPanel();
+</script>
+</body>
+</html>

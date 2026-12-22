@@ -1,5 +1,7 @@
 # 15 — Notifications: every hand-over tells the next person
 
+Mock-up: [mockups/notifications.html](mockups/notifications.html) (Doctor / Lab in-charge / Clinic admin, Desktop / Tablet / Phone).
+
 Rule: **when work moves from one person to another, the next person is told at once**, and the item stays in their
 list until it is done. Nobody has to keep checking a screen to find out that something is waiting.
 

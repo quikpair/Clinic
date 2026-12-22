@@ -45,16 +45,24 @@ Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, De
 
 - **New patient** button on the patients list and in the top bar. Phone number first; people already using that phone
   are shown so nobody is registered twice; then name, age, sex → *Save and add to queue*.
-- Opening a patient shows **steps** — one small page at a time with big chips and fields:
-  - Doctor: Problem → Check (BP, sugar…) → Diagnosis → Medicines → Tests → Finish.
-  - Receptionist: Details → Problem → Check → Send to the doctor. What reception writes shows on the doctor's screen as
-    "From reception" before the patient walks in.
-  - Nurse: Check → Send.
+- Opening a patient: on tablet and phone the patient's name stays in the top bar (tap it to jump to **General**), and
+  a row of **tabs** sits right under it, scrolling sideways. The rest of the screen is the open tab. Desktop keeps the
+  patient column on the left with the same tabs as a list.
+  - Doctor tabs: General → Problem → Check (BP, sugar…) → Diagnosis → Medicines → Tests → Finish.
+  - Receptionist tabs: General → Problem → Check → Send to the doctor. What reception writes shows on the doctor's
+    General tab as "From reception" before the patient walks in.
+  - **General** = everything basic on one page: phone and address, flags (diabetic, allergies), today's BP/sugar/pulse/
+    weight, medicines taken now, last visit, reports.
+- **Medicines:** one search box. Typing shows matches from the medicine list with *In pharmacy / Not in stock*;
+  suggestions come from the diagnosis picked (e.g. Hypertension → Telmisartan, Amlodipine) plus *Same as last visit*.
+  **Any medicine can be typed freely** — if it is not in the list it is added as written, marked "Written as typed",
+  and prints exactly like that (pharmacy sees it as not linked to stock).
 - **Fixed action bar** at the bottom, always visible: *Back* · *History* · *Save* · **Next: (step name)**; on the last
   step it turns green (*Finish and print*, *Send to Dr. Anu*). Nobody hunts for a button.
 - **History:** a column on the right on desktop; on tablet and phone the *History* button opens a **bottom sheet**
   (BP/sugar/weight trend, past visits that open on tap, reports, medicines taken now). Close by tapping outside.
 - Medicines as cards with Morning / Noon / Night and After food buttons and a days counter — no typing "1-0-1".
+- Notification bell: [mockups/notifications.html](mockups/notifications.html) (doc 15).
 
 ## 2c. Rules every screen must pass (from the design check, 2026-12-22)
 
