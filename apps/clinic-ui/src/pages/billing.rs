@@ -285,11 +285,17 @@ fn Bill(
                         </tbody>
                     </table>
                     <div class="add-row">
-                        <select class="input" aria-label="Add a test or service" prop:value=move || add.get() on:change=move |ev| add_service(event_target_value(&ev))>
-                            <option value="">"Add a test or service"</option>
-                            {move || services.get().into_iter().map(|s| view! { <option value=s.id.clone()>{format!("{}, {}", s.name, rs(s.default_price))}</option> }).collect_view()}
-                        </select>
-                        <input class="input" inputmode="numeric" placeholder="Discount %" aria-label="Discount percent" prop:value=move || discount.get() on:input=move |ev| discount.set(event_target_value(&ev))/>
+                        <div class="field">
+                            <label for="addsvc">"Add a test or service"</label>
+                            <select id="addsvc" class="input" prop:value=move || add.get() on:change=move |ev| add_service(event_target_value(&ev))>
+                                <option value="">"Pick one"</option>
+                                {move || services.get().into_iter().map(|s| view! { <option value=s.id.clone()>{format!("{}, {}", s.name, rs(s.default_price))}</option> }).collect_view()}
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="billdisc">"Discount %"</label>
+                            <input id="billdisc" class="input num" inputmode="numeric" prop:value=move || discount.get() on:input=move |ev| discount.set(event_target_value(&ev))/>
+                        </div>
                     </div>
                 </div>
                 <div class="panel section">

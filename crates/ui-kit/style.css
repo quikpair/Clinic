@@ -2,7 +2,7 @@
    haldi for tokens. Layout follows the width the app has: desktop >= 1100, tablet 700-1099, phone < 700. */
 :root{
   --base:#F4F6F5; --paper:#fff; --chrome:#E9EEEC; --zebra:#F8FAF9;
-  --ink:#1B2430; --ink-2:#2C3A47; --muted:#5D6B74; --line:#DCE2E0; --edge:#8E9D99;
+  --ink:#1B2430; --ink-2:#2C3A47; --muted:#5D6B74; --line:#DCE2E0; --edge:#7B8A86;
   --blue:#1767A8; --blue-d:#134F80; --blue-soft:#E4EEF7;
   --haldi:#E3A21A; --haldi-soft:#FBF1DA; --haldi-ink:#6B4A00;
   --ok:#2E7D57; --ok-d:#246546; --ok-soft:#E2F1E8;
@@ -73,10 +73,10 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 
 .stepper{display:inline-flex;align-items:center;border:1px solid var(--edge);border-radius:var(--r-s);background:var(--paper)}
 .stepper:focus-within{border-color:var(--blue);outline:2px solid var(--blue)}
-.stepper button{width:var(--ctl);height:calc(var(--ctl) - 2px);border:0;background:transparent;display:grid;place-items:center;border-radius:6px}
+.stepper button{width:var(--ctl);height:var(--ctl);border:0;background:transparent;display:grid;place-items:center;border-radius:6px}
 .stepper button:hover{background:var(--chrome)}
 .stepper button .ico{width:16px;height:16px}
-.stepper input{width:44px;height:calc(var(--ctl) - 2px);border:0;background:transparent;text-align:center;font-family:var(--mono);font-weight:700;padding:0}
+.stepper input{width:44px;height:var(--ctl);border:0;background:transparent;text-align:center;font-family:var(--mono);font-weight:700;padding:0}
 .stepper input:focus{outline:0}
 
 .badge{display:inline-flex;align-items:center;gap:6px;padding:2px 9px 2px 8px;border-radius:999px;font-size:var(--fs-s);font-weight:700;background:var(--chrome);color:var(--ink);white-space:nowrap}
@@ -153,8 +153,9 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .tabs-bottom{display:none}
 .bell{position:relative}
 .bell .dot{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:9px;background:var(--bad);color:#fff;font:700 11px var(--mono);display:grid;place-items:center;padding:0 4px;border:2px solid var(--paper);box-sizing:content-box;pointer-events:none}
-.scrim{position:fixed;inset:0;border:0;background:transparent;z-index:19;cursor:default}
-.drop{position:absolute;right:0;top:calc(100% + 8px);width:380px;max-height:min(70vh,560px);overflow:auto;background:var(--paper);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--lift);z-index:20}
+/* Notifications: a modal dialog (focus stays inside, Esc closes) that sits under the bell like a menu. */
+.drop{position:fixed;inset:66px var(--pad) auto auto;margin:0;padding:0;width:380px;max-height:min(70vh,560px);overflow:auto;background:var(--paper);color:var(--ink);font-size:var(--fs);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--lift)}
+.drop::backdrop{background:transparent}
 .drop-head{padding:12px 14px;border-bottom:1px solid var(--line);font-weight:700;position:sticky;top:0;background:var(--paper)}
 .drop .item{display:grid;gap:2px;width:100%;text-align:left;padding:11px 14px 11px 26px;border:0;border-bottom:1px solid var(--line);background:var(--paper);position:relative}
 .drop .item:last-child{border-bottom:0}
@@ -239,7 +240,7 @@ table.lines tr:last-child td{border-bottom:0}
 table.lines .amt{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 table.lines .c-chk,table.lines .c-x{width:1%}
 table.lines .c-qty{width:1%;white-space:nowrap}
-.add-row{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:10px;padding:12px 16px;border-top:1px solid var(--line)}
+.add-row{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:10px;align-items:end;padding:12px 16px;border-top:1px solid var(--line)}
 .sum{display:grid;grid-template-columns:1fr auto;gap:6px 14px}
 .sum>:nth-child(even){text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .sum .total{font-size:24px;font-weight:700;padding-top:10px;margin-top:4px;border-top:1px solid var(--line);line-height:1.2}
@@ -260,6 +261,7 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 .bubble{align-self:flex-start;max-width:min(72%,560px);padding:8px 12px;border-radius:12px 12px 12px 3px;background:var(--paper);box-shadow:0 1px 1px rgba(27,36,48,.08);overflow-wrap:anywhere}
 .bubble.out{align-self:flex-end;background:#D5EEDF;border-radius:12px 12px 3px 12px}
 .bubble .meta{font-size:11.5px;color:var(--muted);margin-top:3px;text-align:right}
+.bubble.out .meta{color:#4F5D66}
 .bubble .note{margin-top:6px}
 .composer{display:flex;gap:10px;padding:12px var(--pad);border-top:1px solid var(--line);background:var(--paper)}
 .chat>.note{margin:12px var(--pad)}
@@ -269,6 +271,7 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 /* ---------- tablet: same rail, bigger touch targets, money under the bill ---------- */
 @container app (max-width:1099px){
   .shell,.signin{--fs:16px;--fs-s:14px;--ctl:44px;--row:60px;--pad:16px}
+  .chip,.btn.small{min-height:var(--ctl)}
   .shell{grid-template:"rail top" auto "rail main" minmax(0,1fr)/84px minmax(0,1fr)}
   .status{display:none}
   .top .conn{display:inline-flex}
@@ -295,7 +298,7 @@ table.lines .c-qty{width:1%;white-space:nowrap}
   .tabs-bottom .nav{flex:1;width:auto;min-height:58px;border-radius:0;color:var(--muted)}
   .tabs-bottom .nav.on{color:var(--blue-d)}
   .tabs-bottom .nav.on::before{content:"";position:absolute;top:0;left:22%;right:22%;height:3px;border-radius:0 0 3px 3px;background:var(--blue)}
-  .drop{position:fixed;left:8px;right:8px;top:64px;width:auto}
+  .drop{inset:66px 8px auto 8px;width:auto}
   .now{flex-direction:column;gap:14px;padding:16px}
   .tally{border-left:0;border-top:1px solid var(--ink-2);padding-top:12px}
   .tally div{padding-left:0;flex:1}

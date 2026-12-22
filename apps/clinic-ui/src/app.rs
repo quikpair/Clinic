@@ -147,6 +147,16 @@ fn Shell(session: Session) -> impl IntoView {
     });
     let conn = move || if online.get() { "Online" } else { "No connection" };
 
+    // Notifications open as a real dialog: focus stays inside it and Esc closes it.
+    let drop = NodeRef::<leptos::html::Dialog>::new();
+    Effect::new(move |_| {
+        if bell_open.get()
+            && let Some(d) = drop.get()
+        {
+            let _ = d.show_modal();
+        }
+    });
+
     let nav = {
         let allowed = allowed.clone();
         move || {
@@ -193,8 +203,18 @@ fn Shell(session: Session) -> impl IntoView {
                     </button>
                     {move || (unread.get() > 0).then(|| view! { <span class="dot">{unread.get()}</span> })}
                     <Show when=move || bell_open.get()>
-                        <button class="scrim" aria-label="Close notifications" on:click=move |_| bell_open.set(false)></button>
-                        <div class="drop" role="dialog" aria-label="Notifications">
+                        <dialog
+                            class="drop"
+                            node_ref=drop
+                            aria-label="Notifications"
+                            on:close=move |_| bell_open.set(false)
+                            on:click=move |ev| {
+                                // A click on the dialog itself is a click outside the list (its backdrop).
+                                if event_target::<web_sys::Element>(&ev).tag_name() == "DIALOG" {
+                                    bell_open.set(false);
+                                }
+                            }
+                        >
                             <div class="drop-head">"Notifications"</div>
                             {move || {
                                 let list = notes.get();
@@ -221,7 +241,7 @@ fn Shell(session: Session) -> impl IntoView {
                                         .into_any()
                                 }
                             }}
-                        </div>
+                        </dialog>
                     </Show>
                 </div>
                 <button class="btn icon signout" aria-label="Sign out" on:click=sign_out><Icon name="logout"/></button>
