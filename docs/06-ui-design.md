@@ -49,6 +49,9 @@ Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, De
   a row of **tabs** sits right under it, scrolling sideways. The rest of the screen is the open tab. Desktop keeps the
   patient column on the left with the same tabs as a list.
   - Doctor tabs: General → Problem → Check (BP, sugar…) → Diagnosis → Medicines → Tests → Finish.
+  - Nurse tabs: General → Vitals → Note → Send to the doctor.
+  - Lab tabs: General (tests ordered, fasting, note from the doctor) → Sample (label, tube, taken / not fasting) →
+    Results (high/low marked by themselves) → Check and send (in-charge approves; technicians send for approval).
   - Receptionist tabs: General → Problem → Check → Send to the doctor. What reception writes shows on the doctor's
     General tab as "From reception" before the patient walks in.
   - **General** = everything basic on one page: phone and address, flags (diabetic, allergies), today's BP/sugar/pulse/
@@ -57,6 +60,8 @@ Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, De
   suggestions come from the diagnosis picked (e.g. Hypertension → Telmisartan, Amlodipine) plus *Same as last visit*.
   **Any medicine can be typed freely** — if it is not in the list it is added as written, marked "Written as typed",
   and prints exactly like that (pharmacy sees it as not linked to stock).
+- **Reception's Today's patients** has a doctor filter at the top (All doctors, Dr. Anu, Dr. Hari… with counts), and
+  every card shows the doctor's name under the patient's name.
 - **Fixed action bar** at the bottom, always visible: *Back* · *History* · *Save* · **Next: (step name)**; on the last
   step it turns green (*Finish and print*, *Send to Dr. Anu*). Nobody hunts for a button.
 - **History:** a column on the right on desktop; on tablet and phone the *History* button opens a **bottom sheet**

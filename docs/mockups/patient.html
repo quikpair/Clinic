@@ -42,8 +42,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .appbar .abtitle b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .appbar .abtitle small{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .window.inpatient .appbar .abtitle{cursor:pointer}
-[data-role=reception] .doc-only{display:none !important}
-[data-role=doctor] .rec-only{display:none !important}
 .who h2 button{border:0;background:none;padding:0;font:inherit;cursor:pointer;text-align:left}
 .iconbtn{width:42px;height:42px;border-radius:10px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;cursor:pointer;flex:none}
 .iconbtn svg{width:20px;height:20px}
@@ -81,6 +79,14 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .pc b{font-size:16px}
 .pc .why{color:var(--muted);font-size:13px}
 .pc .st{justify-self:start}
+.pc.hasdoc .tok{grid-row:span 4}
+.pc .doc{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--blue)}
+.pc .doc::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.docfilter{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;align-items:center;scrollbar-width:none}
+.docfilter::-webkit-scrollbar{display:none}
+.docfilter .c{white-space:nowrap;min-height:44px}
+.docfilter .cn{font:600 12px var(--mono);opacity:.8;margin-left:2px}
+.flabel{font-size:13px;color:var(--muted);margin-right:2px}
 .pc.now{border:2px solid var(--blue);background:#F6FAFE}
 .sect{font-size:13px;color:var(--muted);margin:16px 2px 8px}
 .pill{font-size:12px;padding:2px 9px;border-radius:10px;white-space:nowrap;display:inline-block}
@@ -158,6 +164,17 @@ textarea{min-height:84px;resize:vertical}
 .card p{margin:0;font-size:14px}
 .card .from{margin:0}
 .linkbtn{border:0;background:none;color:var(--blue);cursor:pointer;font-size:14px;padding:8px 0;min-height:40px}
+
+.res{display:flex;flex-direction:column;gap:8px}
+.rr{display:grid;grid-template-columns:minmax(0,1fr) 150px 64px;gap:10px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.rr small{display:block;font-size:12.5px;color:var(--muted)}
+.ri{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:0 10px;height:46px}
+.ri:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+.ri input{border:0;outline:0;width:100%;min-width:0;font:600 19px var(--mono);background:transparent}
+.ri em{font-style:normal;font-size:12px;color:var(--muted)}
+.ri.hi{border-color:var(--bad);background:#FFF8F6}
+.rf{font-size:13px;font-weight:700;color:var(--ok)}
+.rf.hi{color:var(--bad)}
 
 /* medicine search */
 .msearch{position:relative;margin-bottom:12px}
@@ -248,6 +265,8 @@ details .in p{margin:6px 0}
   .lhead .btn{flex:1}
   .vit{grid-template-columns:repeat(2,minmax(0,1fr))}
   .gen{grid-template-columns:1fr}
+  .rr{grid-template-columns:minmax(0,1fr) 120px}
+  .rf{grid-column:1/-1;margin-top:-4px}
   .kv{grid-template-columns:repeat(2,minmax(0,1fr))}
   .actionbar{padding:10px 12px;gap:6px}
   .actionbar .prog{display:none}
@@ -267,6 +286,8 @@ details .in p{margin:6px 0}
   <div class="group" role="group" aria-label="Who"><span>Person</span>
     <button data-role="doctor" aria-pressed="true">Doctor</button>
     <button data-role="reception" aria-pressed="false">Receptionist</button>
+    <button data-role="nurse" aria-pressed="false">Nurse</button>
+    <button data-role="lab" aria-pressed="false">Lab</button>
   </div>
   <div class="group" role="group" aria-label="Screen size"><span>Screen</span>
     <button data-size="desktop" aria-pressed="true">Desktop</button>
@@ -293,21 +314,8 @@ details .in p{margin:6px 0}
         <div class="lhead"><h1 id="lh">My patients today<small>Dr. Anu Mathew, Room 2. 5 waiting, 14 seen</small></h1>
           <button class="btn addp">New patient</button><button class="btn primary" id="nextPt">Next patient</button></div>
         <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input aria-label="Search patients" placeholder="Search by name, phone or number"></label>
-        <div class="sect">In room now</div>
-        <div class="cards">
-          <button class="pc now" data-open><span class="tok">A-15</span><b>Sreejith P., 41</b><span class="why">Headache 2 days. BP 150/96</span><span class="st pill in">In room</span></button>
-        </div>
-        <div class="sect">Waiting</div>
-        <div class="cards">
-          <button class="pc" data-open><span class="tok">A-16</span><b>Abdul Salam, 58</b><span class="why">Sugar review</span><span class="st pill ok">Notes added by reception</span></button>
-          <button class="pc" data-open><span class="tok">A-17</span><b>Fathima K., 52</b><span class="why">BP review</span><span class="st pill ok">Vitals done</span></button>
-          <button class="pc" data-open><span class="tok">A-18</span><b>Shameer A., 36</b><span class="why">New patient. Fever</span><span class="st pill wait">Just arrived</span></button>
-          <button class="pc" data-open><span class="tok">A-19</span><b>Priya Nair, 31</b><span class="why">Booked 11:30</span><span class="st pill wait">Not here yet</span></button>
-        </div>
-        <div class="sect">Reports ready</div>
-        <div class="cards">
-          <button class="pc" data-open><span class="tok">Lab</span><b>Nisha Thomas, 47</b><span class="why">Lipid profile, 2 high</span><span class="st pill bad">See report</span></button>
-        </div>
+        <div class="docfilter" id="docFilter" role="group" aria-label="Filter by doctor" hidden></div>
+        <div id="cardsArea"></div>
       </section>
 
       <!-- patient page -->
@@ -316,7 +324,7 @@ details .in p{margin:6px 0}
           <button class="back" id="backList">‹ My patients</button>
           <div class="who"><div class="av">SP</div><div><h2><button type="button" class="toGeneral">Sreejith P.</button></h2><div class="meta">Male, 41. A-15. MRN CLN-000415</div></div></div>
           <span class="flag">Diabetic</span><span class="flag">No allergies known</span>
-          <div class="from doc-only"><b>From reception, 10:42</b>Headache 2 days. Missed BP tablets. BP 150/96, sugar 212.</div>
+          <div class="from" data-for="doctor nurse"><b>From reception, 10:42</b>Headache 2 days. Missed BP tablets. BP 150/96, sugar 212.</div>
           <ol class="steps" id="steps"></ol>
           <div class="stepbar" id="stepbar"></div>
         </aside>
@@ -329,16 +337,48 @@ details .in p{margin:6px 0}
                 <div class="who"><div class="av">SP</div><div><h2>Sreejith P.</h2><div class="meta">Male, 41. A-15. MRN CLN-000415</div></div></div>
                 <span class="flag">Diabetic</span><span class="flag">No allergies known</span>
                 <p style="margin-top:8px">+91 98470 31122. Kunnappally, Perinthalmanna</p>
-                <button class="linkbtn rec-only">Edit details</button>
+                <button class="linkbtn" data-for="reception">Edit details</button>
               </div>
-              <div class="card doc-only"><h4>From reception, 10:42</h4><div class="from">Headache 2 days. Missed BP tablets.</div></div>
-              <div class="card rec-only"><h4>Seeing</h4><div class="chips" style="margin:0"><button class="c" aria-pressed="true">Dr. Anu Mathew</button><button class="c" aria-pressed="false">Dr. Hari Krishnan</button></div></div>
-              <div class="card wide"><h4>Today <button class="linkbtn" data-goto="check">Change</button></h4>
+              <div class="card" data-for="doctor nurse"><h4>From reception, 10:42</h4><div class="from">Headache 2 days. Missed BP tablets.</div></div>
+              <div class="card" data-for="reception"><h4>Seeing</h4><div class="chips" style="margin:0"><button class="c" aria-pressed="true">Dr. Anu Mathew</button><button class="c" aria-pressed="false">Dr. Hari Krishnan</button></div></div>
+              <div class="card wide" data-for="doctor reception nurse"><h4>Today <button class="linkbtn" data-goto="check">Change</button></h4>
                 <div class="kv"><div class="hi"><b>150/96</b><span>BP, high</span></div><div class="hi"><b>212</b><span>Sugar, high</span></div><div><b>84</b><span>Pulse</span></div><div><b>82 kg</b><span>Weight</span></div></div></div>
-              <div class="card"><h4>Taking now</h4><ul><li>Telmisartan 40 mg, morning</li><li>Metformin 500 mg, morning and night</li></ul></div>
-              <div class="card"><h4>Last visit, 14 Nov <button class="linkbtn openHist">History</button></h4><p>BP review with Dr. Anu. BP 142/90. Told to cut salt.</p></div>
+              <div class="card" data-for="doctor nurse"><h4>Taking now</h4><ul><li>Telmisartan 40 mg, morning</li><li>Metformin 500 mg, morning and night</li></ul></div>
+              <div class="card" data-for="doctor reception nurse"><h4>Last visit, 14 Nov <button class="linkbtn openHist">History</button></h4><p>BP review with Dr. Anu. BP 142/90. Told to cut salt.</p></div>
+              <div class="card wide" data-for="lab"><h4>Tests ordered</h4>
+                <div class="kv"><div><b>L-236</b><span>Lab number</span></div><div><b>2</b><span>HbA1c, lipid profile</span></div><div><b>Yes</b><span>Fasting, 12 h</span></div><div><b>10:58</b><span>By Dr. Anu</span></div></div></div>
+              <div class="card" data-for="lab"><h4>Note from the doctor</h4><p>Check if fasting. Sugar 212 today.</p></div>
               <div class="card wide"><h4>Reports</h4><p>HbA1c 6.4 % (Aug). Chest X-ray normal (Mar 2025). Nothing waiting.</p></div>
             </div>
+          </div>
+          <div class="pane" data-step="nnote">
+            <h3>Note for the doctor</h3><p class="hint">Tap what you saw, then add a few words.</p>
+            <div class="chips"><button class="c" aria-pressed="false">Pain</button><button class="c" aria-pressed="false">Vomiting</button><button class="c" aria-pressed="false">Pregnant</button><button class="c" aria-pressed="true">Fasting</button><button class="c" aria-pressed="false">Injection given</button><button class="c" aria-pressed="false">Dressing done</button></div>
+            <span class="label">In words</span><textarea>Missed BP tablets this week. Feels giddy when standing.</textarea>
+          </div>
+          <div class="pane" data-step="sample">
+            <h3>Take the sample</h3><p class="hint">Stick the label on the tube, then tap Taken.</p>
+            <div class="card" style="margin-bottom:12px"><h4>Label <button class="linkbtn">Print again</button></h4>
+              <div class="kv"><div><b>L-236-1</b><span>Barcode</span></div><div><b>Grey cap</b><span>HbA1c tube</span></div><div><b>Red cap</b><span>Lipid tube</span></div><div><b>11:05</b><span>Time</span></div></div></div>
+            <span class="label">Sample</span>
+            <div class="chips"><button class="c" aria-pressed="true">Taken</button><button class="c" aria-pressed="false">Not fasting, come tomorrow</button><button class="c" aria-pressed="false">Could not take</button><button class="c" aria-pressed="false">Sent outside lab</button></div>
+            <span class="label">Note</span><textarea style="min-height:60px">Fasting 12 hours confirmed.</textarea>
+          </div>
+          <div class="pane" data-step="results">
+            <h3>Enter results</h3><p class="hint">High and low show by themselves. Machine results fill in when connected.</p>
+            <div class="res">
+              <div class="rr"><span><b>HbA1c</b><small>Normal below 5.7 %</small></span><label class="ri hi"><input aria-label="HbA1c" inputmode="decimal" value="7.9"><em>%</em></label><span class="rf hi">High</span></div>
+              <div class="rr"><span><b>Total cholesterol</b><small>Normal below 200</small></span><label class="ri hi"><input aria-label="Total cholesterol" inputmode="decimal" value="236"><em>mg/dL</em></label><span class="rf hi">High</span></div>
+              <div class="rr"><span><b>LDL</b><small>Normal below 130</small></span><label class="ri hi"><input aria-label="LDL" inputmode="decimal" value="158"><em>mg/dL</em></label><span class="rf hi">High</span></div>
+              <div class="rr"><span><b>HDL</b><small>Normal above 40</small></span><label class="ri"><input aria-label="HDL" inputmode="decimal" value="46"><em>mg/dL</em></label><span class="rf">Normal</span></div>
+              <div class="rr"><span><b>Triglycerides</b><small>Normal below 150</small></span><label class="ri"><input aria-label="Triglycerides" inputmode="decimal" value="142"><em>mg/dL</em></label><span class="rf">Normal</span></div>
+            </div>
+          </div>
+          <div class="pane" data-step="approve">
+            <h3>Check and send</h3><p class="hint">Goes to Dr. Anu and to the patient on WhatsApp. Technicians send it to the in-charge to approve.</p>
+            <div class="summary"><div><span>HbA1c</span><span style="color:var(--bad);font-weight:700">7.9 % High</span></div><div><span>Total cholesterol</span><span style="color:var(--bad);font-weight:700">236 High</span></div><div><span>LDL</span><span style="color:var(--bad);font-weight:700">158 High</span></div><div><span>HDL, triglycerides</span><span>Normal</span></div><div><span>Last HbA1c</span><span>6.4 % in Aug</span></div></div>
+            <span class="label" style="margin-top:12px">Remark on the report</span><input class="inp" placeholder="Optional">
+            <div class="chips" style="margin-top:12px"><button class="c" aria-pressed="false">Repeat test</button></div>
           </div>
           <div class="pane" data-step="details">
             <h3>Check details</h3><p class="hint">Ask the patient and fix anything wrong.</p>
@@ -442,8 +482,23 @@ details .in p{margin:6px 0}
 const I={steth:'<path d="M6 3v6a6 6 0 0 0 12 0V3M12 15v3a3 3 0 0 0 6 0v-2"/><circle cx="18" cy="14" r="2"/>',
   today:'<path d="M4 6h16M4 12h16M4 18h10"/>',cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   person:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',file:'<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7"/>',
+  heart:'<path d="M3 12h4l2-5 4 10 2-5h6"/>',tube:'<path d="M9 3h6M10 3v15a2 2 0 0 0 4 0V3M10 10h4"/>',
   bill:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>'};
 const svg=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'+I[k]+'</svg>';
+const LIST={
+  doctor:[['In room now',[['A-15','Sreejith P., 41','Headache 2 days. BP 150/96','in','In room',1]]],
+    ['Waiting',[['A-16','Abdul Salam, 58','Sugar review','ok','Notes added by reception'],['A-17','Fathima K., 52','BP review','ok','Vitals done'],['A-18','Shameer A., 36','New patient. Fever','wait','Just arrived']]],
+    ['Reports ready',[['Lab','Nisha Thomas, 47','Lipid profile, 2 high','bad','See report']]]],
+  reception:[['Waiting',[['A-15','Sreejith P., 41','Headache','wait','Add notes',1,'Dr. Anu Mathew'],['A-16','Abdul Salam, 58','Sugar review','ok','Notes added',0,'Dr. Anu Mathew'],
+      ['B-07','Ayesha Nasrin, 6','Fever','in','With nurse',0,'Dr. Hari Krishnan'],['B-08','Joseph Varghese, 70','Kidney report','wait','Add notes',0,'Dr. Hari Krishnan'],['C-03','Lakshmi Devi, 29','Pregnancy check','ok','Notes added',0,'Dr. Sana Ibrahim']]],
+    ['With the doctor',[['A-14','Mary Joseph, 66','BP review','in','In room 2',0,'Dr. Anu Mathew'],['C-02','Fida K., 24','Skin rash','in','In room 4',0,'Dr. Sana Ibrahim']]],
+    ['Not here yet',[['A-19','Priya Nair, 31','Booked 11:30','wait','Not here yet',0,'Dr. Anu Mathew'],['C-05','Ramesh K., 45','Booked 12:00','wait','Not here yet',0,'Dr. Sana Ibrahim']]]],
+  nurse:[['Waiting for vitals',[['A-15','Sreejith P., 41','For Dr. Anu. Diabetic','wait','6 min',1],['B-07','Ayesha Nasrin, 6','For Dr. Hari. Child','wait','4 min'],['C-03','Lakshmi Devi, 29','For Dr. Sana. Pregnant','wait','2 min']]],
+    ['Sent to doctor',[['A-14','Mary Joseph, 66','BP 162/98','bad','High BP']]]],
+  lab:[['Take sample',[['L-236','Sreejith P., 41','HbA1c, lipid profile. Fasting','wait','Waiting 5 min',1],['L-237','Ayesha Nasrin, 6','CBC. Child','wait','Waiting 2 min']]],
+    ['Testing',[['L-233','Joseph Varghese, 70','Kidney function','in','In machine']]],
+    ['Check and send',[['L-231','Nisha Thomas, 47','Lipid profile, Dr. Anu','bad','2 high'],['L-229','Reshma V., 24','CBC, Dr. Sana','ok','Normal']]]]
+};
 const ROLES={
   doctor:{title:'Dr. Anu Mathew',list:'My patients today<small>Dr. Anu Mathew, Room 2. 5 waiting, 14 seen</small>',
     nav:[['steth','My patients'],['file','Reports'],['person','Patients'],['cal','Schedule']],
@@ -452,7 +507,15 @@ const ROLES={
   reception:{title:'Reception',list:'Today\'s patients<small>All doctors. 6 waiting. Tap a patient to add notes for the doctor</small>',
     nav:[['today','Today'],['cal','Booking'],['person','Patients'],['bill','Billing']],
     steps:[['general','General'],['problem','Problem'],['check','Check'],['send','Send']],
-    last:'Send to Dr. Anu'}
+    last:'Send to Dr. Anu'},
+  nurse:{title:'Nurse Bindu',list:'Waiting for vitals<small>Nurse station. 3 waiting, 21 done today</small>',
+    nav:[['heart','Vitals'],['person','Patients'],['today','Today']],
+    steps:[['general','General'],['check','Vitals'],['nnote','Note'],['send','Send']],
+    last:'Send to Dr. Anu',next:'Next for vitals',pt:'Sreejith P., A-15'},
+  lab:{title:'Lab, Ravi',list:'Lab worklist<small>Main lab. 2 to take, 1 testing, 2 to check</small>',
+    nav:[['tube','Worklist'],['file','Sent reports'],['person','Patients']],
+    steps:[['general','General'],['sample','Sample'],['results','Results'],['approve','Check and send']],
+    last:'Approve and send',next:'Scan sample barcode',pt:'Sreejith P., L-236',noAdd:1}
 };
 const win=document.getElementById('win'),frame=document.getElementById('frame');
 const listview=document.getElementById('listview'),pview=document.getElementById('pview');
@@ -463,11 +526,33 @@ function setRole(r){
   role=r;win.dataset.role=r;const R=ROLES[r];
   document.getElementById('title').textContent='ClinicFlow — '+R.title;
   document.getElementById('lh').innerHTML=R.list;
-  document.getElementById('nextPt').hidden=r!=='doctor';
-  document.getElementById('backList').textContent=r==='doctor'?'‹ My patients':'‹ Today\'s patients';
+  document.getElementById('nextPt').hidden=r==='reception';
+  document.getElementById('nextPt').textContent=R.next||'Next patient';
+  document.querySelectorAll('.addp').forEach(b=>b.hidden=!!R.noAdd);
+  document.querySelectorAll('[data-for]').forEach(e=>e.hidden=!e.dataset.for.split(' ').includes(r));
+  docFilter='all';renderCards();
+  document.getElementById('backList').textContent={doctor:'‹ My patients',reception:'‹ Today\'s patients',nurse:'‹ Waiting for vitals',lab:'‹ Lab worklist'}[r];
   const navHtml=R.nav.map((n,i)=>'<button'+(i===0?' aria-current="true"':'')+'>'+svg(n[0])+n[1]+'</button>').join('');
   document.getElementById('rail').innerHTML=navHtml;document.getElementById('bottomnav').innerHTML=navHtml;
   buildSteps();showList();
+}
+const centerIn=(box,el)=>{if(el)box.scrollLeft=el.offsetLeft-box.offsetLeft-(box.clientWidth-el.offsetWidth)/2};
+let docFilter='all';
+function renderCards(){
+  const L=LIST[role], docs=[...new Set(L.flatMap(([,it])=>it.map(c=>c[6]).filter(Boolean)))];
+  const all=L.flatMap(([,it])=>it).filter(c=>c[6]);
+  const fb=document.getElementById('docFilter');
+  fb.hidden=!docs.length;
+  fb.innerHTML='<span class="flabel">Doctor</span>'+[['all','All doctors',all.length],...docs.map(d=>[d,d,all.filter(c=>c[6]===d).length])]
+    .map(([k,t,n])=>'<button class="c" data-doc="'+k+'" aria-pressed="'+(docFilter===k)+'">'+t+' <span class="cn">'+n+'</span></button>').join('');
+  fb.querySelectorAll('[data-doc]').forEach(b=>b.onclick=()=>{docFilter=b.dataset.doc;renderCards()});
+  centerIn(fb,fb.querySelector('[aria-pressed=true]'));
+  document.getElementById('cardsArea').innerHTML=L.map(([t,items])=>{
+    const it=items.filter(c=>docFilter==='all'||c[6]===docFilter); if(!it.length)return '';
+    return '<div class="sect">'+t+' ('+it.length+')</div><div class="cards">'+it.map(c=>'<button class="pc'+(c[5]?' now':'')+(c[6]?' hasdoc':'')+'" data-open><span class="tok">'+c[0]+'</span><b>'+c[1]+'</b>'+
+      (c[6]?'<span class="doc">'+c[6]+'</span>':'')+'<span class="why">'+c[2]+'</span><span class="st pill '+c[3]+'">'+c[4]+'</span></button>').join('')+'</div>'}).join('')||
+    '<p class="hint" style="margin-top:16px">No patients for this doctor today.</p>';
+  document.querySelectorAll('[data-open]').forEach(b=>b.onclick=showPatient);
 }
 function buildSteps(){
   const S=ROLES[role].steps;
@@ -488,15 +573,14 @@ function goStep(i){
   nb.className='btn '+(last?'go':'primary');
   document.getElementById('prevBtn').style.visibility=step===0?'hidden':'visible';
   document.querySelector('.pmain').scrollTop=0;
-  document.querySelector('#stepbar [aria-current]')?.scrollIntoView({inline:'center',block:'nearest'});
+  centerIn(document.getElementById('stepbar'),document.querySelector('#stepbar [aria-current]'));
   if(S[step][0]==='medicines')renderMeds();
 }
 function showList(){pview.hidden=true;listview.hidden=false;win.classList.remove('inpatient');closeHist();
-  document.getElementById('abName').textContent=role==='doctor'?'My patients':'Today';document.getElementById('abSub').hidden=true;document.getElementById('abBack').hidden=true;}
+  document.getElementById('abName').textContent={doctor:'My patients',reception:'Today',nurse:'Vitals',lab:'Lab worklist'}[role];document.getElementById('abSub').hidden=true;document.getElementById('abBack').hidden=true;}
 function showPatient(){listview.hidden=true;pview.hidden=false;win.classList.add('inpatient');goStep(0);
-  document.getElementById('abName').textContent='Sreejith P., A-15';document.getElementById('abSub').hidden=false;document.getElementById('abBack').hidden=false;}
+  document.getElementById('abName').textContent=ROLES[role].pt||'Sreejith P., A-15';document.getElementById('abSub').hidden=false;document.getElementById('abBack').hidden=false;}
 
-document.querySelectorAll('[data-open]').forEach(b=>b.onclick=showPatient);
 document.getElementById('nextPt').onclick=showPatient;
 document.getElementById('backList').onclick=showList;
 document.getElementById('abBack').onclick=showList;

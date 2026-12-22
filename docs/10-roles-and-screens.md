@@ -56,3 +56,5 @@ for the whole clinic; Super admin manages tenants and modules (doc 02).
 ## 5. Next mock-ups
 
 Pharmacy counter, billing counter, patient portal (phone), token TV screen, consultation print-out (prescription).
+
+Patient page for doctor, reception, nurse and lab: one tabs layout, see [mockups/patient.html](mockups/patient.html) and doc 06 §2b.
