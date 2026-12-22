@@ -79,6 +79,19 @@ Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, De
 - Medicines as cards with Morning / Noon / Night and After food buttons and a days counter — no typing "1-0-1".
 - Notification bell: [mockups/notifications.html](mockups/notifications.html) (doc 15).
 
+## 2b-2. Billing counters (pharmacy and reception)
+
+Both counters share one layout, taken from the Billing app's counter: a top bar with a sidebar button and count (F6),
+one search box (F3), drawer status and bills kept for later; a sidebar of who is waiting (a drawer on tablet and
+phone); bill lines in the middle; money and **Keep for later (F8)** / **Pay (F9)** on the right (bottom on tablet and
+phone); the same collect-payment sheet. Tablet adds tiles on the right for fast tapping.
+
+- Pharmacy: [mockups/pharmacy-counter.html](mockups/pharmacy-counter.html). Sidebar = doctors' prescriptions.
+- Reception: [mockups/reception-billing.html](mockups/reception-billing.html). Sidebar = patients ready to bill,
+  with a doctor filter: doctor finished, tests or scans to pay before they start, bookings to pay before check-in.
+  Lines carry the doctor (for the doctor's share). Bill to patient, insurance or company (credit account). Earlier
+  dues can be collected on the same payment. Paying tells the lab, scan room or check-in at once.
+
 ## 2c. Rules every screen must pass (from the design check, 2026-12-22)
 
 - Visible focus ring on every control, including inputs inside styled boxes (use `:focus-within` on the box; never
