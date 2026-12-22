@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/store"]
+members = ["crates/domain", "crates/store", "crates/notify"]
 # The Tauri shell is built on its own (desktop/mobile toolchains), see apps/clinic/README.md.
 exclude = ["apps/clinic/src-tauri"]
 

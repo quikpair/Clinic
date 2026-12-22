@@ -1,0 +1,528 @@
+//! WhatsApp services: connect (Embedded Signup, new number or coexistence), receive webhooks into each tenant's
+//! inbox, process the inbox (patients, delivery status, coexistence echoes, history, contacts), staff replies,
+//! and the outbox worker that talks to Meta.
+
+use crate::config::Config;
+use crate::graph::{Graph, GraphError};
+use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
+use clinicflow_store::repo::notifications::{self, New};
+use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
+use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum WaError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Graph(#[from] GraphError),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Conflict(String),
+    #[error("{0}")]
+    Forbidden(String),
+    #[error("Your plan allows {0} WhatsApp number(s). Ask us to add more.")]
+    Limit(i64),
+    #[error("signature does not match")]
+    BadSignature,
+}
+
+pub type Result<T, E = WaError> = std::result::Result<T, E>;
+
+/// What the browser needs to open Meta's Embedded Signup popup.
+#[derive(Debug, Clone, Serialize)]
+pub struct Session {
+    pub driver: crate::Driver,
+    pub app_id: Option<String>,
+    pub config_id: Option<String>,
+    pub graph_version: String,
+    pub ready: bool,
+}
+
+/// What Meta's popup gave the browser.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Complete {
+    pub code: String,
+    pub waba_id: String,
+    /// Not sent for a WhatsApp Business app number (`FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING`).
+    pub phone_number_id: Option<String>,
+    pub business_id: Option<String>,
+    /// Two-step verification PIN for a new number; made up when not given.
+    pub pin: Option<String>,
+    /// Keep using the WhatsApp Business app on the phone.
+    #[serde(default)]
+    pub coexistence: bool,
+}
+
+#[derive(Clone)]
+pub struct WhatsApp {
+    pub cfg: Config,
+    pub graph: Arc<dyn Graph>,
+    pub tenants: Tenants,
+}
+
+const GREETINGS: [&str; 8] = ["hi", "hii", "hello", "hai", "menu", "0", "start", "main menu"];
+const STAFF_WORDS: [&str; 5] = ["staff", "agent", "help", "human", "call me"];
+
+impl WhatsApp {
+    pub fn new(cfg: Config, graph: Arc<dyn Graph>, tenants: Tenants) -> WhatsApp {
+        WhatsApp { cfg, graph, tenants }
+    }
+
+    pub fn session(&self) -> Session {
+        Session { driver: self.cfg.driver, app_id: self.cfg.app_id.clone(), config_id: self.cfg.embedded_signup_config_id.clone(), graph_version: self.cfg.graph_version.clone(), ready: self.cfg.ready() }
+    }
+
+    // ------------------------------------------------------------------ connect
+
+    /// Finish Embedded Signup for `tenant` (doc 16 §2).
+    pub async fn complete(&self, tenant: &Tenant, c: &Complete) -> Result<Number> {
+        if !tenant.has_module("whatsapp") {
+            return Err(WaError::Forbidden("WhatsApp is not in this clinic's plan".into()));
+        }
+        if c.code.trim().is_empty() || c.waba_id.trim().is_empty() {
+            return Err(WaError::Invalid("Meta did not finish the signup. Please try again.".into()));
+        }
+        let db = self.tenants.db(tenant).await?;
+        if wa::active_number_count(&db).await? >= tenant.whatsapp_numbers_limit {
+            return Err(WaError::Limit(tenant.whatsapp_numbers_limit));
+        }
+        let token = self.graph.exchange_code(c.code.trim()).await?;
+        let pn = match c.phone_number_id.as_deref().filter(|s| !s.is_empty()) {
+            Some(p) => p.to_owned(),
+            None => {
+                let list = self.graph.phone_numbers(&token, &c.waba_id).await?;
+                rules::pick_number(&list, c.coexistence).map_err(|n| WaError::Invalid(format!("Could not tell which number to connect ({n} found). Connect again and pick one number.")))?
+            }
+        };
+        if self.tenants.wa_taken_elsewhere(&tenant.id, &pn, &c.waba_id).await? {
+            return Err(WaError::Conflict("This WhatsApp number is already connected to another clinic".into()));
+        }
+        self.graph.subscribe_app(&token, &c.waba_id, self.cfg.webhook_override_url.as_deref(), self.cfg.verify_token.as_deref()).await?;
+        if !c.coexistence {
+            // A new API number is registered with a two-step PIN. A coexistence number is owned by the phone app.
+            let pin = c.pin.clone().filter(|p| p.len() == 6 && p.chars().all(|ch| ch.is_ascii_digit())).unwrap_or_else(|| format!("{:06}", rand::random::<u32>() % 1_000_000));
+            self.graph.register_number(&token, &pn, &pin).await?;
+        }
+        let details = self.graph.phone_number(&token, &pn).await?;
+        let clinics: Vec<String> = sqlx_clinics(&db).await?;
+        let mut tx = db.begin().await?;
+        let number_id = wa::save_connection(
+            &mut tx,
+            &ConnectRow {
+                waba_id: &c.waba_id,
+                business_id: c.business_id.as_deref(),
+                token_sealed: self.tenants.sealer().seal(&token)?,
+                via: "embedded",
+                phone_number_id: &pn,
+                display_phone_number: &details.display_phone_number,
+                verified_name: details.verified_name.as_deref(),
+                quality_rating: details.quality_rating.as_deref(),
+                onboarding_type: if c.coexistence { "coexistence" } else { "new" },
+                clinic_id: (clinics.len() == 1).then(|| clinics[0].clone()),
+            },
+        )
+        .await?;
+        if c.coexistence {
+            for t in COEXISTENCE_SYNCS {
+                outbox::enqueue(&mut tx, "whatsapp.coexistence_sync", &format!("wa.coexistence_sync:{number_id}:{t}"), &json!({"number_id": number_id, "sync_type": t})).await?;
+            }
+        }
+        tx.commit().await?;
+        self.tenants.wa_register(&tenant.id, &pn, &c.waba_id).await?;
+        tracing::info!(tenant = %tenant.slug, phone_number_id = %pn, coexistence = c.coexistence, "whatsapp number connected");
+        Ok(wa::number_by_id(&db, &number_id).await?)
+    }
+
+    pub async fn disconnect(&self, tenant: &Tenant, number_id: &str) -> Result<()> {
+        let db = self.tenants.db(tenant).await?;
+        let n = wa::number_by_id(&db, number_id).await?;
+        wa::disconnect(&db, number_id).await?;
+        self.tenants.wa_unregister(&n.phone_number_id).await?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ webhooks
+
+    /// `GET /webhooks/whatsapp`
+    pub fn verify_subscription(&self, mode: Option<&str>, token: Option<&str>, challenge: Option<&str>) -> Option<String> {
+        rules::verify_subscription(mode, token, challenge, self.cfg.verify_token.as_deref().unwrap_or_default())
+    }
+
+    /// `POST /webhooks/whatsapp`: check the signature, then store each item in its tenant's inbox (once).
+    /// Returns how many new items were stored. Unknown numbers are ignored.
+    pub async fn receive(&self, body: &[u8], signature: Option<&str>) -> Result<usize> {
+        let secret = self.cfg.app_secret.as_deref().unwrap_or_default();
+        if secret.is_empty() || !rules::verify_signature(secret, body, signature) {
+            return Err(WaError::BadSignature);
+        }
+        let v: Value = serde_json::from_slice(body).map_err(|_| WaError::Invalid("not JSON".into()))?;
+        let mut stored = 0;
+        for ev in rules::parse_webhook(&v) {
+            let Some(tenant_id) = self.tenants.wa_tenant(ev.phone_number_id()).await? else {
+                tracing::debug!(pn = ev.phone_number_id(), "webhook for an unknown number");
+                continue;
+            };
+            let tenant = self.tenants.by_id(&tenant_id).await?;
+            let db = self.tenants.db(&tenant).await?;
+            let payload = serde_json::to_value(&ev).unwrap_or(Value::Null);
+            if wa::inbox_insert(&db, &ev.dedupe_key(), ev.kind(), &payload).await? {
+                stored += 1;
+            }
+        }
+        Ok(stored)
+    }
+
+    // ------------------------------------------------------------------ inbox
+
+    /// Work through the tenant's webhook inbox.
+    pub async fn process_inbox(&self, db: &Db) -> Result<usize> {
+        let rows = wa::inbox_claim(db, 50).await?;
+        let n = rows.len();
+        for row in rows {
+            let res = match serde_json::from_str::<Event>(&row.payload) {
+                Ok(ev) => self.handle(db, ev).await,
+                Err(e) => Err(WaError::Invalid(format!("bad inbox item: {e}"))),
+            };
+            match res {
+                Ok(()) => wa::inbox_done(db, &row.id).await?,
+                Err(e) => {
+                    tracing::warn!(error = %e, kind = %row.kind, "inbox item failed");
+                    wa::inbox_fail(db, &row, &e.to_string()).await?;
+                }
+            }
+        }
+        Ok(n)
+    }
+
+    async fn handle(&self, db: &Db, ev: Event) -> Result<()> {
+        let Some(number) = wa::number_by_pn(db, ev.phone_number_id()).await? else { return Ok(()) };
+        if number.active == 0 {
+            return Ok(());
+        }
+        match ev {
+            Event::Message { wamid, from, profile_name, ts, content, raw, .. } => self.on_message(db, &number, &wamid, &from, profile_name, ts, &content, &raw).await,
+            Event::Status { wamid, status, error, .. } => Ok(wa::set_status(db, &wamid, &status, error.as_deref()).await?),
+            Event::Echo { wamid, to, ts, content, raw, .. } => self.on_echo(db, &number, &wamid, &to, ts, &content, &raw).await,
+            Event::History { progress, chunk, .. } => self.on_history(db, &number, progress, &chunk).await,
+            Event::Contacts { items, .. } => {
+                for (phone, name) in rules::contact_names(&items) {
+                    wa::fill_contact_name(db, &number.id, &phone, &name).await?;
+                }
+                wa::stamp_number(db, &number.id, "contacts_synced_at").await?;
+                Ok(())
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn on_message(&self, db: &Db, number: &Number, wamid: &str, from: &str, profile_name: Option<String>, ts: i64, content: &Content, raw: &Value) -> Result<()> {
+        let conv = wa::conversation(db, &number.id, from, "bot").await?;
+        let at = if ts > 0 { ts } else { now_ms() };
+        let mut tx = db.begin().await?;
+        let stored = wa::insert_message(&mut tx, &NewMessage { conversation_id: &conv.id, direction: "in", source: "patient", wamid: Some(wamid), kind: &content.kind, body: content.text.as_deref(), payload: raw, status: "received", sent_by: None, at }).await?;
+        if stored.is_none() {
+            return Ok(()); // already handled
+        }
+        let reopened = conv.state == "closed";
+        wa::update_conversation(
+            &mut tx,
+            &conv.id,
+            &ConvUpdate {
+                state: reopened.then(|| "bot".to_owned()),
+                last_message_at: Some(at),
+                last_inbound_at: Some(at),
+                preview: content.text.clone(),
+                add_unread: true,
+                contact_name_if_empty: profile_name.clone(),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let state = if reopened { "bot".to_owned() } else { conv.state.clone() };
+        if state == "human" {
+            notifications::notify(&mut tx, New { user_id: conv.assigned_to.as_deref(), role: conv.assigned_to.is_none().then_some("reception"), kind: "whatsapp.message", title: format!("WhatsApp: {}", profile_name.or(conv.contact_name.clone()).unwrap_or_else(|| from.to_owned())), body: content.text.clone().unwrap_or_default(), link: Some(format!("/whatsapp/{}", conv.id)), urgent: false }).await?;
+        }
+        tx.commit().await?;
+        if state == "bot" && number.bot_scope != "off" && rules::bot_may_answer(conv.bot_paused_until, now_ms()) {
+            self.bot(db, number, &conv.id, from, content).await?;
+        }
+        Ok(())
+    }
+
+    /// The bot's first answers. Booking flows inside WhatsApp come with the booking engine (doc 17, slice 11);
+    /// until then the bot greets, shows the menu and hands over to staff.
+    async fn bot(&self, db: &Db, number: &Number, conv_id: &str, to: &str, content: &Content) -> Result<()> {
+        let text = content.text.as_deref().unwrap_or_default().trim().to_lowercase();
+        let reply = content.reply_id.as_deref().unwrap_or_default();
+        let wants_staff = reply == "menu:staff" || STAFF_WORDS.iter().any(|w| text == *w);
+        let greeting = reply == "menu:main" || GREETINGS.contains(&text.as_str());
+        let name = number.verified_name.clone().unwrap_or_else(|| "the clinic".into());
+        if wants_staff || reply == "menu:book" || (number.bot_scope == "booking" && !greeting) || (!greeting && !reply.is_empty()) {
+            let msg = if reply == "menu:book" {
+                "Thank you. Please send the day and the doctor you would like to see; our staff will confirm your time here."
+            } else {
+                "Thank you. Our staff will reply here shortly."
+            };
+            if number.bot_scope != "booking" || wants_staff || reply == "menu:book" {
+                self.queue_text(db, number, conv_id, to, msg, "bot", None).await?;
+            }
+            let mut tx = db.begin().await?;
+            wa::update_conversation(&mut tx, conv_id, &ConvUpdate { state: Some("human".into()), ..Default::default() }).await?;
+            notifications::notify(&mut tx, New { user_id: None, role: Some("reception"), kind: "whatsapp.handover", title: "WhatsApp chat needs a reply".into(), body: content.text.clone().unwrap_or_default(), link: Some(format!("/whatsapp/{conv_id}")), urgent: false }).await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+        let body = json!({
+            "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "body": {"text": format!("Hello! Welcome to {name}. How can we help you today?")},
+                "action": {"buttons": [
+                    {"type": "reply", "reply": {"id": "menu:book", "title": "Book appointment"}},
+                    {"type": "reply", "reply": {"id": "menu:main", "title": "Main menu"}},
+                    {"type": "reply", "reply": {"id": "menu:staff", "title": "Talk to staff"}}
+                ]}
+            }
+        });
+        self.queue(db, number, conv_id, to, "interactive", Some("Welcome menu"), &body, "bot", None).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn on_echo(&self, db: &Db, number: &Number, wamid: &str, to: &str, ts: i64, content: &Content, raw: &Value) -> Result<()> {
+        let conv = wa::conversation(db, &number.id, to, "bot").await?;
+        let at = if ts > 0 { ts } else { now_ms() };
+        let mut tx = db.begin().await?;
+        let stored = wa::insert_message(&mut tx, &NewMessage { conversation_id: &conv.id, direction: "out", source: "business_app", wamid: Some(wamid), kind: &content.kind, body: content.text.as_deref(), payload: raw, status: "sent", sent_by: None, at }).await?;
+        if stored.is_none() {
+            return Ok(());
+        }
+        // Staff answered from the phone: the bot keeps quiet in this chat for a while; "#bot" hands it back.
+        let pause = rules::bot_pause_after_echo(content.text.as_deref(), now_ms(), self.cfg.coexistence_pause_hours);
+        wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { bot_paused_until: Some(pause), last_message_at: Some(at), preview: content.text.clone(), unread: Some(0), ..Default::default() }).await?;
+        tx.commit().await?;
+        wa::stamp_number(db, &number.id, "last_app_echo_at").await?;
+        Ok(())
+    }
+
+    async fn on_history(&self, db: &Db, number: &Number, progress: i64, chunk: &Value) -> Result<()> {
+        let msgs = rules::history_messages(chunk);
+        let mut by_thread: std::collections::BTreeMap<String, Vec<rules::HistoryMessage>> = Default::default();
+        for m in msgs {
+            by_thread.entry(m.wa_id.clone()).or_default().push(m);
+        }
+        for (wa_id, list) in by_thread {
+            // Old chats arrive closed: no bot, no notifications.
+            let conv = wa::conversation(db, &number.id, &wa_id, "closed").await?;
+            let mut tx = db.begin().await?;
+            let (mut latest, mut latest_in, mut preview) = (None::<i64>, None::<i64>, None::<String>);
+            for m in list {
+                let raw = json!({"id": m.wamid, "type": m.content.kind, "text": m.content.text});
+                let stored = wa::insert_message(&mut tx, &NewMessage { conversation_id: &conv.id, direction: if m.inbound { "in" } else { "out" }, source: "history", wamid: Some(&m.wamid), kind: &m.content.kind, body: m.content.text.as_deref(), payload: &raw, status: if m.inbound { "received" } else { "sent" }, sent_by: None, at: m.ts }).await?;
+                if stored.is_none() {
+                    continue;
+                }
+                if latest.is_none_or(|l| m.ts > l) {
+                    latest = Some(m.ts);
+                    preview = m.content.text.clone();
+                }
+                if m.inbound && latest_in.is_none_or(|l| m.ts > l) {
+                    latest_in = Some(m.ts);
+                }
+            }
+            if latest.is_some() {
+                wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { last_message_at: latest, last_inbound_at: latest_in, preview, ..Default::default() }).await?;
+            }
+            tx.commit().await?;
+        }
+        if progress >= 100 {
+            wa::stamp_number(db, &number.id, "history_synced_at").await?;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ sending
+
+    /// Staff reply from ClinicFlow's inbox. Free text only within 24 hours of the patient's last message.
+    pub async fn reply(&self, db: &Db, conversation_id: &str, text: &str, user_id: &str) -> Result<()> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(WaError::Invalid("Type a message".into()));
+        }
+        let conv = wa::conversation_by_id(db, conversation_id).await?;
+        if !rules::can_send_free_text(conv.last_inbound_at, now_ms()) {
+            return Err(WaError::Conflict("More than 24 hours since the patient's last message. WhatsApp allows only an approved template now.".into()));
+        }
+        let number = wa::number_by_id(db, &conv.number_id).await?;
+        if number.active == 0 {
+            return Err(WaError::Conflict("This WhatsApp number is disconnected".into()));
+        }
+        self.queue_text(db, &number, &conv.id, &conv.wa_id, text, "staff", Some(user_id)).await?;
+        let mut tx = db.begin().await?;
+        wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { state: Some("human".into()), unread: Some(0), ..Default::default() }).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Take over, resolve, or give a chat back to the bot.
+    pub async fn set_state(&self, db: &Db, conversation_id: &str, state: &str) -> Result<()> {
+        if !["bot", "human", "closed"].contains(&state) {
+            return Err(WaError::Invalid("state must be bot, human or closed".into()));
+        }
+        let mut tx = db.begin().await?;
+        wa::update_conversation(&mut tx, conversation_id, &ConvUpdate { state: Some(state.into()), bot_paused_until: (state == "bot").then_some(None), ..Default::default() }).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn queue_text(&self, db: &Db, number: &Number, conv_id: &str, to: &str, text: &str, source: &str, user: Option<&str>) -> Result<()> {
+        self.queue(db, number, conv_id, to, "text", Some(text), &json!({"type": "text", "text": {"body": text, "preview_url": false}}), source, user).await
+    }
+
+    /// Save an outgoing message as queued and hand it to the outbox, in one transaction.
+    #[allow(clippy::too_many_arguments)]
+    async fn queue(&self, db: &Db, number: &Number, conv_id: &str, to: &str, kind: &str, preview: Option<&str>, body: &Value, source: &str, user: Option<&str>) -> Result<()> {
+        let mut tx = db.begin().await?;
+        let at = now_ms();
+        let id = wa::insert_message(&mut tx, &NewMessage { conversation_id: conv_id, direction: "out", source, wamid: None, kind, body: preview, payload: body, status: "queued", sent_by: user, at })
+            .await?
+            .ok_or_else(|| WaError::Conflict("message already stored".into()))?;
+        wa::update_conversation(&mut tx, conv_id, &ConvUpdate { last_message_at: Some(at), preview: preview.map(str::to_owned), ..Default::default() }).await?;
+        outbox::enqueue(&mut tx, "whatsapp.send", &format!("wa.send:{id}"), &json!({"message_id": id, "number_id": number.id, "to": to, "body": body})).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ outbox worker
+
+    /// Carry out due outbox jobs for one tenant.
+    pub async fn run_outbox(&self, db: &Db) -> Result<usize> {
+        outbox::recover_stuck(db, 10 * 60 * 1000).await?;
+        let jobs = outbox::claim(db, 20).await?;
+        let n = jobs.len();
+        for job in jobs {
+            let p = job.payload();
+            let res = match job.kind.as_str() {
+                "whatsapp.send" => self.job_send(db, &p).await,
+                "whatsapp.template" => self.job_template(db, &p).await,
+                "whatsapp.coexistence_sync" => self.job_sync(db, &p).await,
+                other => Err(WaError::Invalid(format!("unknown job {other}"))),
+            };
+            match res {
+                Ok(()) => outbox::done(db, &job.id).await?,
+                Err(WaError::Graph(g)) if !g.permanent => outbox::fail(db, &job, &g.message, false).await?,
+                Err(e) => {
+                    if job.kind == "whatsapp.send"
+                        && let Some(mid) = p["message_id"].as_str()
+                    {
+                        wa::mark_sent(db, mid, None, "failed", Some(&e.to_string())).await?;
+                    }
+                    outbox::fail(db, &job, &e.to_string(), true).await?;
+                }
+            }
+        }
+        Ok(n)
+    }
+
+    async fn token(&self, db: &Db, number: &Number) -> Result<String> {
+        Ok(self.tenants.sealer().open(&wa::sealed_token(db, &number.account_id).await?)?)
+    }
+
+    async fn job_send(&self, db: &Db, p: &Value) -> Result<()> {
+        let (Some(mid), Some(nid), Some(to)) = (p["message_id"].as_str(), p["number_id"].as_str(), p["to"].as_str()) else {
+            return Err(WaError::Invalid("bad send job".into()));
+        };
+        let number = wa::number_by_id(db, nid).await?;
+        if number.active == 0 {
+            return Err(WaError::Conflict("number disconnected".into()));
+        }
+        let token = self.token(db, &number).await?;
+        let wamid = self.graph.send(&token, &number.phone_number_id, to, &p["body"]).await?;
+        wa::mark_sent(db, mid, Some(&wamid), "sent", None).await?;
+        Ok(())
+    }
+
+    /// Business messages (receipts, reminders) as approved templates: `{to, event, vars: [name, detail, clinic]}`.
+    async fn job_template(&self, db: &Db, p: &Value) -> Result<()> {
+        let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.active == 1) else {
+            return Ok(()); // no WhatsApp connected: nothing to send
+        };
+        let (Some(to), Some(event)) = (p["to"].as_str(), p["event"].as_str()) else { return Err(WaError::Invalid("bad template job".into())) };
+        let Some(name) = template_name(event) else { return Err(WaError::Invalid(format!("no template for {event}"))) };
+        let params: Vec<Value> = p["vars"].as_array().into_iter().flatten().map(|v| json!({"type": "text", "text": v.as_str().unwrap_or_default()})).collect();
+        let body = json!({"type": "template", "template": {"name": name, "language": {"code": "en"}, "components": [{"type": "body", "parameters": params}]}});
+        let conv = wa::conversation(db, &number.id, to, "closed").await?;
+        let token = self.token(db, &number).await?;
+        let wamid = self.graph.send(&token, &number.phone_number_id, to, &body).await?;
+        let mut tx = db.begin().await?;
+        let preview = format!("Template: {name}");
+        wa::insert_message(&mut tx, &NewMessage { conversation_id: &conv.id, direction: "out", source: "bot", wamid: Some(&wamid), kind: "template", body: Some(&preview), payload: &body, status: "sent", sent_by: None, at: now_ms() }).await?;
+        wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { last_message_at: Some(now_ms()), preview: Some(preview.clone()), ..Default::default() }).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Coexistence: ask Meta once for the phone's contacts or chat history, within 24 hours of connecting.
+    async fn job_sync(&self, db: &Db, p: &Value) -> Result<()> {
+        let (Some(nid), Some(kind)) = (p["number_id"].as_str(), p["sync_type"].as_str()) else { return Err(WaError::Invalid("bad sync job".into())) };
+        let number = wa::number_by_id(db, nid).await?;
+        let column = if kind == "history" { "history_sync_requested_at" } else { "contacts_sync_requested_at" };
+        let already = if kind == "history" { number.history_sync_requested_at } else { number.contacts_sync_requested_at };
+        if number.active == 0 || !number.is_coexistence() || already.is_some() {
+            return Ok(());
+        }
+        if !rules::sync_window_open(number.connected_at, now_ms()) {
+            wa::set_text(db, &number.id, NumberField::SyncError, Some("Meta shares old chats and contacts only within 24 hours of connecting.")).await?;
+            return Ok(());
+        }
+        let token = self.token(db, &number).await?;
+        match self.graph.request_sync(&token, &number.phone_number_id, kind).await {
+            Ok(()) => {}
+            Err(e) if e.permanent => {
+                wa::set_text(db, &number.id, NumberField::SyncError, Some(&e.message)).await?;
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        }
+        wa::stamp_number(db, &number.id, column).await?;
+        Ok(())
+    }
+
+    /// Process every tenant's inbox and outbox once (the server calls this every few seconds).
+    pub async fn tick(&self) -> Result<usize> {
+        let mut n = 0;
+        for t in self.tenants.all_active().await? {
+            let db = self.tenants.db(&t).await?;
+            n += self.process_inbox(&db).await?;
+            n += self.run_outbox(&db).await?;
+        }
+        Ok(n)
+    }
+}
+
+/// Approved template names (same as today's ClinicFlow, so existing approvals carry over).
+pub fn template_name(event: &str) -> Option<&'static str> {
+    Some(match event {
+        "appointment.booked" => "cf_appointment_booked",
+        "appointment.reminder" => "cf_appointment_reminder",
+        "appointment.cancelled" => "cf_appointment_cancelled",
+        "encounter.arrived" => "cf_token_issued",
+        "queue.token_called" => "cf_token_called",
+        "consultation.finalized" => "cf_visit_summary",
+        "lab.report_released" => "cf_lab_report",
+        "radiology.report_released" => "cf_scan_report",
+        "payment.received" => "cf_payment_received",
+        "payment.refunded" => "cf_payment_refunded",
+        "followup.reminder" => "cf_followup_reminder",
+        _ => return None,
+    })
+}
+
+async fn sqlx_clinics(db: &Db) -> Result<Vec<String>> {
+    Ok(clinicflow_store::repo::visits::clinic_ids(db).await?)
+}

@@ -198,3 +198,8 @@ pub async fn finish(tx: &mut Tx, visit_id: &str, f: &Finish) -> Result<()> {
     notifications::notify(tx, New { user_id: None, role: Some("reception"), kind: "billing.ready", title: format!("Ready to bill: {name}, {token}"), body: "Doctor finished.".into(), link: Some("/billing".into()), urgent: false }).await?;
     Ok(())
 }
+
+/// Active clinics (a single-clinic tenant maps its WhatsApp number to the clinic automatically).
+pub async fn clinic_ids(db: &Db) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT id FROM clinics WHERE status = 'active' AND deleted_at IS NULL").fetch_all(db.pool()).await?)
+}
