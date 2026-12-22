@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ClinicFlow desktop — mock-up</title>
+<title>ClinicFlow — mock-up (desktop, tablet, phone)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Atkinson+Hyperlegible+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -11,69 +11,107 @@
   --base:#F4F6F5; --panel:#FFFFFF; --rail:#1B2430; --ink:#1B2430; --muted:#5D6B74; --line:#DCE2E0;
   --blue:#1767A8; --blue-soft:#E4EEF7; --haldi:#E3A21A; --haldi-soft:#FBF1DA;
   --ok:#2E7D57; --ok-soft:#E2F1E8; --bad:#B93D2A; --bad-soft:#F7E3DF;
+  --admin:#2B2348; --admin-2:#3B3263;
   --font:"Atkinson Hyperlegible",system-ui,sans-serif; --mono:"Atkinson Hyperlegible Mono",ui-monospace,monospace;
 }
 *{box-sizing:border-box}
-body{margin:0;background:#C9D1CE;font:14px/1.45 var(--font);color:var(--ink);padding:24px}
-.switch{display:flex;gap:8px;margin:0 auto 14px;max-width:1360px}
-.switch button{font:inherit;padding:6px 14px;border-radius:6px;border:1px solid #9AA7A3;background:#E9EEEC;cursor:pointer}
-.switch button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
-.window{max-width:1360px;min-width:1240px;margin:0 auto;height:820px;background:var(--base);border-radius:10px;overflow:hidden;
-  box-shadow:0 30px 60px -20px rgba(20,35,40,.45);display:grid;grid-template-rows:34px 28px 1fr 26px}
+body{margin:0;background:#C9D1CE;font:14px/1.45 var(--font);color:var(--ink);padding:20px}
+button{font:inherit;color:inherit}
 button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 
-/* title + menu */
-.titlebar{display:flex;align-items:center;gap:8px;padding:0 12px;background:#E6EBE9;border-bottom:1px solid var(--line)}
+/* mock-up controls (not part of the app) */
+.controls{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin:0 auto 14px;max-width:1360px}
+.group{display:flex;gap:6px;align-items:center}
+.group > span{font-size:13px;color:#3d4a50;margin-right:2px}
+.group button{padding:6px 12px;border-radius:6px;border:1px solid #9AA7A3;background:#E9EEEC;cursor:pointer;font-size:13px}
+.group button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+/* the frame is the size container: the app reacts to its own width, so previews and real screens behave the same */
+.frame{container:win/inline-size;margin:0 auto;width:100%;max-width:1360px;transition:max-width .25s}
+.frame[data-size=tablet]{max-width:834px}
+.frame[data-size=phone]{max-width:390px}
+.window{height:min(820px,calc(100dvh - 90px));min-height:560px;background:var(--base);border-radius:10px;overflow:hidden;
+  box-shadow:0 30px 60px -20px rgba(20,35,40,.45);display:flex;flex-direction:column;position:relative}
+.frame[data-size=tablet] .window{height:min(1000px,calc(100dvh - 90px));border-radius:18px}
+.frame[data-size=phone] .window{height:min(800px,calc(100dvh - 90px));border-radius:28px}
+
+/* ---------- desktop chrome ---------- */
+.titlebar{flex:none;height:34px;display:flex;align-items:center;gap:8px;padding:0 12px;background:#E6EBE9;border-bottom:1px solid var(--line)}
 .dots span{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
 .dots span:nth-child(1){background:#EE6A5F}.dots span:nth-child(2){background:#F5BE4F}.dots span:nth-child(3){background:#62C554}
-.titlebar .t{flex:1;text-align:center;color:var(--muted);font-size:13px}
+.titlebar .t{flex:1;text-align:center;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .search{width:300px;height:24px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--muted);
   font-size:12px;display:flex;align-items:center;padding:0 8px;justify-content:space-between}
 kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 4px;background:#F4F6F5;color:var(--muted)}
-.menubar{display:flex;gap:2px;padding:0 8px;background:#EEF2F0;border-bottom:1px solid var(--line);font-size:13px}
-.menubar span{padding:4px 10px;border-radius:4px}
+.btn kbd.on-dark{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.menubar{flex:none;height:28px;display:flex;gap:2px;padding:0 8px;background:#EEF2F0;border-bottom:1px solid var(--line);font-size:13px;align-items:center}
+.menubar span{padding:3px 10px;border-radius:4px}
 .menubar span:hover{background:#DDE4E1}
 
-/* body */
-.body{display:grid;grid-template-columns:64px 1fr;min-height:0}
-.rail{background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:6px}
-.rail button{width:48px;height:48px;border:0;border-radius:8px;background:transparent;color:#AFC0C8;font:11px var(--font);
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer}
+/* ---------- touch chrome (tablet / phone) ---------- */
+.appbar{flex:none;display:none;height:56px;align-items:center;gap:10px;padding:0 14px;background:#fff;border-bottom:1px solid var(--line)}
+.appbar .brand{display:flex;flex-direction:column;line-height:1.2;flex:1;min-width:0}
+.appbar .brand b{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.appbar .brand small{color:var(--muted);font-size:12px}
+.iconbtn{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;cursor:pointer;flex:none}
+.iconbtn svg{width:20px;height:20px}
+.chip{display:flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;border-radius:14px;background:var(--ok-soft);color:var(--ok);cursor:pointer;border:0;white-space:nowrap}
+.offline .chip{background:var(--haldi-soft);color:#7A5306}
+.bottomnav{flex:none;display:none;height:64px;border-top:1px solid var(--line);background:#fff;padding-bottom:4px}
+.bottomnav button{flex:1;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--muted);cursor:pointer}
+.bottomnav button svg{width:22px;height:22px}
+.bottomnav button[aria-current=true]{color:var(--blue);font-weight:700}
+
+/* ---------- body: rail + work ---------- */
+.body{flex:1;min-height:0;display:grid;grid-template-columns:72px 1fr}
+.rail{background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:4px;min-height:0;overflow:auto}
+.rail button{width:58px;height:52px;border:0;border-radius:8px;background:transparent;color:#AFC0C8;font-size:11px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer;flex:none}
 .rail button svg{width:20px;height:20px}
 .rail button[aria-current=true]{background:#2C3A47;color:#fff}
-.rail button.off{opacity:.35;cursor:not-allowed}
 .rail .sp{flex:1}
-.work{display:grid;grid-template-rows:36px 1fr;min-width:0;min-height:0}
-.tabs{display:flex;align-items:flex-end;gap:2px;padding:0 8px;background:#E6EBE9;border-bottom:1px solid var(--line)}
-.tab{height:30px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:6px 6px 0 0;font-size:13px;color:var(--muted);cursor:default}
+.rail.admin{background:var(--admin)}
+.rail.admin button{color:#C9C2E6}
+.rail.admin button[aria-current=true]{background:var(--admin-2);color:#fff}
+.rail .badge{font-size:10px;background:var(--bad);color:#fff;border-radius:8px;padding:0 5px;margin-top:-2px}
+.work{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{flex:none;height:36px;display:flex;align-items:flex-end;gap:2px;padding:0 8px;background:#E6EBE9;border-bottom:1px solid var(--line);overflow:hidden}
+.tab{height:30px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:6px 6px 0 0;font-size:13px;color:var(--muted);white-space:nowrap}
 .tab[aria-selected=true]{background:var(--base);color:var(--ink);font-weight:700;box-shadow:0 -2px 0 var(--blue) inset}
 .tab .x{color:#9AA7A3}
-
-.view{display:none;min-height:0}
+.view{display:none;flex:1;min-height:0;position:relative}
 .view.on{display:grid}
-#clinic{grid-template-columns:300px 1fr 300px;min-height:0}
-.pane{min-height:0;overflow:auto;border-right:1px solid var(--line)}
-.pane:last-child{border-right:0}
-.phead{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 8px}
-.phead h2{font-size:15px;margin:0}
-.btn{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;color:var(--ink)}
-.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
 
-/* now calling — the one bold element */
-.now{margin:0 14px 12px;background:var(--ink);color:#fff;border-radius:10px;padding:14px 16px;display:grid;grid-template-columns:auto 1fr;gap:4px 16px;align-items:center}
-.now .tok{grid-row:span 2;font:600 54px/1 var(--mono);color:var(--haldi);letter-spacing:-1px}
-.now .who{font-size:17px;font-weight:700}
+/* app switching: clinic vs super admin show different chrome */
+.window[data-app=clinic] .only-admin,.window[data-app=admin] .only-clinic{display:none !important}
+
+/* ---------- clinic: today ---------- */
+#clinic{grid-template-columns:300px minmax(0,1fr) 300px}
+.pane{min-height:0;min-width:0;overflow:auto;border-right:1px solid var(--line)}
+.phead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px 8px}
+.phead h2{font-size:15px;margin:0}
+.btn{font-size:13px;border:1px solid var(--line);background:#fff;border-radius:6px;padding:6px 10px;cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
+.segbar{display:none;padding:10px 14px 0}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
+.seg button{flex:1;border:0;background:#fff;padding:6px 12px;font-size:13px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+
+.now{margin:12px 14px;background:var(--ink);color:#fff;border-radius:10px;padding:14px 16px;display:grid;grid-template-columns:auto 1fr;gap:2px 16px;align-items:center}
+.now .tok{grid-row:span 2;font:600 52px/1 var(--mono);color:var(--haldi);letter-spacing:-1px}
+.now .who{font-size:17px;font-weight:700;line-height:1.25}
 .now .room{color:#B6C4CB;font-size:13px}
-.now .acts{grid-column:1/-1;display:flex;gap:8px;margin-top:10px}
-.now .acts button{flex:1;font:inherit;font-size:13px;border-radius:6px;padding:6px;border:1px solid #3B4C5A;background:#24323F;color:#fff;cursor:pointer}
+.now .acts{grid-column:1/-1;display:flex;gap:8px;margin-top:12px}
+.now .acts button{flex:1;font-size:13px;border-radius:6px;padding:8px 6px;border:1px solid #3B4C5A;background:#24323F;color:#fff;cursor:pointer}
 .now .acts button.next{background:var(--haldi);border-color:var(--haldi);color:var(--ink);font-weight:700}
+.now .acts kbd{background:transparent;border-color:#7a5a10;color:var(--ink)}
 
 .q{list-style:none;margin:0;padding:0 8px 12px}
-.q li{display:grid;grid-template-columns:52px 1fr auto;gap:8px;align-items:center;padding:8px 6px;border-radius:6px;cursor:pointer}
+.q li{display:grid;grid-template-columns:50px 1fr auto;gap:8px;align-items:center;padding:9px 6px;border-radius:6px;cursor:pointer}
 .q li:hover{background:#E9EEEC}
 .q li[aria-selected=true]{background:var(--blue-soft)}
 .q .n{font:600 15px var(--mono)}
-.q .nm{font-weight:700}
+.q .nm{font-weight:700;display:block}
 .q .sub{font-size:12px;color:var(--muted)}
 .pill{font-size:11px;padding:2px 8px;border-radius:10px;white-space:nowrap}
 .pill.wait{background:var(--haldi-soft);color:#7A5306}
@@ -82,154 +120,267 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding
 .pill.bad{background:var(--bad-soft);color:var(--bad)}
 .grouplabel{font-size:12px;color:var(--muted);padding:10px 14px 4px}
 
-/* day schedule */
-.daybar{display:flex;align-items:center;gap:8px;padding:12px 14px 8px}
+.daybar{display:flex;align-items:center;gap:8px;padding:12px 14px 8px;flex-wrap:wrap}
 .daybar h2{font-size:15px;margin:0 8px 0 0}
-.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
-.seg span{padding:4px 10px;font-size:13px;background:#fff}
-.seg span.on{background:var(--ink);color:#fff}
-.sched{display:grid;grid-template-columns:56px repeat(3,1fr);margin:0 14px 14px;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.sched .hd{padding:8px;border-bottom:1px solid var(--line);font-weight:700;font-size:13px}
+.daybar .fill{flex:1}
+.schedwrap{margin:0 14px 14px;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:auto}
+.sched{display:grid;grid-template-columns:56px repeat(3,minmax(180px,1fr))}
+.sched .hd{padding:8px;border-bottom:1px solid var(--line);font-weight:700;font-size:13px;position:sticky;top:0;background:#fff;z-index:2}
 .sched .hd small{display:block;font-weight:400;color:var(--muted)}
 .col{position:relative;border-left:1px solid var(--line);height:600px;background:repeating-linear-gradient(#fff 0 59px,#EEF2F0 59px 60px)}
 .times{height:600px;position:relative}
 .times span{position:absolute;right:8px;font:12px var(--mono);color:var(--muted);transform:translateY(-7px)}
+.times span:first-child{transform:none}
 .ap{position:absolute;left:6px;right:6px;border-radius:6px;padding:4px 8px;font-size:12px;border-left:4px solid;overflow:hidden}
 .ap b{display:block;font-size:13px}
 .ap.ok{background:var(--ok-soft);border-color:var(--ok)}
 .ap.wait{background:var(--haldi-soft);border-color:var(--haldi)}
 .ap.book{background:var(--blue-soft);border-color:var(--blue)}
-.ap.bad{background:var(--bad-soft);border-color:var(--bad);text-decoration:line-through;color:#7d2d20}
+.ap.bad{background:var(--bad-soft);border-color:var(--bad);color:#7d2d20}
+.ap.bad b{text-decoration:line-through}
 .ap .src{float:right;color:var(--muted);font-size:11px}
-.nowline{position:absolute;left:0;right:0;height:2px;background:var(--bad)}
+.nowline{position:absolute;left:0;right:0;height:2px;background:var(--bad);z-index:1}
 
-/* inspector */
+.insp{background:var(--base)}
+.insp .close{display:none}
 .card{margin:0 14px 12px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px}
 .pt{display:flex;gap:12px;align-items:center}
-.av{width:44px;height:44px;border-radius:50%;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:700}
+.av{width:44px;height:44px;border-radius:50%;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:700;flex:none}
 .pt h3{margin:0;font-size:16px}
-.kv{display:grid;grid-template-columns:96px 1fr;gap:4px 8px;font-size:13px;margin-top:10px}
+.pt .meta{color:var(--muted);font-size:13px}
+.kv{display:grid;grid-template-columns:92px 1fr;gap:4px 8px;font-size:13px;margin:10px 0 0}
 .kv dt{color:var(--muted)}.kv dd{margin:0}
 .card h4{margin:0 0 8px;font-size:13px}
 .vis{font-size:13px;border-top:1px solid var(--line);padding:6px 0}
 .vis:first-of-type{border-top:0}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 14px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 14px 14px}
+.scrim{display:none}
 
-/* status bar */
-.status{display:flex;align-items:center;background:#E6EBE9;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
-.status > *{padding:0 12px;border-right:1px solid var(--line);height:100%;display:flex;align-items:center;gap:6px}
+/* ---------- status bar (desktop) ---------- */
+.status{flex:none;height:26px;display:flex;align-items:center;background:#E6EBE9;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.status > span{padding:0 12px;border-right:1px solid var(--line);height:100%;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .status .sync{cursor:pointer;color:var(--ink);font-weight:700}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
-.status.offline .dot{background:var(--haldi)}
 .status .fill{flex:1;border-right:0}
-.offline-banner{display:none}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.offline .dot{background:var(--haldi)}
+.status.admin-status .dot{background:var(--ok)}
 
-/* super admin */
-#admin{grid-template-columns:240px 1fr;min-height:0}
+/* ---------- super admin ---------- */
+#admin{grid-template-columns:260px minmax(0,1fr)}
 .list{background:#fff}
-.list .item{padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
-.list .item[aria-selected=true]{background:var(--blue-soft)}
+.list .filter{margin:0 14px 8px;height:32px;border:1px solid var(--line);border-radius:6px;display:flex;align-items:center;padding:0 10px;color:var(--muted);font-size:13px}
+.list .item{padding:10px 14px;border-top:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between;gap:8px}
+.list .item[aria-selected=true]{background:#ECE9F7;box-shadow:3px 0 0 var(--admin-2) inset}
 .list .item small{display:block;color:var(--muted)}
 .adm{overflow:auto;padding:16px 22px}
+.adm .back{display:none;border:0;background:none;color:var(--blue);padding:0 0 8px;cursor:pointer;font-size:14px}
 .adm h2{margin:0 0 2px;font-size:20px}
-.adm .lead{color:var(--muted);margin:0 0 16px}
+.adm .lead{color:var(--muted);margin:0 0 14px}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.kpi b{display:block;font:600 20px var(--mono)}
+.kpi span{font-size:12px;color:var(--muted)}
+.kpi.warn{border-color:var(--haldi);background:var(--haldi-soft)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.box{background:#fff;border:1px solid var(--line);border-radius:8px;padding:14px}
+.box{background:#fff;border:1px solid var(--line);border-radius:8px;padding:14px;min-width:0}
 .box h3{margin:0 0 4px;font-size:15px}
 .box p.h{margin:0 0 10px;color:var(--muted);font-size:13px}
-.mod{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px solid #EEF2F0}
+.box.wide{grid-column:1/-1}
+.mod{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #EEF2F0}
 .mod small{display:block;color:var(--muted);font-size:12px}
-.tg{width:36px;height:20px;border-radius:10px;background:#C5CFCB;position:relative;border:0;cursor:pointer;flex:none}
-.tg::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.tg{width:38px;height:22px;border-radius:11px;background:#C5CFCB;position:relative;border:0;cursor:pointer;flex:none}
+.tg::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
 .tg[aria-checked=true]{background:var(--ok)}
 .tg[aria-checked=true]::after{left:18px}
-.tg[disabled]{opacity:.5;cursor:not-allowed}
-.sa{display:grid;grid-template-columns:22px 1fr 150px auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #EEF2F0}
+.sa{display:grid;grid-template-columns:22px minmax(0,1fr) 150px 92px;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #EEF2F0}
 .grip{color:#9AA7A3;cursor:grab;text-align:center}
 .bar{height:8px;background:#E4E9E7;border-radius:4px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--blue)}
 .bar.hot i{background:var(--haldi)}
 .bar.full i{background:var(--bad)}
 .sa small{color:var(--muted);font-size:12px}
+.sa .use{text-align:right}
 .radio{display:grid;gap:6px}
 .radio label{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:6px;padding:8px 10px;cursor:pointer}
 .radio label:has(input:checked){border-color:var(--blue);background:var(--blue-soft)}
-.radio small{display:block;color:var(--muted)}
+.radio small{display:block;color:var(--muted);word-break:break-all}
 .rule{font-size:12px;color:var(--muted);margin-top:10px;background:#F4F6F5;border-radius:6px;padding:8px 10px}
-@media (prefers-reduced-motion:reduce){.tg::after{transition:none}}
+.row-btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+
+/* =========================================================
+   TABLET  (container 700–1099 px): touch chrome, rail, 2 panes, patient as a side sheet
+   ========================================================= */
+@container win (max-width:1099px){
+  .titlebar,.menubar,.tabs,.status{display:none}
+  .appbar{display:flex}
+  .body{grid-template-columns:76px 1fr}
+  .rail button{width:62px;height:56px}
+  #clinic{grid-template-columns:300px minmax(0,1fr)}
+  .insp{position:absolute;top:0;right:0;bottom:0;width:360px;max-width:100%;z-index:5;border-left:1px solid var(--line);
+        box-shadow:-20px 0 40px -20px rgba(20,35,40,.35);transform:translateX(105%);transition:transform .2s;border-right:0}
+  .insp.open{transform:none}
+  .insp .close{display:inline-flex}
+  .scrim{display:block;position:absolute;inset:0;background:rgba(27,36,48,.25);z-index:4;opacity:0;pointer-events:none;transition:opacity .2s}
+  .scrim.open{opacity:1;pointer-events:auto}
+  .q li{padding:12px 8px}
+  .btn{padding:9px 12px;font-size:14px}
+  .btn kbd,.now kbd{display:none}
+  #admin{grid-template-columns:230px minmax(0,1fr)}
+  .grid2{grid-template-columns:1fr}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .adm{padding:16px}
+}
+
+/* =========================================================
+   PHONE  (container < 700 px): no rail, bottom tabs, one column, Queue / Schedule switch, patient full screen
+   ========================================================= */
+@container win (max-width:699px){
+  body{padding:0}
+  .body{grid-template-columns:1fr}
+  .rail{display:none}
+  .bottomnav{display:flex}
+  .appbar .hide-phone{display:none}
+  #clinic{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
+  .segbar{display:block;grid-column:1}
+  #clinic .p-queue,#clinic .p-sched{grid-row:2;grid-column:1;border-right:0}
+  #clinic[data-show=queue] .p-sched,#clinic[data-show=sched] .p-queue{display:none}
+  .insp{width:100%;border-left:0;box-shadow:none}
+  .now .tok{font-size:44px}
+  .daybar h2{flex-basis:100%}
+  .sched{grid-template-columns:48px repeat(3,minmax(150px,1fr))}
+  .schedwrap{margin:0 10px 10px}
+  #admin{grid-template-columns:1fr}
+  #admin .list{display:none}
+  #admin[data-show=list] .list{display:block}
+  #admin[data-show=list] .adm{display:none}
+  .adm .back{display:inline-block}
+  .adm{padding:14px}
+  .sa{grid-template-columns:18px minmax(0,1fr) 70px;row-gap:4px}
+  .sa .bar{grid-column:2/4}
+  .sa .use{grid-column:3;grid-row:1}
+  .kpi b{font-size:18px}
+}
+@media (max-width:700px){body{padding:8px}.controls{gap:8px}}
+@media (prefers-reduced-motion:reduce){.tg::after,.insp,.scrim,.frame{transition:none}}
 </style>
 </head>
 <body>
-<div class="switch" role="group" aria-label="Mock-up screen">
-  <button aria-pressed="true" data-v="clinic">Clinic app — reception</button>
-  <button aria-pressed="false" data-v="admin">Super admin — tenant</button>
+
+<div class="controls" aria-label="Mock-up controls">
+  <div class="group" role="group" aria-label="App"><span>App</span>
+    <button aria-pressed="true" data-app="clinic">Clinic (reception)</button>
+    <button aria-pressed="false" data-app="admin">Super admin</button>
+  </div>
+  <div class="group" role="group" aria-label="Screen size"><span>Screen</span>
+    <button aria-pressed="true" data-size="desktop">Desktop</button>
+    <button aria-pressed="false" data-size="tablet">Tablet</button>
+    <button aria-pressed="false" data-size="phone">Phone</button>
+  </div>
 </div>
 
-<div class="window">
+<div class="frame" id="frame" data-size="desktop">
+<div class="window" id="win" data-app="clinic">
+
+  <!-- desktop chrome -->
   <div class="titlebar">
     <div class="dots"><span></span><span></span><span></span></div>
-    <div class="t" id="wtitle">ClinicFlow — Al Shifa Clinic, Perinthalmanna</div>
-    <div class="search">Search patients, bills, commands <kbd>Ctrl K</kbd></div>
+    <div class="t only-clinic">ClinicFlow — Al Shifa Clinic, Perinthalmanna</div>
+    <div class="t only-admin">ClinicFlow Super admin — Tenants</div>
+    <div class="search"><span class="only-clinic">Search patients, bills, commands</span><span class="only-admin">Search tenants, devices, commands</span><kbd>Ctrl K</kbd></div>
   </div>
-  <nav class="menubar" aria-label="Menu" id="menubar">
+  <nav class="menubar only-clinic" aria-label="Menu">
     <span>File</span><span>Edit</span><span>View</span><span>Patients</span><span>Booking</span><span>Queue</span><span>Billing</span><span>Window</span><span>Help</span>
   </nav>
+  <nav class="menubar only-admin" aria-label="Menu">
+    <span>File</span><span>Edit</span><span>View</span><span>Tenants</span><span>Plans</span><span>Devices</span><span>Window</span><span>Help</span>
+  </nav>
+
+  <!-- touch chrome -->
+  <header class="appbar">
+    <div class="brand only-clinic"><b>Al Shifa Clinic</b><small>Perinthalmanna, Today</small></div>
+    <div class="brand only-admin"><b>Super admin</b><small>38 tenants, 2 need attention</small></div>
+    <button class="chip sync" aria-label="Sync status"><span class="dot"></span><span class="synctext-short">Online</span></button>
+    <button class="iconbtn" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
+    <button class="iconbtn hide-phone only-clinic" aria-label="New walk-in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+  </header>
 
   <div class="body">
-    <nav class="rail" aria-label="Modules">
-      <button aria-current="true" title="Today"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Today</button>
-      <button title="Booking"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Booking</button>
-      <button title="Patients"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Patients</button>
-      <button title="Doctor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3v6a6 6 0 0 0 12 0V3M12 15v3a3 3 0 0 0 6 0v-2"/><circle cx="18" cy="14" r="2"/></svg>Doctor</button>
-      <button title="Billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Billing</button>
-      <button class="off" title="Pharmacy — not in this clinic's plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/></svg>Pharmacy</button>
+    <!-- clinic sidebar: only the modules this clinic has -->
+    <nav class="rail only-clinic" aria-label="Clinic modules">
+      <button aria-current="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Today</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Booking</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Patients</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3v6a6 6 0 0 0 12 0V3M12 15v3a3 3 0 0 0 6 0v-2"/><circle cx="18" cy="14" r="2"/></svg>Doctor</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Billing</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
       <div class="sp"></div>
-      <button title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</button>
+    </nav>
+    <!-- super admin sidebar: platform work only, no clinic screens -->
+    <nav class="rail admin only-admin" aria-label="Super admin">
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>Overview</button>
+      <button aria-current="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg>Tenants</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="19" cy="17" r="2"/></svg>Plans</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/></svg>Devices</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>Storage</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>Backups</button>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Health<span class="badge">2</span></button>
+      <div class="sp"></div>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</button>
     </nav>
 
     <div class="work">
-      <div class="tabs" role="tablist" id="tabs">
+      <div class="tabs only-clinic" role="tablist">
         <div class="tab" role="tab" aria-selected="true">Today's queue</div>
         <div class="tab" role="tab" aria-selected="false">Fathima K. <span class="x">×</span></div>
         <div class="tab" role="tab" aria-selected="false">Bill INV/26-27/S1/0042 <span class="x">×</span></div>
       </div>
+      <div class="tabs only-admin" role="tablist">
+        <div class="tab" role="tab" aria-selected="true">Al Shifa Clinic</div>
+        <div class="tab" role="tab" aria-selected="false">Plans <span class="x">×</span></div>
+      </div>
 
-      <!-- CLINIC VIEW -->
-      <section class="view on" id="clinic" aria-label="Today's queue">
-        <div class="pane">
+      <!-- ================= CLINIC: TODAY ================= -->
+      <section class="view on only-clinic" id="clinic" data-show="queue" aria-label="Today">
+        <div class="segbar"><div class="seg" role="group" aria-label="Show">
+          <button aria-pressed="true" data-show="queue">Queue (6)</button>
+          <button aria-pressed="false" data-show="sched">Schedule</button>
+        </div></div>
+
+        <div class="pane p-queue">
           <div class="now" aria-live="polite">
             <div class="tok" id="tok">A-14</div>
             <div class="who" id="who">Muhammed Rafi, 34</div>
             <div class="room">Dr. Anu Mathew, Room 2</div>
-            <div class="acts"><button>Call again</button><button class="next" id="nextBtn">Call next <kbd style="background:transparent;border-color:#7a5a10;color:#1B2430">F9</kbd></button></div>
+            <div class="acts"><button>Call again</button><button class="next" id="nextBtn">Call next <kbd>F9</kbd></button></div>
           </div>
-          <div class="phead"><h2>Waiting (6)</h2><button class="btn primary">New walk-in <kbd style="background:transparent;border-color:#5f8fbd;color:#fff">F2</kbd></button></div>
+          <div class="phead"><h2 id="waitcount">Waiting (6)</h2><button class="btn primary">New walk-in <kbd class="on-dark">F2</kbd></button></div>
           <ul class="q" id="queue" role="listbox" aria-label="Waiting patients">
-            <li role="option" aria-selected="true"><span class="n">A-15</span><span><span class="nm">Fathima K.</span><span class="sub"> 52 · Dr. Anu · booked 10:30</span></span><span class="pill wait">12 min</span></li>
-            <li role="option"><span class="n">A-16</span><span><span class="nm">Sreejith P.</span><span class="sub"> 41 · Dr. Anu · walk-in</span></span><span class="pill wait">8 min</span></li>
-            <li role="option"><span class="n">B-07</span><span><span class="nm">Ayesha Nasrin</span><span class="sub"> 6 · Dr. Hari · WhatsApp</span></span><span class="pill in">Vitals</span></li>
-            <li role="option"><span class="n">B-08</span><span><span class="nm">Joseph Varghese</span><span class="sub"> 67 · Dr. Hari · link</span></span><span class="pill wait">4 min</span></li>
-            <li role="option"><span class="n">C-03</span><span><span class="nm">Lakshmi Devi</span><span class="sub"> 29 · Dr. Sana · widget</span></span><span class="pill wait">2 min</span></li>
-            <li role="option"><span class="n">A-17</span><span><span class="nm">Abdul Salam</span><span class="sub"> 58 · Dr. Anu · walk-in</span></span><span class="pill wait">just now</span></li>
+            <li role="option" aria-selected="true"><span class="n">A-15</span><span><span class="nm">Fathima K.</span><span class="sub">52, Dr. Anu, booked 10:30</span></span><span class="pill wait">12 min</span></li>
+            <li role="option"><span class="n">A-16</span><span><span class="nm">Sreejith P.</span><span class="sub">41, Dr. Anu, walk-in</span></span><span class="pill wait">8 min</span></li>
+            <li role="option"><span class="n">B-07</span><span><span class="nm">Ayesha Nasrin</span><span class="sub">6, Dr. Hari, WhatsApp</span></span><span class="pill in">Vitals</span></li>
+            <li role="option"><span class="n">B-08</span><span><span class="nm">Joseph Varghese</span><span class="sub">67, Dr. Hari, booking link</span></span><span class="pill wait">4 min</span></li>
+            <li role="option"><span class="n">C-03</span><span><span class="nm">Lakshmi Devi</span><span class="sub">29, Dr. Sana, website</span></span><span class="pill wait">2 min</span></li>
+            <li role="option"><span class="n">A-17</span><span><span class="nm">Abdul Salam</span><span class="sub">58, Dr. Anu, walk-in</span></span><span class="pill wait">just now</span></li>
           </ul>
           <div class="grouplabel">Done today (23)</div>
           <ul class="q">
-            <li><span class="n">A-13</span><span><span class="nm">Nisha Thomas</span><span class="sub"> Bill paid ₹650</span></span><span class="pill ok">Done</span></li>
-            <li><span class="n">B-06</span><span><span class="nm">Rajan M.</span><span class="sub"> Did not come</span></span><span class="pill bad">No-show</span></li>
+            <li><span class="n">A-13</span><span><span class="nm">Nisha Thomas</span><span class="sub">Bill paid ₹650</span></span><span class="pill ok">Done</span></li>
+            <li><span class="n">B-06</span><span><span class="nm">Rajan M.</span><span class="sub">Did not come</span></span><span class="pill bad">No-show</span></li>
           </ul>
         </div>
 
-        <div class="pane">
+        <div class="pane p-sched">
           <div class="daybar"><h2>Tuesday 22 Dec</h2>
-            <div class="seg"><span class="on">Day</span><span>Week</span><span>List</span></div>
-            <span style="flex:1"></span><button class="btn">Today</button><button class="btn primary">Book <kbd style="background:transparent;border-color:#5f8fbd;color:#fff">F3</kbd></button>
+            <div class="seg" role="group" aria-label="Calendar view"><button aria-pressed="true">Day</button><button aria-pressed="false">Week</button><button aria-pressed="false">List</button></div>
+            <span class="fill"></span><button class="btn">Today</button><button class="btn primary">Book <kbd class="on-dark">F3</kbd></button>
           </div>
-          <div class="sched">
+          <div class="schedwrap"><div class="sched">
             <div class="hd"></div>
             <div class="hd">Dr. Anu Mathew<small>General medicine, Room 2</small></div>
             <div class="hd">Dr. Hari Krishnan<small>Paediatrics, Room 3</small></div>
             <div class="hd">Dr. Sana Ibrahim<small>Gynaecology, Room 1</small></div>
-            <div class="times"><span style="top:0">9:00</span><span style="top:60px">9:30</span><span style="top:120px">10:00</span><span style="top:180px">10:30</span><span style="top:240px">11:00</span><span style="top:300px">11:30</span><span style="top:360px">12:00</span><span style="top:420px">12:30</span><span style="top:480px">1:00</span><span style="top:540px">1:30</span></div>
+            <div class="times"><span style="top:4px">9:00</span><span style="top:60px">9:30</span><span style="top:120px">10:00</span><span style="top:180px">10:30</span><span style="top:240px">11:00</span><span style="top:300px">11:30</span><span style="top:360px">12:00</span><span style="top:420px">12:30</span><span style="top:480px">1:00</span><span style="top:540px">1:30</span></div>
             <div class="col">
               <div class="ap ok" style="top:4px;height:52px"><b>Nisha Thomas</b>Done, billed</div>
               <div class="ap ok" style="top:64px;height:52px"><b>Muhammed Rafi</b>With doctor</div>
@@ -240,25 +391,27 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding
             </div>
             <div class="col">
               <div class="ap bad" style="top:34px;height:52px"><b>Rajan M.</b>No-show</div>
-              <div class="ap wait" style="top:154px;height:52px"><span class="src">WhatsApp</span><b>Ayesha Nasrin</b>Vitals, B-07</div>
+              <div class="ap wait" style="top:124px;height:52px"><span class="src">WhatsApp</span><b>Ayesha Nasrin</b>Vitals, B-07</div>
               <div class="ap wait" style="top:214px;height:52px"><span class="src">link</span><b>Joseph Varghese</b>Waiting, B-08</div>
               <div class="ap book" style="top:334px;height:52px"><span class="src">API</span><b>Thomas K.</b>Booked</div>
               <div class="nowline" style="top:205px"></div>
             </div>
             <div class="col">
               <div class="ap ok" style="top:64px;height:52px"><b>Reshma V.</b>Done</div>
-              <div class="ap wait" style="top:184px;height:52px"><span class="src">widget</span><b>Lakshmi Devi</b>Waiting, C-03</div>
+              <div class="ap wait" style="top:244px;height:52px"><span class="src">website</span><b>Lakshmi Devi</b>Waiting, C-03</div>
               <div class="ap book" style="top:364px;height:112px"><b>Antenatal clinic</b>4 booked of 6</div>
               <div class="nowline" style="top:205px"></div>
             </div>
-          </div>
+          </div></div>
         </div>
 
-        <div class="pane">
-          <div class="phead"><h2>Patient</h2><button class="btn">Open <kbd>Enter</kbd></button></div>
+        <div class="scrim" id="scrim"></div>
+        <aside class="pane insp" id="insp" aria-label="Patient">
+          <div class="phead"><h2>Patient</h2>
+            <span><button class="btn">Open</button> <button class="btn close" id="closeInsp" aria-label="Close patient">Close</button></span></div>
           <div class="card">
-            <div class="pt"><div class="av">FK</div><div><h3>Fathima K.</h3><span class="sub" style="color:var(--muted);font-size:13px">Female, 52 · MRN CLN-S1-000412</span></div></div>
-            <dl class="kv"><dt>Phone</dt><dd>+91 98470 12345</dd><dt>Token</dt><dd>A-15, Dr. Anu</dd><dt>Booked by</dt><dd>Reception desk, 09:12</dd><dt>Allergies</dt><dd style="color:var(--bad);font-weight:700">Penicillin</dd></dl>
+            <div class="pt"><div class="av" id="pav">FK</div><div><h3 id="pname">Fathima K.</h3><span class="meta">Age 52, MRN CLN-000400</span></div></div>
+            <dl class="kv"><dt>Phone</dt><dd>+91 98470 12345</dd><dt>Token</dt><dd id="ptok">A-15, Dr. Anu</dd><dt>Booked by</dt><dd>Reception desk, 09:12</dd><dt>Allergies</dt><dd style="color:var(--bad);font-weight:700">Penicillin</dd></dl>
           </div>
           <div class="card">
             <h4>Last visits</h4>
@@ -266,34 +419,40 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding
             <div class="vis">2 Oct, Dr. Anu: Fever, 3 days. Paracetamol.</div>
             <div class="vis">18 Aug, Lab: HbA1c 6.4 %</div>
           </div>
-          <div class="card">
-            <h4>Due</h4>
-            <div class="vis">Consultation ₹400, not billed yet</div>
-          </div>
-          <div class="actions"><button class="btn">Record vitals</button><button class="btn">Reschedule</button><button class="btn">Bill <kbd>F6</kbd></button><button class="btn">Send to WhatsApp</button></div>
-        </div>
+          <div class="card"><h4>Due</h4><div class="vis">Consultation ₹400, not billed yet</div></div>
+          <div class="actions"><button class="btn">Record vitals</button><button class="btn">Reschedule</button><button class="btn">Bill</button><button class="btn">Send on WhatsApp</button></div>
+        </aside>
       </section>
 
-      <!-- SUPER ADMIN VIEW -->
-      <section class="view" id="admin" aria-label="Super admin tenant">
+      <!-- ================= SUPER ADMIN: TENANTS ================= -->
+      <section class="view only-admin" id="admin" data-show="detail" aria-label="Tenants">
         <div class="pane list">
           <div class="phead"><h2>Tenants (38)</h2><button class="btn primary">New tenant</button></div>
-          <div class="item" aria-selected="true">Al Shifa Clinic<small>3 clinics, cloud + hub</small></div>
-          <div class="item">Dr. Meera's Skin Care<small>1 clinic, booking only</small></div>
-          <div class="item">Kottakkal Family Health<small>2 clinics, offline only</small></div>
-          <div class="item">Smile Dental Studio<small>1 clinic, cloud, trial 9 days left</small></div>
-          <div class="item">Malabar Child Care<small>1 clinic, own Supabase</small></div>
+          <div class="filter">Filter by name, phone, plan</div>
+          <div class="item" aria-selected="true"><span>Al Shifa Clinic<small>3 clinics, cloud + hub</small></span><span class="pill ok">Active</span></div>
+          <div class="item"><span>Dr. Meera's Skin Care<small>1 clinic, booking only</small></span><span class="pill ok">Active</span></div>
+          <div class="item"><span>Kottakkal Family Health<small>2 clinics, offline only</small></span><span class="pill bad">No backup 3 d</span></div>
+          <div class="item"><span>Smile Dental Studio<small>1 clinic, cloud</small></span><span class="pill wait">Trial, 9 d</span></div>
+          <div class="item"><span>Malabar Child Care<small>1 clinic, own Supabase</small></span><span class="pill ok">Active</span></div>
+          <div class="item"><span>Noor Eye Hospital<small>4 clinics, cloud + hub</small></span><span class="pill wait">R2 at 92 %</span></div>
         </div>
         <div class="adm">
+          <button class="back" id="backToList">‹ All tenants</button>
           <h2>Al Shifa Clinic</h2>
-          <p class="lead">3 clinics, 14 users, 5 devices. Last backup today at 02:00, copied to Google Drive and R2.</p>
+          <p class="lead">3 clinics, plan Clinic Plus, renews 14 Jan.</p>
+          <div class="kpis">
+            <div class="kpi"><b>14</b><span>Users</span></div>
+            <div class="kpi"><b>5</b><span>Devices, all synced</span></div>
+            <div class="kpi"><b>02:00</b><span>Last backup, 2 places</span></div>
+            <div class="kpi warn"><b>64 %</b><span>R2 account 2 used</span></div>
+          </div>
           <div class="grid2">
             <div class="box">
               <h3>Modules</h3>
-              <p class="h">Switch a module off and its screens hide; its data stays.</p>
-              <div class="mod"><span>Booking<small>Link, widget, WhatsApp bot, Booking API</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Booking"></button></div>
-              <div class="mod"><span>Reception and queue<small>Walk-ins, tokens, TV display</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Reception"></button></div>
-              <div class="mod"><span>Doctor and records<small>Vitals, consultation, prescriptions</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Doctor"></button></div>
+              <p class="h">Switch a module off and its screens hide in the clinic app. Its data stays.</p>
+              <div class="mod"><span>Booking<small>Booking link, website widget, WhatsApp bot, Booking API</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Booking"></button></div>
+              <div class="mod"><span>Reception and queue<small>Walk-ins, tokens, TV display</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Reception and queue"></button></div>
+              <div class="mod"><span>Doctor and records<small>Vitals, consultation, prescriptions</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Doctor and records"></button></div>
               <div class="mod"><span>Billing<small>Bills, payments, day close</small></span><button class="tg" role="switch" aria-checked="true" aria-label="Billing"></button></div>
               <div class="mod"><span>Pharmacy<small>Needs Billing. Stock, batches, expiry</small></span><button class="tg" role="switch" aria-checked="false" aria-label="Pharmacy"></button></div>
               <div class="mod"><span>Laboratory<small>Orders, samples, results</small></span><button class="tg" role="switch" aria-checked="false" aria-label="Laboratory"></button></div>
@@ -304,20 +463,20 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding
               <p class="h">Where this tenant's data lives.</p>
               <div class="radio">
                 <label><input type="radio" name="db"> <span>Create for me<small>A new database on our Postgres server</small></span></label>
-                <label><input type="radio" name="db" checked> <span>Own Postgres<small>postgres://alshifa@db.alshifa.in:5432/clinic, connected, version 16</small></span></label>
+                <label><input type="radio" name="db" checked> <span>Own Postgres<small>db.alshifa.in:5432/clinic, connected, version 16</small></span></label>
                 <label><input type="radio" name="db"> <span>Supabase project<small>Paste the connection string</small></span></label>
                 <label><input type="radio" name="db"> <span>Offline only<small>Data stays on the clinic hub PC</small></span></label>
               </div>
               <div class="rule">Hub PC "Reception-PC" holds a full copy. Last sync 4 seconds ago.</div>
             </div>
-            <div class="box" style="grid-column:1/-1">
+            <div class="box wide">
               <h3>File storage</h3>
               <p class="h">New files go to the first account with room. When it fills or fails, the next one takes over. Drag to change the order.</p>
-              <div class="sa"><span class="grip">⋮⋮</span><span><b>Cloudflare R2, account 1</b><br><small>Primary, fills up to 9.5 GB, now full</small></span><div class="bar full"><i style="width:100%"></i></div><small>9.5 / 9.5 GB</small></div>
-              <div class="sa"><span class="grip">⋮⋮</span><span><b>Cloudflare R2, account 2</b><br><small>Takes new files now, fills up to 9.5 GB</small></span><div class="bar hot"><i style="width:64%"></i></div><small>6.1 / 9.5 GB</small></div>
-              <div class="sa"><span class="grip">⋮⋮</span><span><b>Supabase storage</b><br><small>Next after R2 account 2</small></span><div class="bar"><i style="width:3%"></i></div><small>0.03 / 1 GB</small></div>
-              <div class="sa"><span class="grip">⋮⋮</span><span><b>Hub PC disk</b><br><small>Second copy of every file, works without internet</small></span><div class="bar"><i style="width:22%"></i></div><small>15.6 / 70 GB</small></div>
-              <div style="display:flex;gap:8px;margin-top:10px"><button class="btn">Add account</button><button class="btn">Test all</button><button class="btn">Lock for this tenant</button></div>
+              <div class="sa"><span class="grip">⋮⋮</span><span><b>Cloudflare R2, account 1</b><br><small>Full at its 9.5 GB limit</small></span><div class="bar full"><i style="width:100%"></i></div><small class="use">9.5 / 9.5 GB</small></div>
+              <div class="sa"><span class="grip">⋮⋮</span><span><b>Cloudflare R2, account 2</b><br><small>Takes new files now</small></span><div class="bar hot"><i style="width:64%"></i></div><small class="use">6.1 / 9.5 GB</small></div>
+              <div class="sa"><span class="grip">⋮⋮</span><span><b>Supabase storage</b><br><small>Next when R2 account 2 is full</small></span><div class="bar"><i style="width:3%"></i></div><small class="use">0.03 / 1 GB</small></div>
+              <div class="sa"><span class="grip">⋮⋮</span><span><b>Hub PC disk</b><br><small>Second copy of every file, works without internet</small></span><div class="bar"><i style="width:22%"></i></div><small class="use">15.6 / 70 GB</small></div>
+              <div class="row-btns"><button class="btn">Add account</button><button class="btn">Test all</button><button class="btn">Lock for this tenant</button></div>
             </div>
           </div>
         </div>
@@ -325,40 +484,92 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding
     </div>
   </div>
 
-  <footer class="status" id="status">
-    <span class="sync" id="sync" tabindex="0" role="button" title="Click to try offline"><span class="dot"></span><span id="synctext">Online, synced 4 s ago</span></span>
-    <span>Hub: Reception-PC</span>
-    <span>Clinic: Perinthalmanna</span>
-    <span>Printer: TVS RP3160</span>
-    <span class="fill"></span>
-    <span>Anu (Reception)</span>
+  <footer class="status only-clinic" id="status">
+    <span class="sync" tabindex="0" role="button" title="Click to try offline"><span class="dot"></span><span class="synctext">Online, synced 4 s ago</span></span>
+    <span>Hub: Reception-PC</span><span>Clinic: Perinthalmanna</span><span>Printer: TVS RP3160</span>
+    <span class="fill"></span><span>Anu (Reception)</span>
   </footer>
+  <footer class="status admin-status only-admin">
+    <span><span class="dot"></span>Control plane online</span><span>38 tenants</span><span>112 devices</span><span>2 need attention</span>
+    <span class="fill"></span><span>Super admin</span>
+  </footer>
+
+  <nav class="bottomnav only-clinic" aria-label="Clinic">
+    <button aria-current="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Today</button>
+    <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Booking</button>
+    <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Patients</button>
+    <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Billing</button>
+    <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button>
+  </nav>
+  <nav class="bottomnav only-admin" aria-label="Super admin">
+    <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>Overview</button>
+    <button aria-current="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg>Tenants</button>
+    <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Health</button>
+    <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/></svg>Devices</button>
+    <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button>
+  </nav>
+</div>
 </div>
 
 <script>
-const views={clinic:{title:"ClinicFlow — Al Shifa Clinic, Perinthalmanna"},admin:{title:"ClinicFlow Super admin — Tenants"}};
-document.querySelectorAll('.switch button').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('.switch button').forEach(x=>x.setAttribute('aria-pressed',x===b));
-  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===b.dataset.v));
-  document.getElementById('wtitle').textContent=views[b.dataset.v].title;
-  document.getElementById('tabs').style.visibility=b.dataset.v==='clinic'?'visible':'hidden';
-});
-document.querySelectorAll('.tg').forEach(t=>t.onclick=()=>t.setAttribute('aria-checked',t.getAttribute('aria-checked')!=='true'));
-document.querySelectorAll('#queue li').forEach(li=>li.onclick=()=>{
-  document.querySelectorAll('#queue li').forEach(x=>x.setAttribute('aria-selected',x===li));
-});
-const sync=document.getElementById('sync'),st=document.getElementById('status'),txt=document.getElementById('synctext');
-let off=false,pending=0;
-function toggle(){off=!off;st.classList.toggle('offline',off);
-  txt.textContent=off?'Internet down, working on Hub. 3 changes waiting':'Online, synced just now';}
-sync.onclick=toggle;sync.onkeydown=e=>{if(e.key==='Enter')toggle()};
+const win=document.getElementById('win'),frame=document.getElementById('frame');
+const press=(sel,btn)=>document.querySelectorAll(sel).forEach(x=>x.setAttribute('aria-pressed',x===btn));
+
+// mock-up controls
+document.querySelectorAll('[data-app]').forEach(b=>{if(b.tagName!=='BUTTON')return;b.onclick=()=>{
+  press('.controls [data-app]',b);win.dataset.app=b.dataset.app;
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===b.dataset.app));
+  closeInsp();
+}});
+document.querySelectorAll('[data-size]').forEach(b=>{if(b.tagName!=='BUTTON')return;b.onclick=()=>{
+  press('.controls [data-size]',b);frame.dataset.size=b.dataset.size;closeInsp();
+}});
+
+// phone: queue / schedule switch
+const clinic=document.getElementById('clinic');
+document.querySelectorAll('.segbar [data-show]').forEach(b=>b.onclick=()=>{press('.segbar [data-show]',b);clinic.dataset.show=b.dataset.show;});
+
+// patient sheet on tablet / phone
+const insp=document.getElementById('insp'),scrim=document.getElementById('scrim');
+function openInsp(){insp.classList.add('open');scrim.classList.add('open');}
+function closeInsp(){insp.classList.remove('open');scrim.classList.remove('open');}
+document.getElementById('closeInsp').onclick=closeInsp;scrim.onclick=closeInsp;
 const q=document.getElementById('queue');
+q.addEventListener('click',e=>{const li=e.target.closest('li');if(!li)return;
+  q.querySelectorAll('li').forEach(x=>x.setAttribute('aria-selected',x===li));
+  const name=li.querySelector('.nm').textContent;
+  document.getElementById('pname').textContent=name;
+  document.getElementById('pav').textContent=name.split(' ').map(w=>w[0]).join('').slice(0,2);
+  const sub=li.querySelector('.sub').textContent.split(', ');
+  document.getElementById('ptok').textContent=li.querySelector('.n').textContent+', '+sub[1];
+  document.querySelector('.pt .meta').textContent='Age '+sub[0]+', MRN CLN-000'+(400+[...q.children].indexOf(li));
+  openInsp();
+});
+
+// call next
 document.getElementById('nextBtn').onclick=()=>{
   const li=q.querySelector('li');if(!li)return;
   document.getElementById('tok').textContent=li.querySelector('.n').textContent;
   document.getElementById('who').textContent=li.querySelector('.nm').textContent;
   li.remove();
+  const n=q.querySelectorAll('li').length;
+  document.getElementById('waitcount').textContent='Waiting ('+n+')';
+  document.querySelector('.segbar [data-show=queue]').textContent='Queue ('+n+')';
 };
+
+// online / offline
+let off=false;
+function toggleSync(){off=!off;win.classList.toggle('offline',off);
+  document.querySelectorAll('.synctext').forEach(t=>t.textContent=off?'Internet down, working on Hub. 3 changes waiting':'Online, synced just now');
+  document.querySelectorAll('.synctext-short').forEach(t=>t.textContent=off?'Offline, 3 waiting':'Online');}
+document.querySelectorAll('.sync').forEach(s=>{s.onclick=toggleSync;s.onkeydown=e=>{if(e.key==='Enter')toggleSync()}});
+
+// super admin
+document.querySelectorAll('.tg').forEach(t=>t.onclick=()=>t.setAttribute('aria-checked',t.getAttribute('aria-checked')!=='true'));
+const admin=document.getElementById('admin');
+document.getElementById('backToList').onclick=()=>admin.dataset.show='list';
+document.querySelectorAll('#admin .item').forEach(it=>it.onclick=()=>{
+  document.querySelectorAll('#admin .item').forEach(x=>x.setAttribute('aria-selected',x===it));admin.dataset.show='detail';});
 </script>
 </body>
 </html>

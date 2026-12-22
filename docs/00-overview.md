@@ -11,8 +11,8 @@ A new ClinicFlow, written in **Rust**, that runs as:
 | **Cloud server** | Axum (Rust) binary on the VPS | ✅ shares the Rust domain crates |
 | **Clinic hub (offline server on a clinic PC)** | The same Axum server, embedded inside the desktop app | ✅ |
 
-**Short answer: yes.** One Cargo workspace holds all the business logic. One UI codebase is used by every
-screen target. Tauri 2 (stable since Oct 2024) builds the desktop and mobile apps from the same project; the
+**Short answer: yes.** One Cargo workspace holds all the business logic **and the UI** (Leptos, pure Rust). One UI
+codebase is used by every screen target, with desktop, tablet and phone layouts. Tauri 2 (stable since Oct 2024) builds the desktop and mobile apps from the same project; the
 browser build of that UI is the PWA.
 
 What is *not* identical everywhere, and why:

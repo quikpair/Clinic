@@ -12,12 +12,14 @@
 | T-6 | Module gates in service, API, UI and licence | A module switched off can't be used by any path |
 | T-7 | UUIDv7 ids, node-code numbering | Offline creation without clashes |
 | T-8 | Own auth (Argon2id + JWT Ed25519 + device tokens + PIN) | Must work offline; no dependency on Supabase Auth |
+| D-1 | **Pure Rust UI: Leptos inside Tauri 2** (decided 2026-12-22) | One language and shared types end to end; Tauri plugins for print/update/mobile. Cost: we build our own grid, scheduler and pickers (doc 01 §1) |
+| T-9 | Super admin is its own app with its own navigation (Overview, Tenants, Plans, Devices, Storage, Backups, Health, Settings) — never the clinic's screens | Different job, different people |
+| T-10 | One UI, three layouts by available width: desktop (≥1100 px), tablet (700–1099), phone (<700) | Same screens arranged properly on each device (doc 06 §2a) |
 
 ## Open — need your answer
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| D-1 | **UI language** | (a) TypeScript UI (SolidJS/React) + Rust core · (b) pure Rust UI (Leptos) + Tauri · (c) Dioxus (pure Rust, own renderer) | **(a)** — best grids/calendars/forms, fastest to a polished UI; all logic still Rust |
 | D-2 | Product name for the new app | keep "ClinicFlow" · new name | Keep ClinicFlow, version 2 |
 | D-3 | Tenant = clinic or group? | DB per tenant (group with branches) · DB per branch | Per tenant; a branch can still be split out later |
 | D-4 | Printed MRN format | node-prefixed `CLN-S1-000123` · reserved number blocks | Reserved blocks (short numbers) |

@@ -1,7 +1,7 @@
 # 06 — UI: a real desktop app, simple for staff
 
-Mock-up: [mockups/desktop.html](mockups/desktop.html) (open in a browser; switch between the reception window and
-Super admin; click the status bar to see the offline state; *Call next* moves the queue).
+Mock-up: [mockups/desktop.html](mockups/desktop.html) (open in a browser; switch between the clinic app and Super
+admin, and between Desktop, Tablet and Phone; click the status bar to see the offline state; *Call next* moves the queue).
 
 ## 1. What makes it feel like a desktop app (not a website)
 
@@ -19,8 +19,29 @@ Super admin; click the status bar to see the offline state; *Call next* moves th
 | **Right-click menus** | On rows, calendar slots, tabs |
 | **Silent printing** | Token slips, bills, prescriptions go straight to the chosen printer |
 
+## 2a. One app, three layouts
+
+The layout follows the **width the app has** (CSS container queries), not the device name — so a small desktop window
+gets the tablet layout and a big tablet in landscape can get the desktop layout. The mock-up's *Screen* buttons show all three.
+
+| | Desktop (≥ 1100 px) | Tablet (700–1099 px) | Phone (< 700 px) |
+|---|---|---|---|
+| Top | Title bar + menu bar | App bar: clinic name, sync chip, search, + | App bar: clinic name, sync chip, search |
+| Navigation | Left rail | Left rail (bigger touch targets) | Bottom tabs |
+| Document tabs | Yes | No | No |
+| Today screen | Queue · schedule · patient (3 panes) | Queue · schedule; patient slides in from the right | Queue **or** schedule (switch at top); patient opens full screen |
+| Schedule | All doctors side by side | Doctors side by side, scroll sideways | Same, narrower columns |
+| Status bar | Yes | Sync state in the app bar chip | Sync state in the app bar chip |
+| Shortcuts shown | Yes (F2, F9, Ctrl+K) | No | No |
+| Super admin | Tenant list + detail | Narrow list + detail in one column | List **or** detail, with "All tenants" back link |
+
+**Super admin is a different app**, with its own navigation: Overview, Tenants, Plans, Devices, Storage, Backups,
+Health, Settings. It never shows clinic screens (Doctor, Billing, Patients). Its colour is a deep violet rail so
+nobody mistakes it for a clinic's app.
+
 ## 2. Design system
 
+- **Built with:** Leptos components from `crates/ui-kit`, plain CSS tokens.
 - **Type:** Atkinson Hyperlegible (made for low-vision legibility — good for busy staff and older doctors) and its Mono
   for token numbers, times and money.
 - **Colour:** porcelain `#F4F6F5` base, white panels, ink `#1B2430` (rail, "now calling"), kingfisher blue `#1767A8`
@@ -66,5 +87,5 @@ notifications, read cache, small offline queue (doc 03 §2).
 
 ## 7. Process
 
-Mock-ups first (HTML in `docs/mockups/`), agreed, then code — as in the Billing app. Next mock-ups to make:
+Mock-ups first (HTML in `docs/mockups/`, each with desktop, tablet and phone), agreed, then code in Leptos — as in the Billing app. Next mock-ups to make:
 consultation screen, new bill, booking settings (link/widget/WhatsApp), mobile Today, Super admin new-tenant wizard.

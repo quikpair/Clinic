@@ -5,6 +5,7 @@
 | Layer | Choice | Why |
 |---|---|---|
 | Language | **Rust** (stable, edition 2024) | One language for server, hub, sync, storage, desktop and mobile shells |
+| UI | **Leptos** (Rust → WebAssembly) | Same Rust types as the server; one language |
 | App shells | **Tauri 2** | Windows, macOS, Linux, Android, iOS from one project; small installers (~10 MB vs ~150 MB Electron); auto-update; plugins for printing, notifications, deep links, biometrics |
 | HTTP server | **Axum** + Tower | Same router runs in the cloud and embedded in the desktop hub |
 | Database access | **sea-query + sqlx** (or SeaORM on top) | One query builder → Postgres SQL in the cloud, SQLite SQL on devices |
@@ -18,19 +19,30 @@
 | Licences | Ed25519-signed licence per device (same design as Billing app docs/19) | |
 | PDF / print | HTML templates → system print (desktop silent print), `typst` for server-side PDFs | |
 | Observability | `tracing` + OpenTelemetry, Sentry | |
-| Tests | `cargo nextest`, Playwright for UI | |
+| Tests | `cargo nextest`; `wasm-bindgen-test` for UI parts; Playwright for end-to-end screens | |
 
-### UI layer — recommended choice
+### UI layer — decided: pure Rust (Leptos inside Tauri 2)
 
-**Recommended: TypeScript UI (SolidJS or React) + Tailwind + a headless component kit, inside Tauri.**
-All business logic stays in Rust; the UI calls it through Tauri commands (desktop/mobile) or HTTP (PWA) via one
-generated client (`specta` / `ts-rs` export Rust types to TypeScript, so types never drift).
+Decided 2026-12-22 (doc 09, D-1): **the UI is written in Rust too**, with **Leptos** (client-side, compiled to
+WebAssembly) running inside the Tauri 2 shell. There is no TypeScript in the product.
 
-Why not a pure-Rust UI: Leptos and Dioxus work and also target desktop + web + mobile, but a clinic app is mostly
-**data grids, calendars, date pickers, rich forms, drag-and-drop schedules and charts**. The TypeScript ecosystem has
-mature, accessible versions of all of these (TanStack Table/Virtual, FullCalendar-class schedulers, Radix/Ark UI,
-cmdk). In Rust we would build most of them ourselves. This is the one place where "everything in Rust" costs more
-than it gives. If you prefer pure Rust anyway, the plan works unchanged with **Leptos + Tauri** — see doc 09, D-1.
+- **One language end to end.** The UI uses the same `domain` types as the server (patient, appointment, money), so
+  there is no second copy of the types and no generated client to keep in step.
+- **Desktop and mobile:** Tauri commands call Rust services directly. **PWA:** the same Leptos app built for the
+  browser, calling the cloud API with the same Rust request types.
+- **Styling:** plain CSS with design tokens (doc 06), container queries for desktop / tablet / phone layouts.
+- **Components:** we build our own small kit (`crates/ui-kit`): button, input, combobox, date/time picker, data grid
+  (virtualised), day/week/resource scheduler, tabs, splitter, dialog, sheet, toast, command palette, menus, toggles.
+  `leptos-use` for browser helpers; Thaw or Leptonic only as a reference. Budget for this in phase 0 (doc 08) — it is
+  the main cost of going pure Rust, because grids and calendars are not ready-made as they are in JavaScript.
+- **Why not Dioxus:** it is also good, but Tauri 2 has the plugins we need now (updater, silent printing, deep links,
+  notifications, biometrics, barcode scanner, file system) on desktop and mobile. Leptos + Tauri gets all of them.
+
+What "faster" means here, so expectations are right: in a Tauri app the screen is drawn by the system web view
+whichever UI language is used, and Leptos updates it very efficiently (fine-grained signals, no virtual DOM). The
+speed staff will feel comes mostly from **reading the local database** (no waiting for the internet) and Rust
+services, which we have either way. The win of pure Rust is one language and shared types, with fewer bugs between
+UI and server.
 
 ## 2. Repository layout (Cargo workspace + one UI package)
 
@@ -46,13 +58,14 @@ crates/
   booking/         slot engine, holds, public booking, widget/API/WhatsApp adapters
   notify/          WhatsApp (Meta / Quikpair), SMS, email, push; outbox
   control/         control-plane services: tenants, plans, provisioning, licences
+  ui-kit/          Leptos component kit + design tokens (shared by every screen app)
 apps/
   server/          cloud binary: control plane + tenant API + public booking + jobs
   clinic/          Tauri 2 app: src-tauri (Rust) — desktop, Android, iOS; embeds hub server
-  ui/              the shared UI (desktop + mobile + PWA builds)
-  admin/           Super admin console (web only, served by server on admin host)
-  booking-web/     public booking page + embeddable widget (tiny bundle)
-  display/         token/queue TV screen (browser, Android TV or Tauri kiosk)
+  clinic-ui/       Leptos app for the clinic (desktop + tablet + phone layouts; also the PWA build)
+  admin/           Super admin console (Leptos; own navigation; web + desktop build)
+  booking-web/     public booking page + embeddable widget (Leptos, small WASM bundle)
+  display/         token/queue TV screen (Leptos; browser, Android TV or Tauri kiosk)
 docs/
 ```
 

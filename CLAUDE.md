@@ -8,6 +8,8 @@ spec: `../Clinic-Backend/docs/SPEC.md`. The Billing app (`~/Herd/Billing-and-ord
 per-tenant databases (docs/20), desktop offline + sync (docs/18), licences (docs/19), storage/backups (docs/31, 38).
 
 ## Rules (from the plan)
+- Pure Rust: UI is Leptos (CSR/WASM) in Tauri 2; no TypeScript in the product. Shared components live in `crates/ui-kit`.
+- Every screen has desktop (≥1100), tablet (700–1099) and phone (<700) layouts, by container width. Super admin has its own navigation.
 - `crates/domain` has no I/O. All writes go through services in one transaction that also writes the change log
   (and the outbox for WhatsApp/email). Never write synced tables directly.
 - IDs are UUIDv7. Every synced table has `version`, `updated_at` (HLC), `updated_by_device`, `deleted_at`.

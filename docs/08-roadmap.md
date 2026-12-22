@@ -4,7 +4,7 @@ Order chosen so that a **Booking-only** clinic can go live early, while the offl
 
 | Phase | What | Done when |
 |---|---|---|
-| **0. Foundations** | Cargo workspace, CI (2–3 min), `domain`/`store` crates with Postgres + SQLite, UUIDv7 + change-log columns, migrations, design system + app shell (menu, tabs, panes, status bar, palette), Tauri desktop build | Empty app installs on Windows + Mac, signs in, shows the shell |
+| **0. Foundations** | Cargo workspace, CI (2–3 min), `domain`/`store` crates with Postgres + SQLite, UUIDv7 + change-log columns, migrations, Leptos `ui-kit` (grid, scheduler, pickers, dialogs) + app shell with desktop/tablet/phone layouts (menu, tabs, panes, status bar, palette), Tauri desktop build | Empty app installs on Windows + Mac, signs in, shows the shell |
 | **1. Control plane + Super admin** | Tenants, clinics, plans, module overrides, DB provisioning (create / own PG / Supabase), licences, devices, activation | Super admin creates a Booking-only tenant with its own DB in < 2 min |
 | **2. Booking** | Doctors, schedules, slot engine with holds, desk calendar, booking link, widget, public Booking API + webhooks, reminders | A clinic takes bookings from link, widget and desk |
 | **3. WhatsApp** | Meta / Quikpair providers, booking bot, reminders, manage-by-reply, inbox | Patient books and cancels on WhatsApp |
