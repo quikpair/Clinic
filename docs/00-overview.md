@@ -67,6 +67,7 @@ What is *not* identical everywhere, and why:
 | [14-expenses.md](14-expenses.md) | Expenses, petty cash, profit per clinic |
 | [15-notifications.md](15-notifications.md) | Notifications: bell, pop-up, push, WhatsApp; who is told at each hand-over |
 | [mockups/patient.html](mockups/patient.html) | Patient page: tabs under the name, General tab, medicine search with free text, fixed action bar, history sheet, new patient |
+| [mockups/pharmacy-counter.html](mockups/pharmacy-counter.html) | Pharmacy counter like the Billing app: prescriptions sidebar, bill, collect payment |
 | [mockups/notifications.html](mockups/notifications.html) | Notification bell: panel, To do, pop-ups, urgent alerts, what I get |
 | [mockups/whatsapp-staff.html](mockups/whatsapp-staff.html) | WhatsApp chats for doctor, lab, radiologist |
 | [mockups/roles.html](mockups/roles.html) | Mock-up of sign-in and every role's dashboard (desktop, tablet, phone) |

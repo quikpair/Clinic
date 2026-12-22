@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClinicFlow — pharmacy counter (mock-up)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Atkinson+Hyperlegible+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* Layout follows the Billing app's counter (top band with search/scan, bill lines, money panel, Keep for later / Pay,
+   collect-payment sheet, collapsible side list). Colours are ClinicFlow's. */
+:root{
+  --base:#F4F6F5; --ink:#1B2430; --muted:#5D6B74; --line:#DCE2E0; --zebra:#F8FAF9;
+  --band:#134F80; --blue:#1767A8; --blue-soft:#E4EEF7; --haldi:#E3A21A; --haldi-soft:#FBF1DA;
+  --ok:#2E7D57; --ok-soft:#E2F1E8; --bad:#B93D2A; --bad-soft:#F7E3DF;
+  --font:"Atkinson Hyperlegible",system-ui,sans-serif; --mono:"Atkinson Hyperlegible Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#C9D1CE;font:15px/1.4 var(--font);color:var(--ink);padding:20px}
+button,input{font:inherit;color:inherit}
+button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+[hidden]{display:none !important}
+kbd{font:600 11px var(--mono);border:1px solid currentColor;border-radius:4px;padding:0 4px;opacity:.75}
+
+.controls{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin:0 auto 14px;max-width:1360px}
+.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.group > span{font-size:13px;color:#3d4a50;margin-right:2px}
+.group button{padding:6px 11px;border-radius:6px;border:1px solid #9AA7A3;background:#E9EEEC;cursor:pointer;font-size:13px}
+.group button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+.frame{container:win/inline-size;margin:0 auto;width:100%;max-width:1360px;transition:max-width .25s}
+.frame[data-size=tablet]{max-width:1024px}
+.frame[data-size=phone]{max-width:390px}
+.window{height:min(800px,calc(100dvh - 90px));min-height:620px;background:var(--base);border-radius:10px;overflow:hidden;
+  box-shadow:0 30px 60px -20px rgba(20,35,40,.45);display:flex;flex-direction:column;position:relative}
+.frame[data-size=tablet] .window{border-radius:18px}
+.frame[data-size=phone] .window{border-radius:28px;height:min(800px,calc(100dvh - 90px))}
+
+/* ---------- top band ---------- */
+.band{flex:none;min-height:56px;background:var(--band);color:#fff;display:flex;align-items:center;gap:10px;padding:8px 14px;flex-wrap:wrap}
+.where{display:flex;flex-direction:column;line-height:1.15;margin-right:6px}
+.where b{font-size:15px}.where small{font-size:12px;opacity:.8}
+.sbox{position:relative;flex:1;min-width:220px;max-width:560px}
+.sbox svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:18px;height:18px;opacity:.8}
+.sbox input{width:100%;height:42px;border-radius:9px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.12);color:#fff;padding:0 54px 0 40px;font-size:15px}
+.sbox input::placeholder{color:rgba(255,255,255,.78)}
+.sbox input:focus{outline:2px solid #fff;outline-offset:1px;background:rgba(255,255,255,.18)}
+.sbox kbd{position:absolute;right:12px;top:50%;transform:translateY(-50%)}
+.chip{display:inline-flex;align-items:center;gap:7px;height:42px;padding:0 12px;border-radius:9px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;cursor:pointer;white-space:nowrap;font-size:14px}
+.chip:hover{background:rgba(255,255,255,.18)}
+.chip .d{width:8px;height:8px;border-radius:50%;background:#7FD3A6}
+.chip .n{min-width:22px;height:22px;border-radius:11px;background:var(--haldi);color:var(--ink);font:700 12px/22px var(--font);text-align:center;padding:0 6px}
+.chip[aria-expanded=true]{background:#fff;color:var(--band)}
+.chip.flash{animation:flash .5s 4}
+@keyframes flash{50%{background:var(--haldi);color:var(--ink)}}
+.chip svg{width:18px;height:18px}
+.grow{flex:1}
+
+/* search results */
+.results{position:absolute;left:0;right:0;top:calc(100% + 6px);background:#fff;color:var(--ink);border-radius:12px;box-shadow:0 20px 40px -10px rgba(20,35,40,.45);
+  overflow:hidden;z-index:30;border:1px solid var(--line)}
+.results button{display:flex;width:100%;gap:10px;align-items:center;border:0;border-top:1px solid #EEF2F0;background:#fff;padding:10px 14px;text-align:left;cursor:pointer;min-height:52px}
+.results button:first-child{border-top:0}
+.results button.act,.results button:hover{background:var(--blue-soft)}
+.results .g{flex:1;min-width:0}
+.results small{display:block;color:var(--muted);font-size:12.5px}
+.results .pr{text-align:right;font:600 14px var(--mono)}
+.results .pr small{font:12px var(--font)}
+.results .out small{color:var(--bad)}
+.rx{font:700 10.5px var(--font);color:var(--bad);border:1px solid var(--bad);border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
+
+/* ---------- main area ---------- */
+.main{flex:1;min-height:0;display:grid;grid-template-columns:280px minmax(0,1fr) 300px;grid-template-areas:"rxl bill side";position:relative}
+.main.rxoff{grid-template-columns:0 minmax(0,1fr) 300px}
+.main.rxoff .rxl{visibility:hidden}
+
+/* prescriptions side list */
+.rxl{grid-area:rxl;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.rxh{padding:12px 14px 8px;display:flex;align-items:center;gap:8px}
+.rxh h2{margin:0;font-size:16px;flex:1}
+.rxh .x{display:none}
+.rxtabs{display:flex;gap:6px;padding:0 14px 10px;border-bottom:1px solid var(--line)}
+.rxtabs button{border:1px solid var(--line);background:#fff;border-radius:18px;padding:6px 12px;cursor:pointer;font-size:13.5px;min-height:36px}
+.rxtabs button[aria-selected=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.rxlist{flex:1;overflow:auto;padding:8px}
+.rxi{width:100%;text-align:left;border:1px solid var(--line);background:#fff;border-radius:12px;padding:11px 12px;margin-bottom:8px;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}
+.rxi:hover{border-color:var(--blue)}
+.rxi b{font-size:15px}
+.rxi small{color:var(--muted);font-size:12.5px}
+.rxi .doc{color:var(--blue);font-weight:700;font-size:13px;display:flex;align-items:center;gap:5px}
+.rxi .doc::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.rxi .t{font:600 13px var(--mono);color:var(--muted);text-align:right}
+.rxi .cnt{grid-column:2;text-align:right;font-size:12px;color:var(--muted)}
+.rxi.new{border-color:var(--haldi);background:#FFFCF3}
+.rxi.new .t::before{content:"New ";font:700 11px var(--font);color:#7A5306;background:var(--haldi-soft);border-radius:5px;padding:1px 5px}
+.rxi.on{border:2px solid var(--blue);background:#F6FAFE}
+.rxi.done{opacity:.65;cursor:default}
+.rxi.done .t{color:var(--ok)}
+.rxempty{color:var(--muted);text-align:center;padding:30px 16px}
+.rxfoot{border-top:1px solid var(--line);padding:8px 14px;font-size:12.5px;color:var(--muted)}
+
+/* bill lines */
+.bill{grid-area:bill;display:flex;flex-direction:column;min-height:0;min-width:0;background:#fff}
+.billfor{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.cust{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:6px 12px 6px 6px;background:#fff;cursor:pointer;min-height:44px;text-align:left}
+.cust .av{width:32px;height:32px;border-radius:50%;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:700;font-size:13px}
+.cust small{display:block;color:var(--muted);font-size:12px}
+.from{font-size:13px;color:#7A5306;background:var(--haldi-soft);border-radius:8px;padding:6px 10px}
+.flag{font-size:12px;font-weight:700;color:var(--bad);background:var(--bad-soft);border-radius:6px;padding:2px 8px}
+.lh,.ln{display:grid;grid-template-columns:24px minmax(0,1fr) 132px 78px 92px 36px;gap:10px;align-items:center;padding:0 14px}
+.lh{height:34px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);background:var(--zebra)}
+.lh span:nth-child(n+4){text-align:right}
+.lines{flex:1;overflow:auto}
+.ln{min-height:60px;border-bottom:1px solid #EEF2F0;padding-top:8px;padding-bottom:8px}
+.ln:nth-child(even){background:var(--zebra)}
+.ln.added{animation:hl 1.2s}
+@keyframes hl{from{background:var(--blue-soft)}}
+.ln .no{font:600 13px var(--mono);color:var(--muted)}
+.ln .nm b{font-size:15px}
+.ln .nm small{display:block;font-size:12.5px;color:var(--muted)}
+.ln .bt{color:var(--ok);font-weight:700}
+.ln .bt.near{color:#9A6400}
+.ln .num{text-align:right;font:600 14px var(--mono)}
+.ln .amt{text-align:right;font:600 15px var(--mono)}
+.ln .disc{text-align:right;font-size:13px;color:var(--muted)}
+.qty{display:flex;align-items:center;gap:4px}
+.qty button{width:36px;height:36px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:17px}
+.qty span{min-width:52px;text-align:center;font:600 15px var(--mono)}
+.qty small{display:block;font:12px var(--font);color:var(--muted);text-align:center}
+.del{width:36px;height:36px;border:0;background:none;color:var(--muted);cursor:pointer;border-radius:8px;font-size:18px}
+.del:hover{background:var(--bad-soft);color:var(--bad)}
+.ln.typed{background:#FFFCF3 !important;border-left:4px solid var(--haldi)}
+.ln .pick{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}
+.pick button{border:1px solid var(--line);background:#fff;border-radius:18px;padding:6px 12px;cursor:pointer;min-height:36px;font-size:13px}
+.pick button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.written{white-space:nowrap;display:inline-block;font-size:11.5px;font-weight:700;color:#7A5306;background:var(--haldi-soft);border-radius:6px;padding:1px 7px;margin-left:6px}
+.emptybill{flex:1;display:grid;place-items:center;text-align:center;color:var(--muted);padding:30px}
+.emptybill b{display:block;color:var(--ink);font-size:17px;margin-bottom:6px}
+.emptybill button{margin-top:12px}
+
+/* money panel */
+.side{grid-area:side;background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.sbody{flex:1;overflow:auto;padding:14px}
+.sec{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+.sec h3{margin:0 0 8px;font-size:13px;color:var(--muted)}
+.row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:14px}
+.row span:last-child{font:600 14px var(--mono)}
+.row.sub{color:var(--muted)}
+.dchips{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 6px}
+.dchips button{border:1px solid var(--line);background:#fff;border-radius:16px;padding:5px 11px;cursor:pointer;font-size:13px;min-height:34px}
+.dchips button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.sfoot{border-top:1px solid var(--line);padding:12px 14px;background:#fff}
+.total{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.total span{font-size:14px;color:var(--muted)}
+.total b{font:700 30px var(--mono)}
+.btns{display:grid;grid-template-columns:1fr 1.5fr;gap:8px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:12px 14px;cursor:pointer;font-size:15px;min-height:50px;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.btn.pay{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:700;font-size:17px}
+.btn.pay:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
+.btn kbd{opacity:.8}
+.minitotal{display:none}
+
+/* tiles (tablet) */
+.tiles{grid-area:tiles;display:none;flex-direction:column;min-height:0;background:var(--base);border-left:1px solid var(--line)}
+.cats{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;scrollbar-width:none}
+.cats button{border:1px solid var(--line);background:#fff;border-radius:18px;padding:8px 14px;cursor:pointer;white-space:nowrap;min-height:40px}
+.cats button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tgrid{flex:1;overflow:auto;padding:0 12px 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;align-content:start}
+.tile{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;text-align:left;cursor:pointer;min-height:96px;display:flex;flex-direction:column;gap:3px}
+.tile:active{transform:translateY(1px)}
+.tile b{font-size:14.5px;line-height:1.25}
+.tile small{color:var(--muted);font-size:12px}
+.tile .p{margin-top:auto;display:flex;justify-content:space-between;font:600 13px var(--mono)}
+.tile .p em{font:12px var(--font);color:var(--ok);font-style:normal}
+.tile .p em.low{color:var(--bad)}
+
+/* status bar (desktop) */
+.status{flex:none;height:28px;display:flex;align-items:center;gap:18px;padding:0 14px;background:#E6EBE9;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.status kbd{margin-right:3px}
+
+/* pay sheet */
+.scrim{position:absolute;inset:0;background:rgba(27,36,48,.4);z-index:40;display:grid;place-items:center;padding:16px}
+.paysheet{background:#fff;border-radius:16px;width:100%;max-width:520px;max-height:100%;overflow:auto;padding:18px 20px}
+.paysheet h2{margin:0 0 2px;font-size:18px}
+.paysheet .sub{color:var(--muted);font-size:13px;margin:0 0 12px}
+.collect{display:flex;justify-content:space-between;align-items:baseline;background:var(--ok-soft);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+.collect span{color:var(--ok);font-weight:700}
+.collect b{font:700 36px var(--mono);color:var(--ok)}
+.pm{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.pm button{border:2px solid var(--line);background:#fff;border-radius:12px;min-height:56px;cursor:pointer;font-weight:700;font-size:14px}
+.pm button[aria-pressed=true]{border-color:var(--ok);background:var(--ok-soft);color:var(--ok)}
+.tend{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:14px}
+.tend button{border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 14px;cursor:pointer;font:600 14px var(--mono);min-height:46px}
+.tend button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.change{font-size:18px;font-weight:700;background:var(--haldi-soft);border-radius:10px;padding:10px 14px;margin-bottom:12px}
+.upi{display:flex;gap:14px;align-items:center;background:var(--zebra);border-radius:12px;padding:12px;margin-bottom:12px;font-size:14px}
+.qr{width:84px;height:84px;flex:none;border-radius:8px;background:
+  conic-gradient(from 90deg at 2px 2px,#0000 90deg,#1B2430 0) 0 0/12px 12px,#fff;border:6px solid #fff;outline:1px solid var(--line)}
+.pfoot{display:grid;grid-template-columns:1fr 1.6fr;gap:8px}
+
+/* toast */
+.toast{position:absolute;right:16px;top:68px;z-index:50;background:var(--ink);color:#fff;border-radius:12px;padding:12px 16px;box-shadow:0 16px 36px -10px rgba(20,35,40,.5);
+  max-width:360px;animation:tin .2s ease-out}
+.toast b{display:block}
+.toast.urgent{background:#7A5306}
+@keyframes tin{from{transform:translateY(10px);opacity:0}}
+
+.note{max-width:1360px;margin:14px auto 0;color:#3d4a50;font-size:13.5px}
+
+/* ===== TABLET (700–1099): bill + money on the left, medicine tiles on the right, prescriptions as a drawer ===== */
+@container win (max-width:1099px){
+  .main,.main.rxoff{grid-template-columns:minmax(0,46fr) minmax(0,54fr);grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"bill tiles" "side tiles"}
+  .main.rxoff .rxl{visibility:visible}
+  .tiles{display:flex}
+  .rxl{position:absolute;left:0;top:0;bottom:0;width:min(380px,90%);z-index:35;box-shadow:20px 0 40px -10px rgba(20,35,40,.35);transform:translateX(-105%);transition:transform .22s}
+  .main:not(.rxoff) .rxl{transform:none}
+  .rxh .x{display:inline-flex}
+  .rxscrim{position:absolute;inset:0;background:rgba(27,36,48,.3);z-index:34}
+  .side{border-left:0;border-top:1px solid var(--line)}
+  .sbody{display:none}
+  .lh{display:none}
+  .ln{grid-template-columns:minmax(0,1fr) auto 40px;grid-template-areas:"nm amt del" "qty qty qty";gap:6px 8px;padding:10px 12px}
+  .ln .no,.ln .num,.ln .disc{display:none}
+  .ln .nm{grid-area:nm}.ln .amt{grid-area:amt}.ln .del{grid-area:del}.ln .qty{grid-area:qty}
+  .ln .pick{grid-column:1/-1}
+  .status{display:none}
+  .where{display:none}
+  .minitotal{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin:-4px 0 8px}
+}
+/* ===== PHONE (<700): one column, search on top, bill, total and Pay fixed at the bottom ===== */
+@container win (max-width:699px){
+  .main,.main.rxoff{grid-template-columns:1fr;grid-template-areas:"bill" "side"}
+  .tiles{display:none}
+  .band{padding:10px 12px;gap:8px}
+  .sbox{order:3;flex-basis:100%;max-width:none}
+  .sbox kbd{display:none}
+  .chip .lbl{display:none}
+  #rxBtn span.lbl{display:inline}
+  .rxl{width:100%;border-radius:0}
+  .billfor{padding:8px 12px}
+  .from{flex-basis:100%}
+  .total b{font-size:26px}
+  .btns{grid-template-columns:auto 1fr}
+  .pm{grid-template-columns:repeat(2,1fr)}
+  .scrim{place-items:end stretch;padding:0}
+  .paysheet{border-radius:18px 18px 0 0;max-width:none;max-height:92%}
+  .pfoot{grid-template-columns:1fr}
+  .toast{left:12px;right:12px;top:118px;max-width:none}
+}
+@media (max-width:700px){body{padding:8px}}
+@media (prefers-reduced-motion:reduce){.frame,.rxl{transition:none}.chip.flash,.ln.added,.toast{animation:none}}
+</style>
+</head>
+<body>
+
+<div class="controls">
+  <div class="group" role="group" aria-label="Screen size"><span>Screen</span>
+    <button data-size="desktop" aria-pressed="true">Desktop</button>
+    <button data-size="tablet" aria-pressed="false">Tablet</button>
+    <button data-size="phone" aria-pressed="false">Phone</button>
+  </div>
+  <div class="group" role="group" aria-label="Try it"><span>Try</span>
+    <button id="newRx">Doctor sends a new prescription</button>
+  </div>
+</div>
+
+<div class="frame" id="frame" data-size="desktop">
+<div class="window" id="win">
+  <header class="band">
+    <div class="where"><b>Pharmacy</b><small>Al Shifa, Perinthalmanna</small></div>
+    <button class="chip" id="rxBtn" aria-expanded="true" aria-controls="rxl" title="Prescriptions from doctors (F6)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h5"/></svg>
+      <span class="lbl">Prescriptions</span><span class="n" id="rxCount">3</span><kbd class="lbl">F6</kbd></button>
+    <div class="sbox">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M11 8v8M15 8v8"/></svg>
+      <input id="q" placeholder="Search or scan a medicine" aria-label="Search or scan a medicine" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results">
+      <kbd>F3</kbd>
+      <div class="results" id="results" role="listbox" hidden></div>
+    </div>
+    <span class="grow"></span>
+    <button class="chip" title="Cash register"><span class="d"></span><span class="lbl">Register open, Shibu</span></button>
+    <button class="chip" id="keptBtn" title="Bills kept for later"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5v14M15 5v14"/></svg><span id="keptN">0</span><span class="lbl">kept</span></button>
+  </header>
+
+  <div class="main" id="main">
+    <!-- prescriptions from doctors -->
+    <aside class="rxl" id="rxl" aria-label="Prescriptions from doctors">
+      <div class="rxh"><h2>Prescriptions</h2><button class="btn x" id="rxClose" style="min-height:40px;padding:6px 12px">Close</button></div>
+      <div class="rxtabs" role="tablist">
+        <button role="tab" data-rt="wait" aria-selected="true">Waiting <span id="nWait"></span></button>
+        <button role="tab" data-rt="done" aria-selected="false">Billed today <span id="nDone"></span></button>
+      </div>
+      <div class="rxlist" id="rxlist"></div>
+      <div class="rxfoot">New ones arrive the moment the doctor taps Finish.</div>
+    </aside>
+
+    <!-- bill -->
+    <section class="bill" aria-label="Bill">
+      <div class="billfor" id="billfor"></div>
+      <div class="lh"><span>#</span><span>Medicine, batch</span><span>Quantity</span><span>Rate</span><span>Amount</span><span></span></div>
+      <div class="lines" id="lines"></div>
+    </section>
+
+    <!-- money -->
+    <section class="side" aria-label="Money">
+      <div class="sbody">
+        <div class="sec"><h3>Charges</h3>
+          <div class="row"><span>Subtotal</span><span id="sSub"></span></div>
+          <div class="row"><span>Discount</span><span id="sDisc"></span></div>
+          <div class="dchips" id="dchips"><button data-d="0" aria-pressed="true">None</button><button data-d="5" aria-pressed="false">5 %</button><button data-d="10" aria-pressed="false">10 %</button></div>
+          <div class="row"><span>Round off</span><span id="sRound"></span></div>
+          <div class="row sub"><span>GST included</span><span id="sGst"></span></div>
+        </div>
+        <div class="sec" id="custSec"><h3>Patient</h3><div id="custInfo"></div></div>
+      </div>
+      <div class="sfoot">
+        <div class="minitotal"><span id="mItems"></span><span id="mDisc"></span></div>
+        <div class="total"><span>To pay</span><b id="sTotal">₹0.00</b></div>
+        <div class="btns"><button class="btn" id="keepBtn">Keep for later <kbd>F8</kbd></button><button class="btn pay" id="payBtn" disabled>Pay <kbd>F9</kbd></button></div>
+      </div>
+    </section>
+
+    <!-- tiles (tablet) -->
+    <section class="tiles" aria-label="Quick add">
+      <div class="cats" id="cats"></div>
+      <div class="tgrid" id="tgrid"></div>
+    </section>
+  </div>
+
+  <div class="status"><span>Shibu, pharmacist</span><span>Main shelf</span><span>● Online, synced 2 s ago</span><span class="grow"></span>
+    <span><kbd>F3</kbd>Search</span><span><kbd>F4</kbd>Patient</span><span><kbd>F6</kbd>Prescriptions</span><span><kbd>F8</kbd>Keep</span><span><kbd>F9</kbd>Pay</span></div>
+  <div id="overlay"></div>
+</div>
+</div>
+<p class="note">Built like the Billing app's counter: search or scan at the top, bill lines in the middle, money and <b>Pay</b> on the right (bottom on tablet and phone), the collect-payment sheet, and bills kept for later. Doctors' prescriptions sit in the left sidebar (a drawer on tablet and phone); tap one and its medicines fill the bill, quantity from dose × days and the batch that expires first.</p>
+
+<script>
+const rs=p=>'₹'+(p/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+// name, generic/form, pack size, paise per unit, unit, batch, expiry, stock, category, gst
+const M=[
+ ['Telmisartan 40 mg','Telmisartan. Tablet',10,985,'tab','TL2408','Aug 2027',46,'BP',12],
+ ['Amlodipine 5 mg','Amlodipine. Tablet',10,310,'tab','AM2402','Feb 2027',120,'BP',12],
+ ['Metformin 500 mg','Metformin. Tablet',10,224,'tab','MF2311','Mar 2027',180,'Sugar',12],
+ ['Metformin 1000 mg SR','Metformin. Tablet',10,412,'tab','MS2405','Jan 2028',60,'Sugar',12],
+ ['Glimepiride 1 mg','Glimepiride. Tablet',10,420,'tab','GL2312','Dec 2026',8,'Sugar',12],
+ ['Atorvastatin 10 mg','Atorvastatin. Tablet',10,760,'tab','AT2406','Jun 2027',90,'Heart',12],
+ ['Paracetamol 650 mg (Dolo)','Paracetamol. Tablet',15,206,'tab','DL2409','Sep 2027',300,'Fever',12],
+ ['Paracetamol syrup 250 mg/5 ml','Paracetamol. 60 ml bottle',1,3200,'bottle','PS2404','Apr 2026',14,'Fever',12],
+ ['Cetirizine 10 mg','Cetirizine. Tablet',10,180,'tab','CT2407','Jul 2027',200,'Allergy',12],
+ ['Pantoprazole 40 mg','Pantoprazole. Tablet',15,950,'tab','PN2403','Mar 2027',75,'Stomach',12],
+ ['Azithromycin 500 mg','Azithromycin. Tablet',3,2350,'tab','AZ2405','May 2027',30,'Antibiotic',12],
+ ['ORS sachet','Oral rehydration salts',1,2100,'sachet','OR2401','Jan 2027',50,'Fever',12],
+ ['Ondansetron 4 mg','Ondansetron. Tablet',10,490,'tab','ON2410','Oct 2027',40,'Stomach',12]];
+const find=n=>M.findIndex(m=>m[0]===n);
+let RX=[
+ {id:1,name:'Sreejith P.',age:41,tok:'A-15',mrn:'CLN-000415',doc:'Dr. Anu Mathew',t:'11:20',flags:['Diabetic'],items:[['Telmisartan 40 mg',30,'Morning, after food, 30 days'],['Metformin 500 mg',60,'Morning and night, after food, 30 days'],['Dolo 650',10,'Morning and night, 5 days',1]]},
+ {id:2,name:'Abdul Salam',age:58,tok:'A-16',mrn:'CLN-000233',doc:'Dr. Anu Mathew',t:'11:32',flags:['Diabetic'],items:[['Metformin 1000 mg SR',30,'Night, 30 days'],['Glimepiride 1 mg',30,'Morning, before food, 30 days'],['Atorvastatin 10 mg',30,'Night, 30 days'],['Pantoprazole 40 mg',15,'Morning, before food, 15 days']]},
+ {id:3,name:'Ayesha Nasrin',age:6,tok:'B-07',mrn:'CLN-000512',doc:'Dr. Hari Krishnan',t:'11:40',flags:['Child'],items:[['Paracetamol syrup 250 mg/5 ml',1,'5 ml when fever, 3 days'],['ORS sachet',4,'1 sachet in water after each loose motion']]}];
+const DONE=[{name:'Fathima K.',tok:'A-11',doc:'Dr. Anu Mathew',t:'10:48',amt:61200},{name:'Mary Joseph',tok:'A-12',doc:'Dr. Anu Mathew',t:'11:05',amt:28640}];
+const NEWRX={id:4,name:'Fida K.',age:24,tok:'C-02',mrn:'CLN-000590',doc:'Dr. Sana Ibrahim',t:'11:52',flags:[],items:[['Cetirizine 10 mg',10,'Night, 10 days'],['Azithromycin 500 mg',3,'Once a day, 3 days']]};
+
+const S={lines:[],cust:null,rx:null,disc:0,kept:[],rxTab:'wait',cat:'All',act:0,opts:[],billNo:1181};
+const $=id=>document.getElementById(id);
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function lineFor(mi,qty,dose){const m=M[mi];return{mi,qty,dose,typed:null}}
+function totals(){
+  const sub=S.lines.reduce((a,l)=>a+(l.mi>=0?M[l.mi][3]*l.qty:0),0);
+  const disc=Math.round(sub*S.disc/100), after=sub-disc, tot=Math.round(after/100)*100, round=tot-after;
+  const gst=Math.round(after*12/112);
+  return{sub,disc,round,tot,gst};
+}
+function render(){
+  // bill for
+  const c=S.cust;
+  $('billfor').innerHTML=c?`<button class="cust" title="Change patient (F4)"><span class="av">${c.name.split(' ').map(w=>w[0]).join('').slice(0,2)}</span><span><b>${esc(c.name)}, ${c.age}</b><small>${c.tok}. ${c.mrn}</small></span></button>
+     ${c.flags.map(f=>`<span class="flag">${f}</span>`).join('')}${S.rx?`<span class="from">From ${esc(S.rx.doc)}'s prescription, ${S.rx.t}</span>`:''}`
+    :`<button class="cust" title="Pick patient (F4)"><span class="av">+</span><span><b>Walk-in</b><small>Tap to pick a patient (F4)</small></span></button>`;
+  // lines
+  if(!S.lines.length){
+    $('lines').innerHTML=`<div class="emptybill"><div><b>Nothing on the bill yet</b>Tap a prescription on the left, or search and scan a medicine.<br>
+      <button class="btn primary" id="openRx2">Open prescriptions (${RX.length})</button></div></div>`;
+    $('openRx2').onclick=()=>setRx(true);
+  } else {
+    $('lines').innerHTML=S.lines.map((l,i)=>{
+      if(l.mi<0){ // written as typed, not matched yet
+        return `<div class="ln typed" data-i="${i}"><span class="no">${i+1}</span><span class="nm"><b>${esc(l.typed)}</b><span class="written">Written as typed</span><small>${esc(l.dose)}. Not in the medicine list.</small></span>
+          <span></span><span></span><span class="amt">—</span><button class="del" data-del="${i}" aria-label="Remove">✕</button>
+          <div class="pick"><span>Give as:</span>${l.sugg.map(n=>`<button data-match="${i}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}<button data-del="${i}">Not giving</button></div></div>`;
+      }
+      const m=M[l.mi], amt=m[3]*l.qty, st=Math.floor(l.qty/m[2]),packs=m[2]>1?(st?`${st} strip${st===1?'':'s'}${l.qty%m[2]?' + '+(l.qty%m[2]):''}`:'loose'):m[4];
+      const near=/2026/.test(m[6]);
+      return `<div class="ln${l.fresh?' added':''}${l.wasTyped?' typed':''}" data-i="${i}"><span class="no">${i+1}</span>
+        <span class="nm"><b>${esc(m[0])}</b>${l.wasTyped?`<span class="written">Doctor wrote: ${esc(l.wasTyped)}</span>`:''}${l.dose?`<small>${esc(l.dose)}</small>`:''}<small><span class="bt${near?' near':''}">Batch ${m[5]}, exp ${m[6]}</span>, ${m[7]} left</small></span>
+        <span class="qty"><button data-q="${i}" data-s="-1" aria-label="Less">−</button><span>${l.qty}<small>${packs}</small></span><button data-q="${i}" data-s="1" aria-label="More">+</button></span>
+        <span class="num">${rs(m[3])}<small style="display:block;font:12px var(--font);color:var(--muted)">per ${m[4]}</small></span>
+        <span class="amt">${rs(amt)}</span>
+        <button class="del" data-del="${i}" aria-label="Remove ${esc(m[0])}">✕</button></div>`;
+    }).join('');
+    S.lines.forEach(l=>l.fresh=0);
+  }
+  // money
+  const T=totals(), pending=S.lines.some(l=>l.mi<0);
+  $('sSub').textContent=rs(T.sub); $('sDisc').textContent=T.disc?'− '+rs(T.disc):'—';
+  $('sRound').textContent=(T.round>=0?'+ ':'− ')+rs(Math.abs(T.round)); $('sGst').textContent=rs(T.gst);
+  $('sTotal').textContent=rs(T.tot);
+  $('mItems').textContent=S.lines.length+' medicine'+(S.lines.length===1?'':'s');
+  $('mDisc').textContent=T.disc?'Discount '+S.disc+' %: − '+rs(T.disc):'';
+  $('payBtn').disabled=!S.lines.length||pending;
+  $('payBtn').title=pending?'Choose what to give for the medicine written as typed':'';
+  $('custInfo').innerHTML=c?`<div class="row"><span>Last bought</span><span style="font-family:var(--font)">14 Nov, ₹412</span></div><div class="row"><span>Account due</span><span>₹0.00</span></div>`
+    :'<div class="row sub"><span>Walk-in. Pick a patient to bill to their account.</span></div>';
+  document.querySelectorAll('#dchips button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.d===S.disc));
+  // prescriptions
+  $('rxCount').textContent=RX.length; $('nWait').textContent=RX.length; $('nDone').textContent=DONE.length;
+  document.querySelectorAll('[data-rt]').forEach(b=>b.setAttribute('aria-selected',b.dataset.rt===S.rxTab));
+  $('rxlist').innerHTML=S.rxTab==='wait'?(RX.length?RX.map(r=>`<button class="rxi${r.isNew?' new':''}${S.rx&&S.rx.id===r.id?' on':''}" data-rx="${r.id}">
+      <span><b>${esc(r.name)}, ${r.age}</b><small style="display:block">${r.tok}. ${r.mrn}</small></span><span class="t">${r.t}</span>
+      <span class="doc">${esc(r.doc)}</span><span class="cnt">${r.items.length} medicines</span></button>`).join('')
+      :'<div class="rxempty"><b>All prescriptions billed</b><br>New ones show here as soon as a doctor finishes.</div>')
+    :DONE.map(r=>`<div class="rxi done"><span><b>${esc(r.name)}</b><small style="display:block">${r.tok}. ${esc(r.doc)}</small></span><span class="t">${r.t}</span><span></span><span class="cnt">${rs(r.amt)}</span></div>`).join('');
+  $('keptN').textContent=S.kept.length;
+  // tiles
+  const cats=['All',...new Set(M.map(m=>m[8]))];
+  $('cats').innerHTML=cats.map(c=>`<button data-cat="${c}" aria-pressed="${S.cat===c}">${c}</button>`).join('');
+  $('tgrid').innerHTML=M.map((m,i)=>[m,i]).filter(([m])=>S.cat==='All'||m[8]===S.cat).map(([m,i])=>`<button class="tile" data-tile="${i}"><b>${esc(m[0])}</b><small>${esc(m[1])}</small>
+    <span class="p">${rs(m[3])}<em class="${m[7]<10?'low':''}">${m[7]} left</em></span></button>`).join('');
+}
+
+function addMed(mi,qty,dose){
+  const ex=S.lines.find(l=>l.mi===mi);
+  if(ex){ex.qty+=qty;ex.fresh=1}else S.lines.push({mi,qty:qty||(M[mi][2]>1?M[mi][2]:1),dose:dose||'',fresh:1});
+  render();
+}
+function loadRx(id){
+  const r=RX.find(x=>x.id===id); if(!r)return;
+  if(S.lines.length&&S.rx?.id!==id){S.kept.push({lines:S.lines,cust:S.cust,rx:S.rx});toast('Current bill kept for later','You can open it from "kept" at the top.')}
+  S.rx=r; r.isNew=0; S.cust={name:r.name,age:r.age,tok:r.tok,mrn:r.mrn,flags:r.flags};
+  S.lines=r.items.map(([n,q,d,typed])=>{const mi=find(n);
+    if(typed||mi<0)return{mi:-1,typed:n,qty:q,dose:d,sugg:M.filter(m=>m[0].toLowerCase().includes('paracetamol 650')).map(m=>m[0]).concat(['Paracetamol 650 mg (Calpol)'])};
+    return{mi,qty:q,dose:d,fresh:1}});
+  if(frameSize()!=='desktop')setRx(false);
+  render();
+}
+function frameSize(){return $('frame').dataset.size}
+function setRx(open){$('main').classList.toggle('rxoff',!open);$('rxBtn').setAttribute('aria-expanded',open);
+  const old=document.querySelector('.rxscrim');if(old)old.remove();
+  if(open&&frameSize()!=='desktop'){const s=document.createElement('div');s.className='rxscrim';s.onclick=()=>setRx(false);$('main').appendChild(s)}}
+
+// search
+const q=$('q'),res=$('results');
+function closeRes(){res.hidden=true;q.setAttribute('aria-expanded','false')}
+q.addEventListener('input',()=>{
+  const t=q.value.trim().toLowerCase(); if(!t){closeRes();return}
+  S.opts=M.map((m,i)=>[m,i]).filter(([m])=>(m[0]+' '+m[1]).toLowerCase().includes(t)).slice(0,6); S.act=0;
+  res.innerHTML=S.opts.length?S.opts.map(([m,i],k)=>`<button role="option" data-opt="${i}" class="${k?'':'act'}${m[7]?'':' out'}"><span class="g"><b>${esc(m[0])}</b>${/Azithro/.test(m[0])?'<span class="rx">Rx</span>':''}<small>${esc(m[1])}. ${m[2]} ${m[4]} per pack</small></span>
+     <span class="pr">${rs(m[3])}<small>${m[7]} in stock</small></span></button>`).join(''):'<button disabled><span class="g">No medicine found. Check the spelling or scan the strip.</span></button>';
+  res.hidden=false;q.setAttribute('aria-expanded','true');
+});
+q.addEventListener('keydown',e=>{
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!S.opts.length)return;S.act=(S.act+(e.key==='ArrowDown'?1:S.opts.length-1))%S.opts.length;
+    res.querySelectorAll('[data-opt]').forEach((b,k)=>b.classList.toggle('act',k===S.act))}
+  if(e.key==='Enter'&&S.opts[S.act]){e.preventDefault();addMed(S.opts[S.act][1]);q.value='';closeRes()}
+  if(e.key==='Escape')closeRes();
+});
+res.addEventListener('mousedown',e=>{const b=e.target.closest('[data-opt]');if(b){e.preventDefault();addMed(+b.dataset.opt);q.value='';closeRes()}});
+q.addEventListener('blur',()=>setTimeout(closeRes,120));
+
+// clicks
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  if(b.dataset.rx)loadRx(+b.dataset.rx);
+  else if(b.dataset.del!==undefined&&b.closest('#lines')){S.lines.splice(+b.dataset.del,1);if(!S.lines.length){S.rx=null;S.cust=null}render()}
+  else if(b.dataset.q!==undefined){const l=S.lines[+b.dataset.q];l.qty=Math.max(1,l.qty+(+b.dataset.s));render()}
+  else if(b.dataset.match!==undefined){const l=S.lines[+b.dataset.match];let mi=find(b.dataset.n);if(mi<0)mi=find('Paracetamol 650 mg (Dolo)');
+    S.lines[+b.dataset.match]={mi,qty:l.qty,dose:l.dose,wasTyped:l.typed,fresh:1};render()}
+  else if(b.dataset.d!==undefined){S.disc=+b.dataset.d;render()}
+  else if(b.dataset.rt){S.rxTab=b.dataset.rt;render()}
+  else if(b.dataset.cat){S.cat=b.dataset.cat;render()}
+  else if(b.dataset.tile!==undefined)addMed(+b.dataset.tile);
+});
+$('rxBtn').onclick=()=>setRx($('main').classList.contains('rxoff'));
+$('rxClose').onclick=()=>setRx(false);
+$('keepBtn').onclick=keep;
+function keep(){if(!S.lines.length)return;S.kept.push({lines:S.lines,cust:S.cust,rx:S.rx});S.lines=[];S.cust=null;S.rx=null;render();toast('Bill kept for later','Open it again from "kept" at the top.')}
+$('keptBtn').onclick=()=>{const k=S.kept.pop();if(!k){toast('No bills kept for later','');return}
+  if(S.lines.length)S.kept.unshift({lines:S.lines,cust:S.cust,rx:S.rx});S.lines=k.lines;S.cust=k.cust;S.rx=k.rx;render()};
+
+// pay sheet (as the Billing app's collect payment)
+let pay={m:'Cash',tend:0};
+$('payBtn').onclick=openPay;
+function openPay(){
+  if($('payBtn').disabled)return;
+  const T=totals(); pay={m:S.cust?'UPI':'Cash',tend:T.tot};
+  const draw=()=>{
+    const ch=pay.m==='Cash'?pay.tend-T.tot:0;
+    $('overlay').innerHTML=`<div class="scrim" id="pscrim"><div class="paysheet" role="dialog" aria-modal="true" aria-label="Collect payment">
+      <h2>Collect payment</h2><p class="sub">${S.cust?esc(S.cust.name)+', '+S.cust.tok:'Walk-in'}. ${S.lines.length} medicines. Bill P-${S.billNo}</p>
+      <div class="collect"><span>To collect</span><b>${rs(T.tot)}</b></div>
+      <div class="pm">${['Cash','UPI','Card',S.cust?'Patient account':'Split'].map(x=>`<button data-pm="${x}" aria-pressed="${pay.m===x}">${x}</button>`).join('')}</div>
+      ${pay.m==='Cash'?`<div class="tend"><span>Given:</span>${[T.tot,50000,100000,200000].filter((v,i,a)=>a.indexOf(v)===i&&v>=T.tot).map(v=>`<button data-tend="${v}" aria-pressed="${pay.tend===v}">${v===T.tot?'Exact':rs(v).replace('.00','')}</button>`).join('')}</div>
+        <div class="change">${ch>0?'Give back '+rs(ch):'No change to give'}</div>`:''}
+      ${pay.m==='UPI'?`<div class="upi"><div class="qr" aria-hidden="true"></div><div><b>Show this QR to the patient</b><br>Turns green by itself when the payment arrives. Or tap Bill and print once you see it on the phone.</div></div>`:''}
+      ${pay.m==='Patient account'?`<div class="upi"><div><b>Added to ${esc(S.cust.name)}'s account</b><br>Shows on the next visit at reception. Limit left ₹5,000.</div></div>`:''}
+      <div class="pfoot"><button class="btn" id="pCancel">Back to bill</button><button class="btn pay" id="pDone">Bill and print</button></div>
+      <div class="tend" style="margin:10px 0 0"><label style="display:flex;gap:8px;align-items:center;min-height:40px"><input type="checkbox" checked style="width:20px;height:20px"> Send bill on WhatsApp${S.cust?'':' (needs a phone number)'}</label></div>
+    </div></div>`;
+    $('pscrim').onclick=e=>{if(e.target.id==='pscrim')closePay()};
+    $('pCancel').onclick=closePay;
+    $('pDone').onclick=finish;
+    document.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>{pay.m=b.dataset.pm;draw()});
+    document.querySelectorAll('[data-tend]').forEach(b=>b.onclick=()=>{pay.tend=+b.dataset.tend;draw()});
+    $('pDone').focus();
+  };
+  draw();
+}
+function closePay(){$('overlay').innerHTML='';$('payBtn').focus()}
+function finish(){
+  const T=totals();
+  if(S.rx){RX=RX.filter(r=>r.id!==S.rx.id);DONE.unshift({name:S.rx.name,tok:S.rx.tok,doc:S.rx.doc,t:'now',amt:T.tot})}
+  const who=S.cust?S.cust.name:'Walk-in';
+  closePay();toast(`Bill P-${S.billNo} printed. ${rs(T.tot)}, ${pay.m}`,`${who.replace(/\.$/,'')}. Stock taken from the batches shown.`);
+  S.billNo++;S.lines=[];S.cust=null;S.rx=null;S.disc=0;render();q.focus();
+}
+let tt;function toast(a,b,urgent){clearTimeout(tt);document.querySelectorAll('.toast').forEach(t=>t.remove());
+  const el=document.createElement('div');el.className='toast'+(urgent?' urgent':'');el.setAttribute('role','status');el.innerHTML=`<b>${esc(a)}</b>${esc(b)}`;
+  $('win').appendChild(el);tt=setTimeout(()=>el.remove(),4000)}
+
+// a doctor finishes: the prescription appears in the sidebar
+$('newRx').onclick=()=>{if(RX.some(r=>r.id===4)){toast('Already in the list','');return}
+  RX.push({...NEWRX,isNew:1});render();
+  const c=$('rxBtn');c.classList.remove('flash');void c.offsetWidth;c.classList.add('flash');
+  toast('New prescription: Fida K., C-02','From Dr. Sana Ibrahim. 2 medicines.',1);};
+
+// keys (desktop)
+document.addEventListener('keydown',e=>{
+  if(e.key==='F3'){e.preventDefault();q.focus()}
+  else if(e.key==='F6'){e.preventDefault();$('rxBtn').click()}
+  else if(e.key==='F8'){e.preventDefault();keep()}
+  else if(e.key==='F9'){e.preventDefault();openPay()}
+  else if(e.key==='Escape'&&$('overlay').innerHTML)closePay();
+});
+document.querySelectorAll('[data-size]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-size]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  $('frame').dataset.size=b.dataset.size; setRx(b.dataset.size==='desktop')});
+loadRx(1);
+</script>
+</body>
+</html>

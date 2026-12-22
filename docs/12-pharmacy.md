@@ -38,6 +38,27 @@ the stock engine follows the Billing app's proven design (append-only ledger + b
 Sales by day/medicine/doctor, purchase register, GST (GSTR-1 / 3B figures), stock value, expiry list, fast/slow movers,
 profit by medicine (sale − FIFO cost), supplier dues, H1 / narcotic registers.
 
+## 6a. Counter screen (same layout as the Billing app's counter)
+
+Mock-up: [mockups/pharmacy-counter.html](mockups/pharmacy-counter.html) (Desktop / Tablet / Phone).
+
+- **Top band:** Prescriptions button with a count (F6), one search box for name, generic or barcode scan (F3), register
+  status, bills kept for later.
+- **Prescriptions sidebar** (left on desktop, a drawer on tablet and phone): every prescription a doctor finishes
+  appears here at once, newest marked *New*, the button flashes. Waiting / Billed today. Tap one → its medicines fill
+  the bill with quantity from dose × days and the batch that expires first; the patient is set. If a bill is already
+  open it is kept for later, nothing is lost.
+- **Bill lines:** #, medicine with dose, batch, expiry and stock; quantity − / + with strips shown; rate per tablet;
+  amount; remove. A medicine the doctor wrote as typed waits for the pharmacist to choose what to give (Pay stays off
+  until then).
+- **Money panel** (right on desktop, bottom on tablet and phone): subtotal, discount (None / 5 % / 10 %), round off,
+  GST included, patient's last purchase and account due; big total; **Keep for later (F8)** and **Pay (F9)**.
+- **Collect payment** sheet as in the Billing app: amount to collect, Cash / UPI (QR) / Card / Patient account,
+  cash given with Exact and quick notes, change to give, **Bill and print**, WhatsApp the bill.
+- **Tablet:** bill on the left, medicine tiles by group (BP, Sugar, Fever…) on the right for fast tapping.
+  **Phone:** search on top, bill, total and Pay fixed at the bottom.
+- The patient-page Pharmacy tabs (doc 06 §2b) stay for looking at one patient; the counter is where billing happens.
+
 ## 6. Screens (same simple pattern as doc 10)
 Pharmacist dashboard: counts (prescriptions waiting, low stock, expiring soon, sales today) → list on the left →
 work in the middle → fixed action bar (*Bill and print*). Purchase entry is a fast keyboard grid on desktop
