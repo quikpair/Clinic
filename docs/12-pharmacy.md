@@ -43,6 +43,8 @@ Pharmacist dashboard: counts (prescriptions waiting, low stock, expiring soon, s
 work in the middle → fixed action bar (*Bill and print*). Purchase entry is a fast keyboard grid on desktop
 (Tab across batch, expiry, qty, rate) and a scan-and-fill form on tablet.
 
+Mock-up: [mockups/patient.html](mockups/patient.html), Person: Pharmacy.
+
 ## 7. Permissions
 `pharmacy.sell`, `pharmacy.return`, `pharmacy.purchase`, `pharmacy.stock.adjust`, `pharmacy.reports`,
 `pharmacy.settings`. Price below cost or stock adjustment needs the in-charge.

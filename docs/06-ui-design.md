@@ -52,6 +52,9 @@ Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, De
   - Nurse tabs: General → Vitals → Note → Send to the doctor.
   - Lab tabs: General (tests ordered, fasting, note from the doctor) → Sample (label, tube, taken / not fasting) →
     Results (high/low marked by themselves) → Check and send (in-charge approves; technicians send for approval).
+  - Pharmacy tabs: General (prescription, who wrote it, last bought here) → Medicines (quantity from dose × days,
+    batch that expires first, change batch; a medicine the doctor wrote as typed is matched to a stocked one or marked
+    Not giving) → Bill (MRP with GST included, discount, Cash / UPI / Card / patient's account, print and WhatsApp).
   - Scan room tabs: General (scan ordered, urgent, doctor's question, safety) → Prepare (tick list, machine) → Images
     (arrive from the machine; retake) → Send to the radiologist (who, how soon).
   - Radiologist tabs: General (doctor's question, earlier scans) → Images (zoom, brightness, measure, compare old) →
