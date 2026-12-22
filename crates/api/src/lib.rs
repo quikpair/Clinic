@@ -1,0 +1,25 @@
+//! ClinicFlow HTTP API. The same router runs in the cloud (Postgres) and inside the clinic hub (SQLite).
+
+mod auth;
+mod error;
+pub mod routes;
+
+pub use auth::Auth;
+pub use error::ApiError;
+
+use clinicflow_notify::whatsapp::WhatsApp;
+use clinicflow_store::Tenants;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub tenants: Tenants,
+    pub whatsapp: WhatsApp,
+    /// Non-administrators may give up to this discount (organisation setting; default 20 %).
+    pub max_discount_pct: i64,
+    /// Where the built web UI lives (served at `/`), if any.
+    pub ui_dir: Option<std::path::PathBuf>,
+}
+
+pub fn router(state: AppState) -> axum::Router {
+    routes::router(state)
+}

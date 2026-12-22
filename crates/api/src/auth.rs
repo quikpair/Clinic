@@ -1,0 +1,43 @@
+use crate::{ApiError, AppState};
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use clinicflow_domain::roles::Permission;
+use clinicflow_store::repo::auth::{self, User};
+use clinicflow_store::{Db, Tenant};
+
+/// The signed-in staff member. Token: `Authorization: Bearer <tenant-slug>.<secret>`.
+pub struct Auth {
+    pub tenant: Tenant,
+    pub db: Db,
+    pub user: User,
+    pub token: String,
+}
+
+impl Auth {
+    pub fn require(&self, p: Permission) -> Result<(), ApiError> {
+        if self.user.role().can(p) { Ok(()) } else { Err(ApiError::forbidden("You do not have access to this")) }
+    }
+    pub fn module(&self, m: &str) -> Result<(), ApiError> {
+        if self.tenant.has_module(m) { Ok(()) } else { Err(ApiError::forbidden(format!("{m} is not in this clinic's plan"))) }
+    }
+    pub fn is_admin(&self) -> bool {
+        self.user.role == "admin"
+    }
+}
+
+impl FromRequestParts<AppState> for Auth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let header = parts.headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        let bearer = header.strip_prefix("Bearer ").ok_or_else(ApiError::unauthorized)?;
+        let (slug, token) = bearer.split_once('.').ok_or_else(ApiError::unauthorized)?;
+        let tenant = state.tenants.by_slug(slug).await.map_err(|_| ApiError::unauthorized())?;
+        if tenant.status != "active" {
+            return Err(ApiError::forbidden("This clinic's account is paused"));
+        }
+        let db = state.tenants.db(&tenant).await?;
+        let user = auth::user_by_token(&db, token).await.map_err(|_| ApiError::unauthorized())?;
+        Ok(Auth { tenant, db, user, token: token.to_owned() })
+    }
+}

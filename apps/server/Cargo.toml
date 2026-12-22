@@ -1,0 +1,24 @@
+[package]
+name = "clinicflow-server"
+description = "ClinicFlow server: cloud (Postgres) or clinic hub (SQLite), with the WhatsApp worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "clinicflow-server"
+path = "src/main.rs"
+
+[dependencies]
+clinicflow-domain.workspace = true
+clinicflow-api.workspace = true
+clinicflow-notify.workspace = true
+clinicflow-store.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+serde_json.workspace = true
