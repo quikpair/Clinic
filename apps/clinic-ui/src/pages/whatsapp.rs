@@ -6,7 +6,7 @@ use crate::app::Ctx;
 use crate::model::{Conversation, Message, WaNumber, WaSession};
 use crate::signup;
 use crate::util::{ago, ago_text, clock, now_ms};
-use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote};
+use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, initials};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -18,12 +18,14 @@ const DAY_MS: i64 = 24 * 3_600_000;
 pub fn WhatsApp(is_admin: bool) -> impl IntoView {
     let tab = RwSignal::new("inbox".to_owned());
     view! {
-        {is_admin.then(|| view! {
-            <div style="margin-bottom:.8rem">
-                <Chips options=vec![("inbox".into(), "Inbox".into()), ("settings".into(), "Number".into())] selected=tab label="WhatsApp"/>
-            </div>
-        })}
-        {move || if tab.get() == "settings" { view! { <Settings/> }.into_any() } else { view! { <Inbox/> }.into_any() }}
+        <div class="wa-page">
+            {is_admin.then(|| view! {
+                <div class="subbar seg">
+                    <Chips options=vec![("inbox".into(), "Inbox".into()), ("settings".into(), "Number".into())] selected=tab label="WhatsApp"/>
+                </div>
+            })}
+            {move || if tab.get() == "settings" { view! { <Settings/> }.into_any() } else { view! { <Inbox/> }.into_any() }}
+        </div>
     }
 }
 
@@ -120,12 +122,13 @@ fn Settings() -> impl IntoView {
     };
 
     view! {
+        <div class="page narrow">
         <ErrorNote error=error/>
         {move || ok.get().map(|m| view! { <p class="note ok">{m}</p> })}
         {move || session.get().filter(|s| s.driver != "meta").map(|_| view! {
             <p class="note warn">"This server is in test mode: connecting uses a stand-in for Meta and no real messages are sent."</p>
         })}
-        <div class="panel list" style="margin-bottom:1rem">
+        <div class="panel list">
             {move || {
                 let list: Vec<WaNumber> = numbers.get().into_iter().filter(|n| n.is_active == 1).collect();
                 if list.is_empty() {
@@ -135,7 +138,7 @@ fn Settings() -> impl IntoView {
                     let id = n.id.clone();
                     let coexist = n.onboarding_type == "coexistence";
                     view! {
-                        <div class="li" style="align-items:flex-start">
+                        <div class="li number">
                             <div class="grow">
                                 <div class="row">
                                     <strong>{n.display_phone_number.clone()}</strong>
@@ -143,9 +146,9 @@ fn Settings() -> impl IntoView {
                                     {if coexist { view! { <Badge tone="wa">"Also on the phone app"</Badge> }.into_any() } else { view! { <Badge tone="info">"ClinicFlow only"</Badge> }.into_any() }}
                                     {n.quality_rating.clone().map(|q| view! { <Badge tone=if q == "GREEN" { "ok" } else { "warn" }>{format!("Quality {}", q.to_lowercase())}</Badge> })}
                                 </div>
-                                <div class="muted">{format!("Connected {}", ago_text(n.connected_at))}</div>
+                                <div class="sub">{format!("Connected {}", ago_text(n.connected_at))}</div>
                                 {coexist.then(|| view! {
-                                    <div class="muted" style="margin-top:.3rem">
+                                    <div class="sub">
                                         {match (n.history_synced_at, n.history_sync_requested_at, &n.sync_error) {
                                             (_, _, Some(e)) => format!("Old chats: {e}"),
                                             (Some(t), _, _) => format!("Old chats and contacts copied ({})", ago_text(t)),
@@ -172,14 +175,15 @@ fn Settings() -> impl IntoView {
                 <button class="btn wa" disabled=move || busy.get() || session.get().is_none_or(|s| !s.ready) on:click=move |_| connect(true)>
                     "Connect the WhatsApp Business app"
                 </button>
-                <p class="muted" style="margin:.4rem 0 0">"Keep using WhatsApp on the clinic phone. You scan a QR code with the app; the last six months of chats are copied in."</p>
+                <p class="muted">"Keep using WhatsApp on the clinic phone. You scan a QR code with the app; the last six months of chats are copied in."</p>
             </div>
             <div class="section">
                 <button class="btn" disabled=move || busy.get() || session.get().is_none_or(|s| !s.ready) on:click=move |_| connect(false)>
                     "Connect a new number"
                 </button>
-                <p class="muted" style="margin:.4rem 0 0">"For a number that is not on any WhatsApp app. It will be used only through ClinicFlow."</p>
+                <p class="muted">"For a number that is not on any WhatsApp app. It will be used only through ClinicFlow."</p>
             </div>
+        </div>
         </div>
     }
 }
@@ -285,8 +289,8 @@ fn Inbox() -> impl IntoView {
 
     view! {
         <div class="inbox" class:picked=move || open.get().is_some()>
-            <section class="panel convs" aria-label="Chats">
-                <div class="section">
+            <section class="pane-list" aria-label="Chats">
+                <div class="pane-head">
                     <Chips options=vec![("".into(), "All".into()), ("human".into(), "Needs reply".into()), ("bot".into(), "Bot".into()), ("closed".into(), "Closed".into())] selected=filter label="Show"/>
                 </div>
                 <div class="list">
@@ -300,13 +304,14 @@ fn Inbox() -> impl IntoView {
                             let id2 = c.id.clone();
                             let (tone, label) = state_badge(&c);
                             view! {
-                                <button class="li" class:on=move || open.get().as_deref() == Some(id.as_str()) on:click=move |_| open.set(Some(id2.clone()))>
-                                    <div class="grow" style="min-width:0">
+                                <button class="li conv" class:on=move || open.get().as_deref() == Some(id.as_str()) on:click=move |_| open.set(Some(id2.clone()))>
+                                    <span class="avatar wa" aria-hidden="true">{initials(c.contact_name.as_deref().unwrap_or(&c.wa_id))}</span>
+                                    <div class="grow">
                                         <div class="spread">
-                                            <strong>{c.contact_name.clone().unwrap_or_else(|| format!("+{}", c.wa_id))}</strong>
-                                            <span class="muted">{c.last_message_at.map(ago).unwrap_or_default()}</span>
+                                            <strong class="clip">{c.contact_name.clone().unwrap_or_else(|| format!("+{}", c.wa_id))}</strong>
+                                            <span class="sub">{c.last_message_at.map(ago).unwrap_or_default()}</span>
                                         </div>
-                                        <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{c.last_message_preview.clone().unwrap_or_default()}</div>
+                                        <div class="sub clip">{c.last_message_preview.clone().unwrap_or_default()}</div>
                                         <div class="tags">
                                             <Badge tone=tone>{label}</Badge>
                                             {(c.unread > 0).then(|| view! { <Badge tone="bad">{format!("{} new", c.unread)}</Badge> })}
@@ -318,18 +323,19 @@ fn Inbox() -> impl IntoView {
                     }}
                 </div>
             </section>
-            <section class="panel chat" aria-label="Chat">
+            <section class="chat" aria-label="Chat">
                 {move || match thread.get() {
                     None => view! { <Empty title="Pick a chat" hint="Replies go out from the clinic's WhatsApp number."/> }.into_any(),
                     Some(t) => {
                         let c = t.conversation.clone();
                         let window_open = c.last_inbound_at.is_some_and(|at| now_ms() - at < DAY_MS);
                         view! {
-                            <div class="section spread">
-                                <div>
-                                    <button class="btn ghost small back" on:click=move |_| open.set(None)>"‹ Chats"</button>
-                                    <strong>{c.contact_name.clone().unwrap_or_else(|| format!("+{}", c.wa_id))}</strong>
-                                    <span class="muted">{format!("  +{}", c.wa_id)}</span>
+                            <div class="chat-head">
+                                <button class="btn icon back" aria-label="Back to chats" on:click=move |_| open.set(None)><Icon name="back"/></button>
+                                <span class="avatar wa" aria-hidden="true">{initials(c.contact_name.as_deref().unwrap_or(&c.wa_id))}</span>
+                                <div class="grow">
+                                    <strong class="clip">{c.contact_name.clone().unwrap_or_else(|| format!("+{}", c.wa_id))}</strong>
+                                    <div class="muted small">{format!("+{}", c.wa_id)}</div>
                                 </div>
                                 <div class="row">
                                     {(c.state != "human").then(|| view! { <button class="btn small" on:click=move |_| set_state("human")>"Take over"</button> })}
@@ -354,11 +360,11 @@ fn Inbox() -> impl IntoView {
                                 view! {
                                     <form class="composer" on:submit=move |ev| { ev.prevent_default(); send(); }>
                                         <input class="input grow" placeholder="Type a reply" aria-label="Reply" prop:value=move || text.get() on:input=move |ev| text.set(event_target_value(&ev))/>
-                                        <button class="btn wa" type="submit">"Send"</button>
+                                        <button class="btn wa" type="submit"><Icon name="send"/>"Send"</button>
                                     </form>
                                 }.into_any()
                             } else {
-                                view! { <p class="note warn" style="margin:.6rem">"More than 24 hours since the patient's last message. WhatsApp allows a reply only after they write again."</p> }.into_any()
+                                view! { <p class="note warn">"More than 24 hours since the patient's last message. WhatsApp allows a reply only after they write again."</p> }.into_any()
                             }}
                         }.into_any()
                     }

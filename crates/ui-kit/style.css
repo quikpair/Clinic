@@ -101,7 +101,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .token{display:inline-grid;place-items:center;min-width:58px;padding:4px 12px;font:700 var(--fs) var(--mono);background:var(--haldi-soft);color:var(--haldi-ink);border-radius:5px;flex:none;
   -webkit-mask:radial-gradient(circle 5px at 0 50%,#0000 96%,#000) left/51% 100% no-repeat,radial-gradient(circle 5px at 100% 50%,#0000 96%,#000) right/51% 100% no-repeat;
   mask:radial-gradient(circle 5px at 0 50%,#0000 96%,#000) left/51% 100% no-repeat,radial-gradient(circle 5px at 100% 50%,#0000 96%,#000) right/51% 100% no-repeat}
-.token.now{background:var(--ink);color:#fff}
+.token.live{background:var(--ink);color:#fff}
 .token.dim{background:var(--chrome);color:var(--muted)}
 .token.big{font-size:26px;min-width:104px;padding:10px 20px;background:var(--haldi);color:var(--ink)}
 
@@ -169,12 +169,14 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .section{padding:14px 16px;border-bottom:1px solid var(--line);display:grid;gap:10px}
 .section:last-child{border-bottom:0}
 .section-title{font-weight:700}
+.section>.btn{justify-self:start}
 .list{display:flex;flex-direction:column}
 .li{display:flex;gap:12px;align-items:center;min-height:var(--row);padding:9px 16px;border:0;border-bottom:1px solid var(--line);background:var(--paper);text-align:left;width:100%}
 .li:last-child{border-bottom:0}
 button.li:hover{background:var(--zebra)}
 .li.on,button.li.on:hover{background:var(--blue-soft);box-shadow:inset 3px 0 0 var(--blue)}
 .li .sub{color:var(--muted);font-size:var(--fs-s)}
+.spread>.sub{white-space:nowrap;flex:none}
 .tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
 
 /* ---------- Today ---------- */
@@ -188,7 +190,7 @@ button.li:hover{background:var(--zebra)}
 .tally{display:flex;margin:0;border-left:1px solid var(--ink-2)}
 .tally div{padding:0 0 0 22px;margin-right:22px;display:flex;flex-direction:column-reverse;justify-content:center}
 .tally div:last-child{margin-right:0}
-.tally dt{color:#AFC0C8;font-size:var(--fs-s)}
+.tally dt{color:#AFC0C8;font-size:var(--fs-s);white-space:nowrap}
 .tally dd{margin:0;font:700 26px/1.1 var(--mono)}
 .toolbar{display:flex;gap:12px;align-items:center;justify-content:space-between}
 .qhead,.qrow{display:grid;grid-template-columns:76px minmax(0,2fr) minmax(0,1.3fr) 72px 132px;gap:14px;align-items:center;padding:0 16px}
@@ -211,7 +213,7 @@ dialog.sheet::backdrop{background:rgba(27,36,48,.42)}
 .sheet-foot{display:flex;gap:10px;justify-content:flex-end;padding:14px 20px;border-top:1px solid var(--line);background:var(--zebra)}
 .results{border:1px solid var(--line);border-radius:var(--r-s);overflow:hidden}
 .results:empty{display:none}
-.picked{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--r-s);background:var(--blue-soft)}
+.chosen{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--r-s);background:var(--blue-soft)}
 .divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:var(--fs-s)}
 .divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line)}
 
@@ -246,22 +248,23 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 .done h2{font-size:22px}
 
 /* ---------- WhatsApp ---------- */
-.wa{display:flex;flex-direction:column;height:100%}
+.wa-page{display:flex;flex-direction:column;height:100%}
 .subbar{padding:10px var(--pad);background:var(--paper);border-bottom:1px solid var(--line)}
-.wa>.inbox{flex:1;min-height:0;height:auto}
-.wa>.page{overflow:auto;width:100%}
+.wa-page>.inbox{flex:1;min-height:0;height:auto}
+.wa-page>.page{overflow:auto;width:100%}
 .conv{align-items:flex-start;padding-top:12px;padding-bottom:12px}
 .chat{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%}
 .chat>.empty{flex:1;align-content:center}
 .chat-head{display:flex;align-items:center;gap:12px;padding:10px var(--pad);background:var(--paper);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .msgs{flex:1;overflow:auto;padding:var(--pad);display:flex;flex-direction:column;gap:6px;background:#EBF0ED}
-.bubble{max-width:min(72%,560px);padding:8px 12px;border-radius:12px 12px 12px 3px;background:var(--paper);box-shadow:0 1px 1px rgba(27,36,48,.08);overflow-wrap:anywhere}
+.bubble{align-self:flex-start;max-width:min(72%,560px);padding:8px 12px;border-radius:12px 12px 12px 3px;background:var(--paper);box-shadow:0 1px 1px rgba(27,36,48,.08);overflow-wrap:anywhere}
 .bubble.out{align-self:flex-end;background:#D5EEDF;border-radius:12px 12px 3px 12px}
 .bubble .meta{font-size:11.5px;color:var(--muted);margin-top:3px;text-align:right}
 .bubble .note{margin-top:6px}
 .composer{display:flex;gap:10px;padding:12px var(--pad);border-top:1px solid var(--line);background:var(--paper)}
 .chat>.note{margin:12px var(--pad)}
-.number{align-items:flex-start;gap:16px}
+.number{align-items:flex-start;gap:16px;padding-top:14px;padding-bottom:14px}
+.number .grow{display:grid;gap:6px}
 
 /* ---------- tablet: same rail, bigger touch targets, money under the bill ---------- */
 @container app (max-width:1099px){
@@ -271,10 +274,14 @@ table.lines .c-qty{width:1%;white-space:nowrap}
   .top .conn{display:inline-flex}
   .nav{width:72px;min-height:64px;font-size:12px}
   .counter,.inbox{grid-template-columns:290px minmax(0,1fr)}
-  .bill-grid{display:block;height:auto}
-  .bill-main,.bill-pay{overflow:visible}
-  .bill-pay{border-left:0;border-top:1px solid var(--line)}
-  .paybar{position:sticky;bottom:0;margin:0 calc(var(--pad) * -1) calc(var(--pad) * -1);padding:12px var(--pad);background:var(--paper);border-top:1px solid var(--line)}
+  .qrow .who{flex-direction:column;gap:0;align-items:flex-start}
+  .qrow .who strong{max-width:100%}
+  /* Money goes under the bill, and Pay stays in reach at the bottom of the pane. */
+  .bill-grid{display:flex;flex-direction:column;height:auto;min-height:100%;background:var(--paper)}
+  .bill-main{overflow:visible;background:var(--base);border-bottom:1px solid var(--line)}
+  .bill-pay{display:contents}
+  .bill-pay>*{margin:16px var(--pad) 0}
+  .bill-pay>.paybar{position:sticky;bottom:0;margin:16px 0 0;padding:12px var(--pad);background:var(--paper);border-top:1px solid var(--line)}
   .signin-art{padding:36px}
   .slip:nth-child(n){margin-left:0}
 }
@@ -296,7 +303,7 @@ table.lines .c-qty{width:1%;white-space:nowrap}
   .qhead{display:none}
   .qrow{grid-template:"token who badge" auto "token doc time" auto/auto minmax(0,1fr) auto;gap:2px 12px;padding:10px 14px}
   .qrow .token{grid-area:token}
-  .qrow .who{grid-area:who;flex-direction:column;gap:0}
+  .qrow .who{grid-area:who}
   .qrow .who span{display:none}
   .qrow .doc{grid-area:doc;color:var(--muted);font-size:var(--fs-s)}
   .qrow .time{grid-area:time;justify-self:end}
@@ -315,7 +322,8 @@ table.lines .c-qty{width:1%;white-space:nowrap}
   table.lines,table.lines tbody{display:block}
   table.lines tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px 12px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
   table.lines tr:last-child{border-bottom:0}
-  table.lines td,table.lines td:first-child{padding:0;border:0;width:auto}
+  table.lines td,table.lines td:first-child{padding:0;border:0}
+  table.lines .c-chk,table.lines .c-x,table.lines .c-qty{width:auto}
   table.lines .c-item{grid-column:2}
   table.lines.rx .c-item{grid-column:1/3}
   table.lines .amt{grid-column:3;grid-row:1}

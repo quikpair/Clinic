@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClinicFlow — staff app (desktop, tablet, phone)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Atkinson+Hyperlegible+Mono:wght@500;700&display=swap">
+<!-- The real stylesheet the app ships with; this page only adds the frame around it. -->
+<link rel="stylesheet" href="../../crates/ui-kit/style.css">
+<style>
+body{overflow:auto;background:#C9D1CE;padding:16px;height:auto;min-height:100%}
+.controls{display:flex;flex-wrap:wrap;gap:16px;margin:0 auto 12px;max-width:1360px;font-size:13px}
+.controls div{display:flex;gap:6px;align-items:center}
+.controls button{padding:6px 12px;border-radius:6px;border:1px solid #9AA7A3;background:#E9EEEC}
+.controls button[aria-pressed=true]{background:#1B2430;color:#fff;border-color:#1B2430}
+.frame{margin:0 auto;width:100%;max-width:1360px;height:820px;border-radius:10px;overflow:hidden;box-shadow:0 30px 60px -20px rgba(20,35,40,.45);position:relative;background:var(--base)}
+.frame[data-size=tablet]{max-width:834px;height:1000px}
+.frame[data-size=phone]{max-width:390px;height:780px}
+.app{position:relative}
+.app:not(.show){display:none}
+/* In the app the sheet is a modal dialog; here it stays inside the frame. */
+dialog.sheet{position:absolute;z-index:30}
+.backdrop{position:absolute;inset:0;background:rgba(27,36,48,.42);z-index:29}
+</style>
+</head>
+<body>
+<div class="controls">
+  <div id="screens"><span>Screen</span></div>
+  <div id="sizes"><span>Width</span>
+    <button data-size="desktop" aria-pressed="true">Desktop</button><button data-size="tablet">Tablet</button><button data-size="phone">Phone</button>
+  </div>
+</div>
+<div class="frame" data-size="desktop" id="frame"></div>
+
+<template id="shell">
+  <div class="shell">
+    <nav class="rail" aria-label="Main">
+      <div class="mark">CF</div>
+      <button class="nav" data-p="today"><i data-i="today"></i><span>Today</span></button>
+      <button class="nav" data-p="billing"><i data-i="billing"></i><span>Billing</span></button>
+      <button class="nav" data-p="pharmacy"><i data-i="pharmacy"></i><span>Pharmacy</span></button>
+      <button class="nav" data-p="whatsapp"><i data-i="whatsapp"></i><span>WhatsApp</span></button>
+      <div class="rail-end"><span class="avatar">SR</span><button class="nav"><i data-i="logout"></i><span>Sign out</span></button></div>
+    </nav>
+    <header class="top">
+      <div class="top-title"><h1>TITLE</h1><div class="top-sub"><span class="clip">Aster Family Clinic, Kozhikode</span><span>Tuesday 22 December</span></div></div>
+      <span class="conn">Online</span>
+      <div class="bell"><button class="btn icon" aria-label="Notifications, 3 unread"><i data-i="bell"></i></button><span class="dot">3</span>BELL</div>
+      <button class="btn icon signout" aria-label="Sign out"><i data-i="logout"></i></button>
+    </header>
+    <main class="content">CONTENT</main>
+    <footer class="status"><span class="conn">Online</span><span>Sneha Raj (reception)</span><span class="end">ClinicFlow</span></footer>
+    <nav class="tabs-bottom" aria-label="Main">
+      <button class="nav" data-p="today"><i data-i="today"></i><span>Today</span></button>
+      <button class="nav" data-p="billing"><i data-i="billing"></i><span>Billing</span></button>
+      <button class="nav" data-p="pharmacy"><i data-i="pharmacy"></i><span>Pharmacy</span></button>
+      <button class="nav" data-p="whatsapp"><i data-i="whatsapp"></i><span>WhatsApp</span></button>
+    </nav>
+  </div>
+</template>
+
+<script>
+const ICONS={today:"M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",billing:"M7 4h10M7 8.5h10M7 4h3.5a4.5 4.5 0 0 1 0 9H7l7.5 7",
+pharmacy:"m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7ZM8.5 8.5l7 7",whatsapp:"M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.6-5.1A8.5 8.5 0 1 1 21 11.5Z",
+bell:"M6 8.5a6 6 0 0 1 12 0c0 6.5 2.5 7.5 2.5 7.5h-17S6 15 6 8.5ZM10 19.5a2 2 0 0 0 4 0",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
+close:"M18 6 6 18M6 6l12 12",back:"m15 18-6-6 6-6",plus:"M12 5v14M5 12h14",minus:"M5 12h14",check:"M20 6 9 17l-5-5",send:"M22 2 11 13M22 2l-7 20-4-9-9-4Z"};
+const step=q=>`<div class="stepper"><button aria-label="One less"><i data-i="minus"></i></button><input inputmode="numeric" aria-label="Quantity" value="${q}"><button aria-label="One more"><i data-i="plus"></i></button></div>`;
+const chips=(a,on=0)=>`<div class="chips">${a.map((t,i)=>`<button class="chip${i==on?' on':''}">${t}</button>`).join('')}</div>`;
+const q=(cls,tok,name,mrn,doc,time,tone,st)=>`<div class="qrow"><span class="${cls}">${tok}</span><div class="who"><strong>${name}</strong><span>${mrn}</span></div><span class="doc clip">${doc}</span><span class="time mono">${time}</span><span class="badge ${tone}">${st}</span></div>`;
+const todayRows=q('token live','A-12','Fathima Beevi','MRN-KZ-00412, 54 y','Dr. Anu Thomas','09:42','info','With doctor')+q('token live','B-07','Rahul Menon','MRN-KZ-01120, 31 y','Dr. Hari Nair','09:51','info','With doctor')+q('token','A-13','Abdul Rasheed','MRN-KZ-00077, 67 y','Dr. Anu Thomas','09:58','info','Waiting')+q('token','A-14','Lakshmi Pillai','MRN-KZ-02231, 42 y','Dr. Anu Thomas','10:04','info','Vitals done')+q('token','B-08','Joseph Mathew','MRN-KZ-00903, 58 y','Dr. Hari Nair','10:06','warn','Pay first')+q('token','B-09','Aisha Nazar','MRN-KZ-02240, 8 y','Dr. Hari Nair','10:11','info','Waiting')+q('token dim','A-11','Suresh Kumar','MRN-KZ-00655, 49 y','Dr. Anu Thomas','09:20','ok','Doctor done')+q('token dim','A-10','Mariamma Varghese','MRN-KZ-00031, 71 y','Dr. Anu Thomas','09:05','ok','Doctor done')+q('token dim','B-06','Nikhil Das','MRN-KZ-01877, 26 y','Dr. Hari Nair','09:12','bad','Cancelled');
+const today=`<div class="page">
+<section class="now"><div><h2>With the doctor now</h2><div class="now-tokens">
+<div class="now-card"><span class="token big">A-12</span><div><strong>Fathima Beevi</strong><span>Dr. Anu Thomas</span></div></div>
+<div class="now-card"><span class="token big">B-07</span><div><strong>Rahul Menon</strong><span>Dr. Hari Nair</span></div></div></div></div>
+<dl class="tally"><div><dt>Waiting</dt><dd>3</dd></div><div><dt>Pay first</dt><dd>1</dd></div><div><dt>Done</dt><dd>2</dd></div></dl></section>
+<div class="toolbar">${chips(['All doctors','Dr. Anu Thomas','Dr. Hari Nair'])}<button class="btn primary"><i data-i="plus"></i>Check in</button></div>
+<div class="panel"><div class="qhead"><span>Token</span><span>Patient</span><span>Doctor</span><span>In at</span><span>Status</span></div><div>${todayRows}</div></div></div>`;
+const sheet=`<div class="backdrop"></div><dialog class="sheet" open><div class="sheet-head"><h2>Check in</h2><button class="btn icon ghost" aria-label="Close"><i data-i="close"></i></button></div>
+<div class="sheet-body"><div><div class="field"><label for="ps">Find the patient</label><input id="ps" class="input" placeholder="Name, phone or MRN" value="fath"></div>
+<div class="results list"><button class="li"><strong class="grow clip">Fathima Beevi</strong><span class="sub">MRN-KZ-00412 98470 11223</span></button><button class="li"><strong class="grow clip">Fathima Shirin</strong><span class="sub">MRN-KZ-01904 99460 55120</span></button></div>
+<div class="divider">or a new patient</div><div class="fields"><div class="field"><label>Name</label><input class="input"></div><div class="field"><label>Phone</label><input class="input"></div><div class="field"><label>Age</label><input class="input"></div></div></div>
+<div><span class="label">Doctor</span>${chips(['Dr. Anu Thomas','Dr. Hari Nair'])}<label class="check"><input type="checkbox">Pay before seeing the doctor</label></div></div>
+<div class="sheet-foot"><button class="btn">Cancel</button><button class="btn primary">Check in</button></div></dialog>`;
+const li=(on,tok,name,ago,sub,tags)=>`<button class="li conv${on?' on':''}"><span class="token">${tok}</span><div class="grow"><div class="spread"><strong class="clip">${name}</strong><span class="sub">${ago}</span></div><div class="sub clip">${sub}</div><div class="tags">${tags}</div></div></button>`;
+const b=(t,s)=>`<span class="badge ${t}">${s}</span>`;
+const billing=picked=>`<div class="counter${picked?' picked':''}"><section class="pane-list"><div class="pane-head"><div class="spread"><h2>Ready to bill</h2><span class="count">4</span></div>${chips(['All','Dr. Anu Thomas','Dr. Hari Nair'])}</div>
+<div class="list">${li(1,'A-11','Suresh Kumar','6 min','Dr. Anu Thomas',b('ok','Doctor done')+b('bad','Earlier due'))+li(0,'B-08','Joseph Mathew','4 min','Dr. Hari Nair',b('warn','Pay first'))+li(0,'A-10','Mariamma Varghese','21 min','Dr. Anu Thomas',b('ok','Doctor done')+b('info','Pay before tests'))+li(0,'A-09','Deepa Krishnan','34 min','Dr. Anu Thomas',b('ok','Doctor done'))}</div></section>
+<section class="pane-work"><div class="bill-grid"><div class="bill-main"><div class="bill-head"><button class="btn icon back" aria-label="Back"><i data-i="back"></i></button><div class="grow"><h2>Suresh Kumar</h2><span class="muted">A-11, MRN-KZ-00655, 49 y, Dr. Anu Thomas</span></div></div>
+<div class="panel"><table class="lines"><thead><tr><th class="c-chk"></th><th>Item</th><th>Qty</th><th class="amt">Amount</th></tr></thead><tbody>
+<tr><td class="c-chk"><input type="checkbox" checked></td><td class="c-item">Consultation, general medicine</td><td class="c-qty">${step(1)}</td><td class="amt">₹300.00</td></tr>
+<tr><td class="c-chk"><input type="checkbox" checked></td><td class="c-item">Fasting blood sugar</td><td class="c-qty">${step(1)}</td><td class="amt">₹120.00</td></tr>
+<tr><td class="c-chk"><input type="checkbox" checked></td><td class="c-item">Lipid profile</td><td class="c-qty">${step(1)}</td><td class="amt">₹650.00</td></tr>
+<tr><td class="c-chk"><input type="checkbox" checked></td><td class="c-item">Dressing, small<div class="muted small">GST 12%</div></td><td class="c-qty">${step(2)}</td><td class="amt">₹160.00</td></tr></tbody></table>
+<div class="add-row"><select class="input"><option>Add a test or service</option></select><input class="input" placeholder="Discount %"></div></div>
+<div class="panel section"><div class="section-title">Bill to</div>${chips(['Patient','Insurance','Company'])}<label class="check note warn"><input type="checkbox" checked>Also collect earlier due ₹250.00</label></div></div>
+<aside class="bill-pay"><div class="sum"><span>Subtotal</span><span>₹1,230.00</span><span>GST</span><span>₹19.20</span><span>Round off</span><span>−₹0.20</span><span>This bill</span><span>₹1,249.00</span><span class="total">Collect</span><span class="total">₹1,499.00</span></div>
+${chips(['Cash','UPI','Card'])}<div class="field"><label>Cash given (₹)</label><input class="input num" value="1500"><p class="note ok">Give change <strong class="num">₹1.00</strong></p></div>
+<div class="paybar"><button class="btn pay">Pay ₹1,499.00</button></div></aside></div></section></div>`;
+const pharmacy=picked=>`<div class="counter${picked?' picked':''}"><section class="pane-list"><div class="pane-head"><div class="spread"><h2>Prescriptions</h2><button class="btn small"><i data-i="plus"></i>Walk-in sale</button></div></div>
+<div class="list">${li(1,'A-11','Suresh Kumar','3 min','Dr. Anu Thomas, 3 medicines',b('warn','1 typed by doctor'))+li(0,'A-10','Mariamma Varghese','18 min','Dr. Anu Thomas, 5 medicines','')+li(0,'B-06','Nikhil Das','40 min','Dr. Hari Nair, 2 medicines','')}</div></section>
+<section class="pane-work"><div class="bill-grid"><div class="bill-main"><div class="bill-head"><button class="btn icon back" aria-label="Back"><i data-i="back"></i></button><div class="grow"><h2>Suresh Kumar</h2><span class="muted">A-11, MRN-KZ-00655, Dr. Anu Thomas</span></div></div>
+<div class="panel"><table class="lines rx"><thead><tr><th>Medicine</th><th>Qty</th><th class="amt">Amount</th><th class="c-x"></th></tr></thead><tbody>
+<tr><td class="c-item"><div><strong>Telma 40</strong> <span class="badge warn">Sch H</span><div class="muted small">240 in stock, batch TL2291, exp 2027-08</div></div><div class="muted small">Telmisartan 40 mg, 1-0-0 × 30 d</div></td><td class="c-qty">${step(30)}</td><td class="amt">₹219.00</td><td class="c-x"><button class="btn icon ghost" aria-label="Remove"><i data-i="close"></i></button></td></tr>
+<tr><td class="c-item"><div><strong>Glycomet 500</strong> <span class="badge warn">Sch H</span><div class="muted small">12 in stock, batch GM1180, exp 2027-02</div><div class="note bad">Only 12 in stock</div></div><div class="muted small">Metformin 500 mg, 1-0-1 × 30 d</div></td><td class="c-qty">${step(60)}</td><td class="amt">₹132.00</td><td class="c-x"><button class="btn icon ghost" aria-label="Remove"><i data-i="close"></i></button></td></tr>
+<tr><td class="c-item"><div class="row"><div class="grow"><span class="badge warn">Typed by doctor</span><div>Becosules cap, 0-1-0 × 15 d</div></div><button class="btn small">Pick medicine</button></div></td><td class="c-qty">${step(15)}</td><td class="amt"></td><td class="c-x"><button class="btn icon ghost" aria-label="Remove"><i data-i="close"></i></button></td></tr></tbody></table>
+<div class="section"><div class="field"><label>Add medicine</label><input class="input" placeholder="Name or generic"></div><div class="results list"></div></div></div></div>
+<aside class="bill-pay"><div class="sum"><span>MRP total</span><span>₹351.00</span><span class="muted">GST included</span><span class="muted">₹37.61</span><span class="total">Collect</span><span class="total">₹351.00</span></div>
+<div class="field"><label>Discount %</label><input class="input num"></div>${chips(['Cash','UPI','Card'],1)}<div class="field"><label>Reference no.</label><input class="input"></div>
+<div class="paybar"><button class="btn pay">Pay ₹351.00</button></div></aside></div></section></div>`;
+const cv=(on,ini,name,ago,prev,tags)=>`<button class="li conv${on?' on':''}"><span class="avatar wa">${ini}</span><div class="grow"><div class="spread"><strong class="clip">${name}</strong><span class="sub">${ago}</span></div><div class="sub clip">${prev}</div><div class="tags">${tags}</div></div></button>`;
+const bub=(out,t,m)=>`<div class="bubble${out?' out':''}"><div>${t}</div><div class="meta">${m}</div></div>`;
+const whatsapp=picked=>`<div class="wa-page"><div class="subbar seg">${chips(['Inbox','Number'])}</div><div class="inbox${picked?' picked':''}"><section class="pane-list"><div class="pane-head">${chips(['All','Needs reply','Bot','Closed'])}</div>
+<div class="list">${cv(1,'FB','Fathima Beevi','2 min','Is Dr. Anu available tomorrow morning?',b('warn','Staff')+b('bad','2 new'))+cv(0,'RM','Rahul Menon','14 min','Thank you',b('info','Bot'))+cv(0,'9','+91 98470 55120','1 h','Report ready? Please send',b('wa','Phone app'))+cv(0,'JM','Joseph Mathew','3 h','Booked for Friday 10:30',b('','Closed'))}</div></section>
+<section class="chat"><div class="chat-head"><button class="btn icon back" aria-label="Back to chats"><i data-i="back"></i></button><span class="avatar wa">FB</span><div class="grow"><strong class="clip">Fathima Beevi</strong><div class="muted small">+919847011223</div></div><div class="row"><button class="btn small">Give to bot</button><button class="btn small">Done</button></div></div>
+<div class="msgs">${bub(0,'Hello, I need to see the doctor for my sugar check-up','09:12')+bub(1,'Namaste. I can book that for you. Which doctor would you like?','Bot 09:12 ✓✓ read')+bub(0,'Is Dr. Anu available tomorrow morning?','09:14')+bub(0,'Before 10 if possible','09:14')+bub(1,'Yes, Dr. Anu has 9:30 and 9:45 free tomorrow. Shall I book 9:30?','Staff 09:16 ✓✓')}</div>
+<form class="composer"><input class="input grow" placeholder="Type a reply"><button class="btn wa" type="button"><i data-i="send"></i>Send</button></form></section></div></div>`;
+const number=`<div class="wa-page"><div class="subbar seg">${chips(['Inbox','Number'],1)}</div><div class="page narrow"><div class="panel list"><div class="li number"><div class="grow"><div class="row"><strong>+91 495 277 0142</strong><span class="muted">Aster Family Clinic</span>${b('wa','Also on the phone app')+b('ok','Quality green')}</div><div class="sub">Connected 3 d ago</div><div class="sub">Old chats and contacts copied (3 d ago)<br>Replies sent from the phone show in the inbox, and the bot keeps quiet in that chat for a few hours. Type #bot on the phone to hand a chat back.</div></div><button class="btn small">Disconnect</button></div></div>
+<div class="panel"><div class="section"><h2>Connect WhatsApp</h2><p class="muted">Meta opens a window. Sign in with the Facebook account that manages the clinic's business.</p></div><div class="section"><button class="btn wa">Connect the WhatsApp Business app</button><p class="muted">Keep using WhatsApp on the clinic phone. You scan a QR code with the app; the last six months of chats are copied in.</p></div><div class="section"><button class="btn">Connect a new number</button><p class="muted">For a number that is not on any WhatsApp app. It will be used only through ClinicFlow.</p></div></div></div></div>`;
+const bell=`<div class="drop"><div class="drop-head">Notifications</div><button class="item unread"><div class="spread"><strong>Doctor finished: Suresh Kumar</strong><span class="muted small">6 min</span></div><div class="muted">A-11 is ready to bill.</div></button><button class="item unread"><div class="spread"><strong>WhatsApp chat waiting</strong><span class="muted small">2 min</span></div><div class="muted">Fathima Beevi asked for staff.</div></button><button class="item"><div class="spread"><strong>Pay first: Joseph Mathew</strong><span class="muted small">4 min</span></div><div class="muted">B-08 pays before seeing Dr. Hari.</div></button></div>`;
+const signin=`<div class="signin"><div class="signin-art"><div class="brand"><span class="mark">CF</span>ClinicFlow</div><div><h2>The whole clinic day at one desk.</h2><p>Check in, call next, bill and pay. Everyone sees the same queue.</p></div>
+<div class="slips"><div class="slip"><span class="token big">A-12</span><strong>With doctor</strong><span>Room 2</span></div><div class="slip"><span class="token">A-13</span><strong>Waiting</strong><span>next</span></div><div class="slip"><span class="token">A-14</span><strong>Waiting</strong><span>8 min</span></div></div></div>
+<div class="signin-form"><form><h1>Sign in</h1><div class="field"><label>Clinic account</label><input class="input" value="aster-kozhikode"></div><div class="field"><label>Email</label><input class="input" value="sneha@asterclinic.in"></div><div class="field"><label>Password</label><input class="input" type="password" value="xxxxxxxx"></div><button class="btn primary wide" type="button">Sign in</button><button class="btn ghost small" type="button">Change server</button></form></div></div>`;
+const SCREENS={"Sign in":[null,signin],"Today":["today",today],"Check in":["today",today+sheet],"Notifications":["today",today,bell],"Billing":["billing",billing(true)],"Billing list":["billing",billing(false)],"Pharmacy":["pharmacy",pharmacy(true)],"WhatsApp":["whatsapp",whatsapp(true)],"WhatsApp list":["whatsapp",whatsapp(false)],"Number":["whatsapp",number]};
+const frame=document.getElementById('frame'),tpl=document.getElementById('shell').innerHTML;
+function show(name){const [p,html,drop]=SCREENS[name];
+  frame.innerHTML=`<div class="app show">${p?tpl.replace('TITLE',p[0].toUpperCase()+p.slice(1).replace('whatsapp','WhatsApp').replace('hatsapp','hatsApp')).replace('CONTENT',html).replace('BELL',drop||''):html}</div>`;
+  frame.querySelectorAll(`[data-p="${p}"]`).forEach(n=>n.classList.add('on'));
+  frame.querySelectorAll('i[data-i]').forEach(i=>{i.outerHTML=`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[i.dataset.i]}"/></svg>`});
+  document.querySelectorAll('#screens button').forEach(b=>b.setAttribute('aria-pressed',b.textContent==name));
+  location.hash=encodeURIComponent(name)+'/'+frame.dataset.size}
+const sc=document.getElementById('screens');
+Object.keys(SCREENS).forEach(n=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>show(n);sc.append(b)});
+document.querySelectorAll('#sizes button').forEach(b=>b.onclick=()=>{frame.dataset.size=b.dataset.size;document.querySelectorAll('#sizes button').forEach(x=>x.setAttribute('aria-pressed',x==b));location.hash=location.hash.split('/')[0]+'/'+b.dataset.size});
+const [h,s]=decodeURIComponent(location.hash.slice(1)).split('/');if(s){frame.dataset.size=s;document.querySelectorAll('#sizes button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.size==s))}
+show(SCREENS[h]?h:'Today');
+</script>
+</body>
+</html>

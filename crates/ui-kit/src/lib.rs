@@ -57,7 +57,7 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "send" => "M22 2 11 13M22 2l-7 20-4-9-9-4Z",
         _ => "",
     };
-    view! { <svg class="ico" attr:viewBox="0 0 24 24" aria-hidden="true"><path attr:d=d/></svg> }
+    view! { <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d=d/></svg> }
 }
 
 /// Quantity with − and + (big enough to tap) and a box to type in.

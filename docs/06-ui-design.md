@@ -86,6 +86,9 @@ one search box (F3), drawer status and bills kept for later; a sidebar of who is
 phone); bill lines in the middle; money and **Keep for later (F8)** / **Pay (F9)** on the right (bottom on tablet and
 phone); the same collect-payment sheet. Tablet adds tiles on the right for fast tapping.
 
+- The screens as built (sign-in, Today and Check in, both counters, WhatsApp), drawn with the app's own stylesheet
+  `crates/ui-kit/style.css`: [mockups/staff-app.html](mockups/staff-app.html). Serve the repo folder and open it; the
+  buttons switch screen and width.
 - Pharmacy: [mockups/pharmacy-counter.html](mockups/pharmacy-counter.html). Sidebar = doctors' prescriptions.
 - Reception: [mockups/reception-billing.html](mockups/reception-billing.html). Sidebar = patients ready to bill,
   with a doctor filter: doctor finished, tests or scans to pay before they start, bookings to pay before check-in.

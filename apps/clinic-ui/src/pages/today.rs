@@ -110,7 +110,7 @@ pub fn Today() -> impl IntoView {
                             .map(|v| {
                                 let (tone, text) = status_badge(&v.status);
                                 let slip = match v.status.as_str() {
-                                    "in_progress" => "token now",
+                                    "in_progress" => "token live",
                                     "finished" | "cancelled" => "token dim",
                                     _ => "token",
                                 };
@@ -219,7 +219,7 @@ fn CheckIn(doctors: RwSignal<Vec<Practitioner>>, on_done: impl Fn() + Clone + Se
                     Some(p) => view! {
                         <div>
                             <span class="label">"Patient"</span>
-                            <div class="picked">
+                            <div class="chosen">
                                 <div class="grow"><strong>{p.name.clone()}</strong><div class="muted small">{format!("{} {}", p.mrn, p.phone.clone().unwrap_or_default())}</div></div>
                                 <button class="btn small" on:click=move |_| picked.set(None)>"Change"</button>
                             </div>

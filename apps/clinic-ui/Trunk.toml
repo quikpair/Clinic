@@ -2,6 +2,10 @@
 target = "index.html"
 dist = "dist"
 
+# Rebuild when the shared crates change too (the stylesheet lives in ui-kit).
+[watch]
+watch = ["index.html", "src", "../../crates/ui-kit", "../../crates/domain"]
+
 [serve]
 port = 8080
 
