@@ -201,6 +201,16 @@ textarea{min-height:84px;resize:vertical}
 .dp{grid-column:3;grid-row:1;font:600 16px var(--mono);justify-self:end}
 .dl .dq{grid-column:2;grid-row:1}
 
+.vlist{display:flex;flex-direction:column;gap:8px}
+.vr{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:12px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.vr time{font:600 13px var(--mono);color:var(--muted)}
+.vr small{display:block;font-size:12.5px;color:var(--muted)}
+.vr .vv{font:600 15px var(--mono);text-align:right;white-space:nowrap}
+.vr .vv .pill{font-family:var(--font)}
+.vlist.acc .vv{font:13px var(--font);color:var(--muted)}
+.vr.odd{border-color:var(--haldi);background:#FFFCF3}
+.card.dup{border-color:var(--haldi);background:#FFFCF3}
+
 /* medicine search */
 .msearch{position:relative;margin-bottom:12px}
 .msearch .search{margin:0;border-width:2px;border-color:var(--blue)}
@@ -292,6 +302,8 @@ details .in p{margin:6px 0}
   .gen{grid-template-columns:1fr}
   .rr{grid-template-columns:minmax(0,1fr) 120px}
   .rf{grid-column:1/-1;margin-top:-4px}
+  .vr{grid-template-columns:minmax(0,1fr) auto}
+  .vr time{grid-column:1/-1;margin-bottom:-6px}
   .dl{grid-template-columns:minmax(0,1fr) auto}
   .dl .dq{grid-column:1;grid-row:2;text-align:left;display:flex;gap:10px;align-items:center}
   .dp{grid-column:2;grid-row:1}
@@ -320,6 +332,7 @@ details .in p{margin:6px 0}
     <button data-role="pharmacist" aria-pressed="false">Pharmacy</button>
     <button data-role="scan" aria-pressed="false">Scan room</button>
     <button data-role="radiologist" aria-pressed="false">Radiologist</button>
+    <button data-role="admin" aria-pressed="false">Clinic admin</button>
   </div>
   <div class="group" role="group" aria-label="Screen size"><span>Screen</span>
     <button data-size="desktop" aria-pressed="true">Desktop</button>
@@ -355,7 +368,7 @@ details .in p{margin:6px 0}
         <aside class="pleft">
           <button class="back" id="backList">‹ My patients</button>
           <div class="who"><div class="av" id="lAv">SP</div><div><h2><button type="button" class="toGeneral" id="lName">Sreejith P.</button></h2><div class="meta" id="lMeta">Male, 41. A-15. MRN CLN-000415</div></div></div>
-          <span class="flag" data-for="doctor reception nurse lab pharmacist">Diabetic</span><span class="flag" data-for="doctor reception nurse lab pharmacist">No allergies known</span><span class="flag" data-for="scan radiologist">Smoker</span><span class="flag" data-for="scan radiologist">No allergies known</span>
+          <span class="flag" data-for="doctor reception nurse lab pharmacist admin">Diabetic</span><span class="flag" data-for="doctor reception nurse lab pharmacist admin">No allergies known</span><span class="flag" data-for="scan radiologist">Smoker</span><span class="flag" data-for="scan radiologist">No allergies known</span>
           <div class="from" data-for="scan radiologist"><b>Dr. Hari asks</b>Cough 3 weeks, fever at night. Smoker 30 years.</div>
           <div class="from" data-for="doctor nurse"><b>From reception, 10:42</b>Headache 2 days. Missed BP tablets. BP 150/96, sugar 212.</div>
           <ol class="steps" id="steps"></ol>
@@ -366,18 +379,18 @@ details .in p{margin:6px 0}
           <div class="pane" data-step="general">
             <h3>General</h3><p class="hint">Everything basic about this patient on one page.</p>
             <div class="gen">
-              <div class="card" data-for="doctor reception nurse lab pharmacist">
+              <div class="card" data-for="doctor reception nurse lab pharmacist admin">
                 <div class="who"><div class="av">SP</div><div><h2>Sreejith P.</h2><div class="meta">Male, 41. A-15. MRN CLN-000415</div></div></div>
                 <span class="flag">Diabetic</span><span class="flag">No allergies known</span>
                 <p style="margin-top:8px">+91 98470 31122. Kunnappally, Perinthalmanna</p>
-                <button class="linkbtn" data-for="reception">Edit details</button>
+                <button class="linkbtn" data-for="reception admin">Edit details</button>
               </div>
               <div class="card" data-for="doctor nurse"><h4>From reception, 10:42</h4><div class="from">Headache 2 days. Missed BP tablets.</div></div>
               <div class="card" data-for="reception"><h4>Seeing</h4><div class="chips" style="margin:0"><button class="c" aria-pressed="true">Dr. Anu Mathew</button><button class="c" aria-pressed="false">Dr. Hari Krishnan</button></div></div>
               <div class="card wide" data-for="doctor reception nurse"><h4>Today <button class="linkbtn" data-goto="check">Change</button></h4>
                 <div class="kv"><div class="hi"><b>150/96</b><span>BP, high</span></div><div class="hi"><b>212</b><span>Sugar, high</span></div><div><b>84</b><span>Pulse</span></div><div><b>82 kg</b><span>Weight</span></div></div></div>
               <div class="card" data-for="doctor nurse pharmacist"><h4>Taking now</h4><ul><li>Telmisartan 40 mg, morning</li><li>Metformin 500 mg, morning and night</li></ul></div>
-              <div class="card" data-for="doctor reception nurse"><h4>Last visit, 14 Nov <button class="linkbtn openHist">History</button></h4><p>BP review with Dr. Anu. BP 142/90. Told to cut salt.</p></div>
+              <div class="card" data-for="doctor reception nurse admin"><h4>Last visit, 14 Nov <button class="linkbtn openHist">History</button></h4><p>BP review with Dr. Anu. BP 142/90. Told to cut salt.</p></div>
               <div class="card wide" data-for="lab"><h4>Tests ordered</h4>
                 <div class="kv"><div><b>L-236</b><span>Lab number</span></div><div><b>2</b><span>HbA1c, lipid profile</span></div><div><b>Yes</b><span>Fasting, 12 h</span></div><div><b>10:58</b><span>By Dr. Anu</span></div></div></div>
               <div class="card" data-for="lab"><h4>Note from the doctor</h4><p>Check if fasting. Sugar 212 today.</p></div>
@@ -386,6 +399,10 @@ details .in p{margin:6px 0}
                 <span class="flag">Smoker</span><span class="flag">No allergies known</span>
                 <p style="margin-top:8px">+91 94470 22815. Angadipuram</p>
               </div>
+              <div class="card wide dup" data-for="admin"><h4>Possible duplicate</h4>
+                <p><b>Sreejith Pillai, 41</b>, MRN CLN-000127, has the same phone and the same age. Last came in 2023.</p>
+                <div class="chips" style="margin:10px 0 0"><button class="c" aria-pressed="false">Compare side by side</button><button class="c" aria-pressed="false">Same person, merge</button><button class="c" aria-pressed="false">Not the same</button></div></div>
+              <div class="card" data-for="admin"><h4>Money</h4><div class="kv" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div><b>₹4,860</b><span>Paid this year</span></div><div class="hi"><b>₹1,150</b><span>Due, lab</span></div></div></div>
               <div class="card wide" data-for="pharmacist"><h4>Prescription</h4>
                 <div class="kv"><div><b>3</b><span>Medicines</span></div><div><b>Dr. Anu</b><span>Room 2, 11:20</span></div><div><b>30 days</b><span>Longest course</span></div><div class="hi"><b>1</b><span>Written as typed</span></div></div></div>
               <div class="card" data-for="pharmacist"><h4>Last bought here</h4><p>14 Nov: Telmisartan 40 mg, Metformin 500 mg. ₹412, UPI.</p></div>
@@ -394,7 +411,7 @@ details .in p{margin:6px 0}
               <div class="card" data-for="scan radiologist"><h4>From the doctor</h4><p>Cough 3 weeks, fever at night. Smoker 30 years. Rule out infection.</p></div>
               <div class="card" data-for="scan"><h4>Safety</h4><ul><li>Pregnancy check not needed</li><li>No pacemaker, no metal implant</li><li>Can stand for the X-ray</li></ul></div>
               <div class="card" data-for="radiologist"><h4>Earlier scans</h4><p>Chest X-ray, Mar 2025: normal (Dr. Kiran). Open it beside today's in the Images tab.</p></div>
-              <div class="card wide" data-for="doctor reception nurse lab pharmacist"><h4>Reports</h4><p>HbA1c 6.4 % (Aug). Chest X-ray normal (Mar 2025). Nothing waiting.</p></div>
+              <div class="card wide" data-for="doctor reception nurse lab pharmacist admin"><h4>Reports</h4><p>HbA1c 6.4 % (Aug). Chest X-ray normal (Mar 2025). Nothing waiting.</p></div>
             </div>
           </div>
           <div class="pane" data-step="nnote">
@@ -489,6 +506,20 @@ details .in p{margin:6px 0}
             <span class="label">Bill</span>
             <div class="chips"><button class="c" aria-pressed="true">Print</button><button class="c" aria-pressed="true">WhatsApp to patient</button></div>
           </div>
+          <div class="pane" data-step="visits">
+            <h3>Visits</h3><p class="hint">Every visit, newest first. Tap one to open it.</p>
+            <div class="vlist"><div class="vr"><time>22 Dec</time><span><b>Dr. Anu Mathew. BP review</b><small>Headache, BP 150/96. 3 medicines, 2 tests</small></span><span class="vv">₹300</span></div><div class="vr"><time>14 Nov</time><span><b>Dr. Anu Mathew. BP review</b><small>BP 142/90. Telmisartan, Metformin</small></span><span class="vv">₹300</span></div><div class="vr"><time>18 Aug</time><span><b>Lab. HbA1c, fasting sugar</b><small>HbA1c 6.4 %</small></span><span class="vv">₹450</span></div><div class="vr"><time>2 Jun</time><span><b>Dr. Anu Mathew. Sugar found high</b><small>Started Metformin</small></span><span class="vv">₹300</span></div><div class="vr"><time>Mar 2025</time><span><b>Scan room. Chest X-ray</b><small>Normal, Dr. Kiran Raj</small></span><span class="vv">₹600</span></div></div>
+          </div>
+          <div class="pane" data-step="bills">
+            <h3>Bills</h3><p class="hint">Refunds need a reason and are recorded.</p>
+            <div class="vlist"><div class="vr"><time>Today</time><span><b>B-2291. Consultation</b><small>Dr. Anu. UPI</small></span><span class="vv">₹300 <span class="pill ok">Paid</span></span></div><div class="vr"><time>Today</time><span><b>P-1180. Pharmacy</b><small>3 medicines. UPI</small></span><span class="vv">₹438 <span class="pill ok">Paid</span></span></div><div class="vr"><time>Today</time><span><b>L-236. Lab</b><small>HbA1c, lipid profile</small></span><span class="vv">₹1,150 <span class="pill bad">Due</span></span></div><div class="vr"><time>14 Nov</time><span><b>B-2107. Consultation and pharmacy</b><small>Cash</small></span><span class="vv">₹712 <span class="pill ok">Paid</span></span></div></div>
+            <div class="chips" style="margin-top:12px"><button class="c" aria-pressed="false">Send payment link on WhatsApp</button><button class="c" aria-pressed="false">Refund</button><button class="c" aria-pressed="false">Print statement</button></div>
+          </div>
+          <div class="pane" data-step="access">
+            <h3>Who opened this record</h3><p class="hint">Every view and change is kept. Anything unusual is marked.</p>
+            <div class="vlist acc"><div class="vr"><time>11:20</time><span><b>Dr. Anu Mathew</b><small>Room 2 PC. Wrote prescription, ordered 2 tests</small></span><span class="vv">Doctor</span></div><div class="vr"><time>11:05</time><span><b>Bindu, nurse</b><small>Tablet 1. Entered vitals</small></span><span class="vv">Nurse</span></div><div class="vr"><time>10:58</time><span><b>Dr. Anu Mathew</b><small>WhatsApp. Looked at the summary</small></span><span class="vv">WhatsApp</span></div><div class="vr"><time>10:42</time><span><b>Anu, reception</b><small>Reception 1. Added notes, checked in</small></span><span class="vv">Reception</span></div><div class="vr odd"><time>09:14</time><span><b>Jisha, lab</b><small>Lab PC. Opened the record with no test ordered</small></span><span class="vv"><span class="pill wait">Check</span></span></div></div>
+            <div class="chips" style="margin-top:12px"><button class="c" aria-pressed="false">Export for audit</button></div>
+          </div>
           <div class="pane" data-step="details">
             <h3>Check details</h3><p class="hint">Ask the patient and fix anything wrong.</p>
             <span class="label">Phone</span><input class="inp" value="+91 98470 31122">
@@ -557,7 +588,7 @@ details .in p{margin:6px 0}
         <aside class="phist" id="phist" aria-label="History">
           <div class="sheet-handle"></div>
           <h3>History <button class="close" id="closeHist">Close</button></h3>
-          <div data-for="doctor reception nurse lab pharmacist"><div class="trend"><div><b>142/90</b><span>BP, 14 Nov</span></div><div><b>6.4 %</b><span>HbA1c, Aug</span></div><div><b>81 kg</b><span>Weight, Nov</span></div></div>
+          <div data-for="doctor reception nurse lab pharmacist admin"><div class="trend"><div><b>142/90</b><span>BP, 14 Nov</span></div><div><b>6.4 %</b><span>HbA1c, Aug</span></div><div><b>81 kg</b><span>Weight, Nov</span></div></div>
           <details open><summary><b>14 Nov. BP review</b><span>Dr. Anu</span></summary><div class="in"><p>BP 142/90. Told to cut salt.</p><p>Telmisartan 40 mg, Metformin 500 mg, 30 days.</p></div></details>
           <details><summary><b>18 Aug. Lab</b><span>HbA1c 6.4 %</span></summary><div class="in"><p>HbA1c 6.4 %. Fasting sugar 118.</p></div></details>
           <details><summary><b>2 Jun. Sugar found high</b><span>Dr. Anu</span></summary><div class="in"><p>Started Metformin 500 mg twice a day.</p></div></details>
@@ -607,6 +638,8 @@ const LIST={
     ['Not here yet',[['A-19','Priya Nair, 31','Booked 11:30','wait','Not here yet',0,'Dr. Anu Mathew'],['C-05','Ramesh K., 45','Booked 12:00','wait','Not here yet',0,'Dr. Sana Ibrahim']]]],
   nurse:[['Waiting for vitals',[['A-15','Sreejith P., 41','For Dr. Anu. Diabetic','wait','6 min',1],['B-07','Ayesha Nasrin, 6','For Dr. Hari. Child','wait','4 min'],['C-03','Lakshmi Devi, 29','For Dr. Sana. Pregnant','wait','2 min']]],
     ['Sent to doctor',[['A-14','Mary Joseph, 66','BP 162/98','bad','High BP']]]],
+  admin:[['Needs attention',[['A-15','Sreejith P., 41','Same phone as Sreejith Pillai, 41','wait','Possible duplicate',1],['L-236','Abdul Salam, 58','Lab bill ₹1,150 not paid','bad','Bill due'],['P-1176','Mary Joseph, 66','Wants to return 1 strip','wait','Refund asked']]],
+    ['Seen today',[['A-11','Fathima K., 52','Dr. Anu','ok','Paid ₹912'],['B-07','Ayesha Nasrin, 6','Dr. Hari','ok','Paid ₹300']]]],
   pharmacist:[['Waiting',[['A-15','Sreejith P., 41','3 medicines. Dr. Anu','wait','2 min',1],['A-16','Abdul Salam, 58','4 medicines. Dr. Anu','wait','5 min'],['B-07','Ayesha Nasrin, 6','Syrup, child. Dr. Hari','wait','8 min']]],
     ['Paid, to hand over',[['A-12','Mary Joseph, 66','2 medicines','ok','Packed']]],
     ['Billed today',[['A-11','Fathima K., 52','₹612, UPI','ok','Done']]]],
@@ -637,6 +670,10 @@ const ROLES={
     nav:[['tube','Worklist'],['file','Sent reports'],['person','Patients']],
     steps:[['general','General'],['sample','Sample'],['results','Results'],['approve','Check and send']],
     last:'Approve and send',next:'Scan sample barcode',pt:'Sreejith P., L-236',noAdd:1},
+  admin:{title:'Clinic admin, Shameer',list:'Patients<small>Al Shifa, Perinthalmanna. 3 need attention</small>',
+    nav:[['today','Dashboard'],['person','Patients'],['bill','Billing'],['file','Reports']],
+    steps:[['general','General'],['visits','Visits'],['bills','Bills'],['access','Who opened']],
+    last:'Save changes',next:'Find duplicates',pt:'Sreejith P., A-15'},
   pharmacist:{title:'Pharmacy, Shibu',list:'Prescriptions waiting<small>Main pharmacy. 3 waiting, 41 billed today</small>',
     nav:[['pill','Prescriptions'],['bill','Counter sale'],['tube','Stock'],['file','Purchase']],
     steps:[['general','General'],['dispense','Medicines'],['pbill','Bill']],
@@ -664,7 +701,7 @@ function setRole(r){
   document.querySelectorAll('.addp').forEach(b=>b.hidden=!!R.noAdd);
   document.querySelectorAll('[data-for]').forEach(e=>e.hidden=!e.dataset.for.split(' ').includes(r));
   docFilter='all';renderCards();
-  document.getElementById('backList').textContent={doctor:'‹ My patients',reception:'‹ Today\'s patients',nurse:'‹ Waiting for vitals',lab:'‹ Lab worklist',pharmacist:'‹ Prescriptions waiting',scan:'‹ Scan worklist',radiologist:'‹ To report'}[r];
+  document.getElementById('backList').textContent={doctor:'‹ My patients',reception:'‹ Today\'s patients',nurse:'‹ Waiting for vitals',lab:'‹ Lab worklist',pharmacist:'‹ Prescriptions waiting',admin:'‹ Patients',scan:'‹ Scan worklist',radiologist:'‹ To report'}[r];
   const W=R.who||['SP','Sreejith P.','Male, 41. A-15. MRN CLN-000415','Male, 41. Diabetic'];
   document.getElementById('lAv').textContent=W[0];document.getElementById('lName').textContent=W[1];document.getElementById('lMeta').textContent=W[2];document.getElementById('abSub').textContent=W[3];
   const navHtml=R.nav.map((n,i)=>'<button'+(i===0?' aria-current="true"':'')+'>'+svg(n[0])+n[1]+'</button>').join('');
@@ -712,7 +749,7 @@ function goStep(i){
   if(S[step][0]==='medicines')renderMeds();
 }
 function showList(){pview.hidden=true;listview.hidden=false;win.classList.remove('inpatient');closeHist();
-  document.getElementById('abName').textContent={doctor:'My patients',reception:'Today',nurse:'Vitals',lab:'Lab worklist',pharmacist:'Pharmacy',scan:'Scan worklist',radiologist:'To report'}[role];document.getElementById('abSub').hidden=true;document.getElementById('abBack').hidden=true;}
+  document.getElementById('abName').textContent={doctor:'My patients',reception:'Today',nurse:'Vitals',lab:'Lab worklist',pharmacist:'Pharmacy',admin:'Patients',scan:'Scan worklist',radiologist:'To report'}[role];document.getElementById('abSub').hidden=true;document.getElementById('abBack').hidden=true;}
 function showPatient(){listview.hidden=true;pview.hidden=false;win.classList.add('inpatient');goStep(0);
   document.getElementById('abName').textContent=ROLES[role].pt||'Sreejith P., A-15';document.getElementById('abSub').hidden=false;document.getElementById('abBack').hidden=false;}
 

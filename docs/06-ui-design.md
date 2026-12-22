@@ -59,6 +59,9 @@ Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, De
     (arrive from the machine; retake) → Send to the radiologist (who, how soon).
   - Radiologist tabs: General (doctor's question, earlier scans) → Images (zoom, brightness, measure, compare old) →
     Report (template, what I see, conclusion) → Sign and send (tell the doctor now for an important finding).
+  - Clinic admin opens a patient's record, not a visit: General (details, possible duplicate with Compare / Merge /
+    Not the same, money paid and due) → Visits → Bills (payment link, refund with a reason, statement) → Who opened
+    (every view and change, unusual ones marked, export for audit). Last button: Save changes.
   - Receptionist tabs: General → Problem → Check → Send to the doctor. What reception writes shows on the doctor's
     General tab as "From reception" before the patient walks in.
   - **General** = everything basic on one page: phone and address, flags (diabetic, allergies), today's BP/sugar/pulse/
