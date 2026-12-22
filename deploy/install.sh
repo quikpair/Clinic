@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Runs on the VPS (as root), called by .github/workflows/deploy.yml:  install.sh <release-name> <tarball>
+# Layout, next to today's app in /var/www/clinicflow:
+#   /var/www/clinicflow2/releases/<release>/   clinicflow-server + dist/ (web app)
+#   /var/www/clinicflow2/current               -> the live release
+#   /var/www/clinicflow2/data/                 SQLite databases and the sealing key (kept between releases)
+#   /var/www/clinicflow2/shared/clinicflow2.env  settings, not in git
+set -euo pipefail
+RELEASE="$1"; TARBALL="$2"
+ROOT=/var/www/clinicflow2
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+id clinicflow2 >/dev/null 2>&1 || useradd --system --home "$ROOT" --shell /usr/sbin/nologin clinicflow2
+mkdir -p "$ROOT/releases" "$ROOT/data" "$ROOT/shared"
+chown clinicflow2:clinicflow2 "$ROOT/data" && chmod 700 "$ROOT/data"
+if [ ! -f "$ROOT/shared/clinicflow2.env" ]; then
+  printf '%s\n' '# ClinicFlow 2 settings (see deploy/README.md). Restart after changes: systemctl restart clinicflow2' \
+    'CLINICFLOW_ARGS=--demo' 'WHATSAPP_DRIVER=fake' 'RUST_LOG=info,sqlx=warn' > "$ROOT/shared/clinicflow2.env"
+  chmod 600 "$ROOT/shared/clinicflow2.env"
+fi
+
+DEST="$ROOT/releases/$RELEASE"
+rm -rf "$DEST" && mkdir -p "$DEST"
+tar -xzf "$TARBALL" -C "$DEST"
+test -x "$DEST/clinicflow-server" && test -f "$DEST/dist/index.html"
+rm -f "$TARBALL"
+
+install -m 644 "$HERE/clinicflow2.service" /etc/systemd/system/clinicflow2.service
+systemctl daemon-reload
+if [ ! -f /etc/nginx/sites-available/clinic-dev ]; then
+  install -m 644 "$HERE/nginx-clinic-dev.conf" /etc/nginx/sites-available/clinic-dev
+  ln -sf /etc/nginx/sites-available/clinic-dev /etc/nginx/sites-enabled/clinic-dev
+  nginx -t && systemctl reload nginx
+fi
+
+PREV="$(readlink -f "$ROOT/current" || true)"
+ln -sfn "$DEST" "$ROOT/current.new" && mv -T "$ROOT/current.new" "$ROOT/current"
+systemctl enable --quiet clinicflow2
+systemctl restart clinicflow2
+
+for i in $(seq 1 20); do
+  if curl -fsS --max-time 3 http://127.0.0.1:7430/api/health; then
+    echo; echo "ClinicFlow 2 $RELEASE is live"
+    # Keep the five newest releases.
+    ls -1dt "$ROOT"/releases/*/ | tail -n +6 | xargs -r rm -rf
+    exit 0
+  fi
+  sleep 1
+done
+echo "Health check failed; going back to $PREV" >&2
+journalctl -u clinicflow2 -n 40 --no-pager >&2 || true
+if [ -n "$PREV" ] && [ -d "$PREV" ] && [ "$PREV" != "$DEST" ]; then
+  ln -sfn "$PREV" "$ROOT/current.new" && mv -T "$ROOT/current.new" "$ROOT/current" && systemctl restart clinicflow2
+fi
+exit 1

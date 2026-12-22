@@ -1,0 +1,95 @@
+# Deploys ClinicFlow 2 to the clinic VPS (https://clinic-dev.quikpair.com) when a tag is pushed:
+#   git tag dev-2026-12-22.1 && git push origin dev-2026-12-22.1   -> deploy only
+#   git tag v2.0.0 && git push origin v2.0.0                        -> deploy, and release.yml builds the installers
+# "Run workflow" on the Actions tab deploys any branch or tag by hand. Same SSH pattern as today's Laravel deploy.
+# Server layout, secrets and DNS: deploy/README.md
+name: Deploy (clinic-dev)
+on:
+  push:
+    tags: ["v*", "dev-*"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-clinic-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy over SSH
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: clinic-dev
+      url: https://clinic-dev.quikpair.com
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the deploy secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          missing=0
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then echo "::error::The $name secret is not set (deploy/README.md)"; missing=1; fi
+          done
+          exit $missing
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: deploy
+      - uses: cargo-bins/cargo-binstall@main
+      - run: cargo binstall -y --force trunk
+
+      - name: Build the web app
+        working-directory: apps/clinic-ui
+        run: trunk build --release
+
+      - name: Build the server
+        run: cargo build --release --locked -p clinicflow-server
+
+      - name: Package
+        run: |
+          mkdir -p pkg && cp target/release/clinicflow-server pkg/ && cp -r apps/clinic-ui/dist pkg/dist
+          tar -czf clinicflow2.tar.gz -C pkg .
+          echo "RELEASE=${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat >> ~/.ssh/config <<CONFIG
+          Host deploy-target
+            HostName ${{ secrets.DEPLOY_HOST }}
+            Port ${{ secrets.DEPLOY_PORT || 22 }}
+            User ${{ secrets.DEPLOY_USER }}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          CONFIG
+
+      - name: Upload and switch over
+        run: |
+          ssh deploy-target "mkdir -p /var/www/clinicflow2/incoming/deploy"
+          scp clinicflow2.tar.gz deploy-target:/var/www/clinicflow2/incoming/
+          scp deploy/install.sh deploy/clinicflow2.service deploy/nginx-clinic-dev.conf deploy-target:/var/www/clinicflow2/incoming/deploy/
+          ssh deploy-target "bash /var/www/clinicflow2/incoming/deploy/install.sh '$RELEASE' /var/www/clinicflow2/incoming/clinicflow2.tar.gz"
+
+      - name: Health check (public address)
+        continue-on-error: true
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 10 https://clinic-dev.quikpair.com/api/health; then echo; echo "Healthy"; exit 0; fi
+            sleep 10
+          done
+          echo "::warning::https://clinic-dev.quikpair.com is not answering yet (DNS or HTTPS not set up?). The server itself passed its health check."

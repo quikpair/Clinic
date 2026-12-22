@@ -1,0 +1,23 @@
+# ClinicFlow 2 on the clinic VPS (clinic-dev.quikpair.com). Installed by deploy/install.sh.
+[Unit]
+Description=ClinicFlow 2 (Rust) API and web app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=clinicflow2
+Group=clinicflow2
+WorkingDirectory=/var/www/clinicflow2
+# Extra options (e.g. CLINICFLOW_ARGS=--demo) and settings (WHATSAPP_DRIVER, MAX_DISCOUNT_PCT, ...) live here, not in git.
+EnvironmentFile=/var/www/clinicflow2/shared/clinicflow2.env
+ExecStart=/var/www/clinicflow2/current/clinicflow-server --listen 127.0.0.1:7430 --data /var/www/clinicflow2/data --ui /var/www/clinicflow2/current/dist $CLINICFLOW_ARGS
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/www/clinicflow2/data
+
+[Install]
+WantedBy=multi-user.target

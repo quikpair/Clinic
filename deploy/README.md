@@ -1,0 +1,40 @@
+# Deploying ClinicFlow 2 to the clinic VPS
+
+ClinicFlow 2 runs on the same Hostinger VPS as today's ClinicFlow, in its own folder, at
+**https://clinic-dev.quikpair.com**. Today's app (`/var/www/clinicflow`, clinic-portal.quikpair.com) is not touched.
+
+## Release
+
+Push a tag; `.github/workflows/deploy.yml` builds the web app and the Linux server, copies them over SSH and switches over.
+
+```bash
+git tag dev-2026-12-22.1 && git push origin dev-2026-12-22.1   # deploy only
+git tag v2.0.0 && git push origin v2.0.0                        # deploy + installers (release.yml)
+```
+
+"Run workflow" on the Actions tab deploys by hand. If the new release fails its health check, the server goes back
+to the previous one by itself.
+
+## On the server
+
+| What | Where |
+|---|---|
+| Releases (server binary + `dist/` web app), newest five kept | `/var/www/clinicflow2/releases/<tag>-<sha>/` |
+| Live release | `/var/www/clinicflow2/current` (link) |
+| Databases (SQLite) and the sealing key, kept between releases | `/var/www/clinicflow2/data/` |
+| Settings, not in git | `/var/www/clinicflow2/shared/clinicflow2.env` |
+| Service (user `clinicflow2`, port 127.0.0.1:7430) | `systemctl status clinicflow2`, `journalctl -u clinicflow2 -f` |
+| nginx site | `/etc/nginx/sites-available/clinic-dev` |
+
+The first deploy creates all of this (`deploy/install.sh`). It starts with `CLINICFLOW_ARGS=--demo`, so the demo
+clinic is there to try: clinic `demo`, logins `reception@demo`, `pharmacy@demo`, `doctor@demo`, `admin@demo`.
+Remove `--demo` in the settings file and restart when real clinics move in.
+
+## One-time setup
+
+1. **Repository secrets** (Settings → Secrets and variables → Actions on quikpair/Clinic), same names as the Laravel
+   repository: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (a deploy key of its own), `DEPLOY_KNOWN_HOSTS`
+   (`ssh-keyscan -t ed25519 <host>`).
+2. **Cloudflare DNS** for quikpair.com: type `A`, name `clinic-dev`, IPv4 the VPS address, proxied (orange cloud), like
+   `clinic-portal`.
+3. **HTTPS**, once DNS answers, on the VPS: `certbot --nginx -d clinic-dev.quikpair.com` (as for clinic-portal).
