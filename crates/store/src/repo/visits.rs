@@ -17,7 +17,9 @@ pub struct Doctor {
 }
 
 pub async fn doctors(db: &Db) -> Result<Vec<Doctor>> {
-    Ok(sqlx::query_as("SELECT id, name, speciality, token_letter FROM doctors WHERE active = 1 AND deleted_at IS NULL ORDER BY name").fetch_all(db.pool()).await?)
+    Ok(sqlx::query_as("SELECT id, name, speciality, token_letter FROM doctors WHERE active = 1 AND deleted_at IS NULL ORDER BY name")
+        .fetch_all(db.pool())
+        .await?)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -65,9 +67,11 @@ pub struct VisitRow {
 const ROW: &str = "SELECT v.id, v.token, v.status, v.reason, v.visit_date, p.id AS patient_id, p.name AS patient_name, p.mrn, p.age, p.flags, d.id AS doctor_id, d.name AS doctor_name, v.checked_in_at FROM visits v JOIN patients p ON p.id = v.patient_id JOIN doctors d ON d.id = v.doctor_id";
 
 pub async fn check_in(tx: &mut Tx, c: &CheckIn) -> Result<VisitRow> {
-    let letter: Option<String> = sqlx::query_scalar(&tx.sql("SELECT token_letter FROM doctors WHERE id = ? AND active = 1")).bind(&c.doctor_id).fetch_optional(&mut *tx.tx).await?;
+    let letter: Option<String> =
+        sqlx::query_scalar(&tx.sql("SELECT token_letter FROM doctors WHERE id = ? AND active = 1")).bind(&c.doctor_id).fetch_optional(&mut *tx.tx).await?;
     let letter = letter.ok_or_else(|| StoreError::Invalid("Choose a doctor".into()))?;
-    let clinic: Option<String> = sqlx::query_scalar(&tx.sql("SELECT clinic_id FROM doctors WHERE id = ?")).bind(&c.doctor_id).fetch_optional(&mut *tx.tx).await?;
+    let clinic: Option<String> =
+        sqlx::query_scalar(&tx.sql("SELECT clinic_id FROM doctors WHERE id = ?")).bind(&c.doctor_id).fetch_optional(&mut *tx.tx).await?;
     let day = today();
     let n = tx.next_number(&format!("token:{}:{day}", c.doctor_id)).await?;
     let token = numbering::token(letter.chars().next().unwrap_or('A'), n);
@@ -93,7 +97,19 @@ pub async fn check_in(tx: &mut Tx, c: &CheckIn) -> Result<VisitRow> {
     tx.log("visits", &id, "insert", &json!({"patient_id": c.patient_id, "doctor_id": c.doctor_id, "token": token, "status": status.as_str()})).await?;
     add_charges(tx, &id, Some(&c.doctor_id), &c.charges).await?;
     if c.pay_first {
-        notifications::notify(tx, New { user_id: None, role: Some("reception"), kind: "billing.ready", title: format!("Pay before check-in: token {token}"), body: "Booked visit waiting to pay.".into(), link: Some("/billing".into()), urgent: false }).await?;
+        notifications::notify(
+            tx,
+            New {
+                user_id: None,
+                role: Some("reception"),
+                kind: "billing.ready",
+                title: format!("Pay before check-in: token {token}"),
+                body: "Booked visit waiting to pay.".into(),
+                link: Some("/billing".into()),
+                urgent: false,
+            },
+        )
+        .await?;
     }
     let q = tx.sql(&format!("{ROW} WHERE v.id = ?"));
     Ok(sqlx::query_as(&q).bind(&id).fetch_one(&mut *tx.tx).await?)
@@ -104,12 +120,26 @@ async fn add_charges(tx: &mut Tx, visit_id: &str, doctor_id: Option<&str>, charg
         if ch.qty < 1 {
             return Err(StoreError::Invalid("Quantity must be at least 1".into()));
         }
-        let share: Option<i64> = sqlx::query_scalar(&tx.sql("SELECT doctor_share FROM services WHERE id = ? AND active = 1")).bind(&ch.service_id).fetch_optional(&mut *tx.tx).await?;
+        let share: Option<i64> = sqlx::query_scalar(&tx.sql("SELECT doctor_share FROM services WHERE id = ? AND active = 1"))
+            .bind(&ch.service_id)
+            .fetch_optional(&mut *tx.tx)
+            .await?;
         let share = share.ok_or_else(|| StoreError::Invalid("Unknown service".into()))?;
         let id = clinicflow_domain::new_id();
-        let q = tx.sql("INSERT INTO visit_charges (id, visit_id, service_id, doctor_id, qty, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, ?, ?)");
+        let q = tx.sql(
+            "INSERT INTO visit_charges (id, visit_id, service_id, doctor_id, qty, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        );
         let (hlc, dev) = (tx.hlc(), tx.device());
-        sqlx::query(&q).bind(&id).bind(visit_id).bind(&ch.service_id).bind(if share == 1 { doctor_id } else { None }).bind(ch.qty).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+        sqlx::query(&q)
+            .bind(&id)
+            .bind(visit_id)
+            .bind(&ch.service_id)
+            .bind(if share == 1 { doctor_id } else { None })
+            .bind(ch.qty)
+            .bind(hlc)
+            .bind(dev)
+            .execute(&mut *tx.tx)
+            .await?;
         tx.log("visit_charges", &id, "insert", &json!({"visit_id": visit_id, "service_id": ch.service_id, "qty": ch.qty})).await?;
     }
     Ok(())
@@ -117,7 +147,10 @@ async fn add_charges(tx: &mut Tx, visit_id: &str, doctor_id: Option<&str>, charg
 
 pub async fn today_list(db: &Db, doctor_id: Option<&str>) -> Result<Vec<VisitRow>> {
     let day = today();
-    let q = format!("{ROW} WHERE v.visit_date = ? AND v.deleted_at IS NULL{} ORDER BY v.checked_in_at", if doctor_id.is_some() { " AND v.doctor_id = ?" } else { "" });
+    let q = format!(
+        "{ROW} WHERE v.visit_date = ? AND v.deleted_at IS NULL{} ORDER BY v.checked_in_at",
+        if doctor_id.is_some() { " AND v.doctor_id = ?" } else { "" }
+    );
     let sql = db.sql(&q);
     let mut query = sqlx::query_as(&sql).bind(day);
     if let Some(d) = doctor_id {
@@ -169,7 +202,11 @@ pub struct MedicineIn {
 
 /// The doctor taps Finish: charges go to reception's "Ready to bill", medicines to the pharmacy's prescriptions.
 pub async fn finish(tx: &mut Tx, visit_id: &str, f: &Finish) -> Result<()> {
-    let row: Option<(String, String, String, String)> = sqlx::query_as(&tx.sql("SELECT v.status, v.patient_id, v.doctor_id, v.token FROM visits v WHERE v.id = ?")).bind(visit_id).fetch_optional(&mut *tx.tx).await?;
+    let row: Option<(String, String, String, String)> =
+        sqlx::query_as(&tx.sql("SELECT v.status, v.patient_id, v.doctor_id, v.token FROM visits v WHERE v.id = ?"))
+            .bind(visit_id)
+            .fetch_optional(&mut *tx.tx)
+            .await?;
     let (status, patient_id, doctor_id, token) = row.ok_or(StoreError::NotFound)?;
     if status == VisitStatus::Waiting.as_str() || status == VisitStatus::WithNurse.as_str() {
         set_status(tx, visit_id, VisitStatus::WithDoctor).await?;
@@ -190,12 +227,49 @@ pub async fn finish(tx: &mut Tx, visit_id: &str, f: &Finish) -> Result<()> {
             let id = clinicflow_domain::new_id();
             let q = tx.sql("INSERT INTO prescription_items (id, prescription_id, medicine_id, written_as, dose_morning, dose_noon, dose_night, days, instructions, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)");
             let (hlc, dev) = (tx.hlc(), tx.device());
-            sqlx::query(&q).bind(&id).bind(&rx).bind(&m.medicine_id).bind(m.written_as.trim()).bind(m.morning).bind(m.noon).bind(m.night).bind(m.days).bind(&m.instructions).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+            sqlx::query(&q)
+                .bind(&id)
+                .bind(&rx)
+                .bind(&m.medicine_id)
+                .bind(m.written_as.trim())
+                .bind(m.morning)
+                .bind(m.noon)
+                .bind(m.night)
+                .bind(m.days)
+                .bind(&m.instructions)
+                .bind(hlc)
+                .bind(dev)
+                .execute(&mut *tx.tx)
+                .await?;
             tx.log("prescription_items", &id, "insert", &serde_json::to_value(m).unwrap_or_default()).await?;
         }
-        notifications::notify(tx, New { user_id: None, role: Some("pharmacist"), kind: "pharmacy.prescription", title: format!("New prescription: {name}, {token}"), body: format!("{} medicines", f.medicines.len()), link: Some("/pharmacy".into()), urgent: false }).await?;
+        notifications::notify(
+            tx,
+            New {
+                user_id: None,
+                role: Some("pharmacist"),
+                kind: "pharmacy.prescription",
+                title: format!("New prescription: {name}, {token}"),
+                body: format!("{} medicines", f.medicines.len()),
+                link: Some("/pharmacy".into()),
+                urgent: false,
+            },
+        )
+        .await?;
     }
-    notifications::notify(tx, New { user_id: None, role: Some("reception"), kind: "billing.ready", title: format!("Ready to bill: {name}, {token}"), body: "Doctor finished.".into(), link: Some("/billing".into()), urgent: false }).await?;
+    notifications::notify(
+        tx,
+        New {
+            user_id: None,
+            role: Some("reception"),
+            kind: "billing.ready",
+            title: format!("Ready to bill: {name}, {token}"),
+            body: "Doctor finished.".into(),
+            link: Some("/billing".into()),
+            urgent: false,
+        },
+    )
+    .await?;
     Ok(())
 }
 

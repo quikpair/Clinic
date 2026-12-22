@@ -28,7 +28,9 @@ pub async fn seed(db: &Db) -> Result<bool> {
     }
 
     let mut docs = Vec::new();
-    for (name, spec, letter) in [("Dr. Anu Mathew", "General medicine", "A"), ("Dr. Hari Krishnan", "Paediatrics", "B"), ("Dr. Sana Ibrahim", "Gynaecology", "C")] {
+    for (name, spec, letter) in
+        [("Dr. Anu Mathew", "General medicine", "A"), ("Dr. Hari Krishnan", "Paediatrics", "B"), ("Dr. Sana Ibrahim", "Gynaecology", "C")]
+    {
         let id = clinicflow_domain::new_id();
         let (hlc, dev) = (tx.hlc(), tx.device());
         sqlx::query(&tx.sql("INSERT INTO doctors (id, name, speciality, token_letter, clinic_id, active, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)"))
@@ -121,16 +123,18 @@ pub async fn seed(db: &Db) -> Result<bool> {
             .execute(&mut *tx.tx)
             .await?;
         let (hlc, dev) = (tx.hlc(), tx.device());
-        sqlx::query(&tx.sql("INSERT INTO batches (id, medicine_id, batch_no, expiry, on_hand, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, ?, ?)"))
-            .bind(clinicflow_domain::new_id())
-            .bind(&id)
-            .bind(batch)
-            .bind(exp)
-            .bind(stock)
-            .bind(hlc)
-            .bind(dev)
-            .execute(&mut *tx.tx)
-            .await?;
+        sqlx::query(
+            &tx.sql("INSERT INTO batches (id, medicine_id, batch_no, expiry, on_hand, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, ?, ?)"),
+        )
+        .bind(clinicflow_domain::new_id())
+        .bind(&id)
+        .bind(batch)
+        .bind(exp)
+        .bind(stock)
+        .bind(hlc)
+        .bind(dev)
+        .execute(&mut *tx.tx)
+        .await?;
         med.insert(name, id);
     }
 
@@ -142,32 +146,106 @@ pub async fn seed(db: &Db) -> Result<bool> {
         ("Lakshmi Devi", "9800000003", 29, "F", vec![]),
         ("Joseph Varghese", "9800000004", 70, "M", vec![]),
     ] {
-        let p = patients::create(&mut tx, &patients::NewPatient { name: name.into(), phone: Some(phone.into()), age: Some(age), sex: Some(sex.into()), flags: flags.into_iter().map(String::from).collect() }).await?;
+        let p = patients::create(
+            &mut tx,
+            &patients::NewPatient {
+                name: name.into(),
+                phone: Some(phone.into()),
+                age: Some(age),
+                sex: Some(sex.into()),
+                flags: flags.into_iter().map(String::from).collect(),
+            },
+        )
+        .await?;
         pids.push(p.id);
     }
     let ch = |n: &str| visits::ChargeIn { service_id: svc[n].clone(), qty: 1 };
-    let v1 = visits::check_in(&mut tx, &visits::CheckIn { patient_id: pids[0].clone(), doctor_id: docs[0].clone(), reason: "Sugar review".into(), pay_first: false, charges: vec![ch("Consultation")] }).await?;
+    let v1 = visits::check_in(
+        &mut tx,
+        &visits::CheckIn {
+            patient_id: pids[0].clone(),
+            doctor_id: docs[0].clone(),
+            reason: "Sugar review".into(),
+            pay_first: false,
+            charges: vec![ch("Consultation")],
+        },
+    )
+    .await?;
     visits::finish(
         &mut tx,
         &v1.id,
         &visits::Finish {
             charges: vec![ch("HbA1c"), ch("Lipid profile")],
             medicines: vec![
-                visits::MedicineIn { medicine_id: Some(med["Telmisartan 40 mg"].clone()), written_as: "Telmisartan 40 mg".into(), morning: 1, noon: 0, night: 0, days: 30, instructions: "After food".into() },
-                visits::MedicineIn { medicine_id: Some(med["Metformin 500 mg"].clone()), written_as: "Metformin 500 mg".into(), morning: 1, noon: 0, night: 1, days: 30, instructions: "After food".into() },
-                visits::MedicineIn { medicine_id: None, written_as: "Dolo 650".into(), morning: 1, noon: 0, night: 1, days: 5, instructions: "When fever".into() },
+                visits::MedicineIn {
+                    medicine_id: Some(med["Telmisartan 40 mg"].clone()),
+                    written_as: "Telmisartan 40 mg".into(),
+                    morning: 1,
+                    noon: 0,
+                    night: 0,
+                    days: 30,
+                    instructions: "After food".into(),
+                },
+                visits::MedicineIn {
+                    medicine_id: Some(med["Metformin 500 mg"].clone()),
+                    written_as: "Metformin 500 mg".into(),
+                    morning: 1,
+                    noon: 0,
+                    night: 1,
+                    days: 30,
+                    instructions: "After food".into(),
+                },
+                visits::MedicineIn {
+                    medicine_id: None,
+                    written_as: "Dolo 650".into(),
+                    morning: 1,
+                    noon: 0,
+                    night: 1,
+                    days: 5,
+                    instructions: "When fever".into(),
+                },
             ],
         },
     )
     .await?;
-    let v2 = visits::check_in(&mut tx, &visits::CheckIn { patient_id: pids[1].clone(), doctor_id: docs[0].clone(), reason: "BP".into(), pay_first: false, charges: vec![ch("Consultation")] }).await?;
+    let v2 = visits::check_in(
+        &mut tx,
+        &visits::CheckIn { patient_id: pids[1].clone(), doctor_id: docs[0].clone(), reason: "BP".into(), pay_first: false, charges: vec![ch("Consultation")] },
+    )
+    .await?;
     visits::finish(&mut tx, &v2.id, &visits::Finish { charges: vec![ch("ECG")], medicines: vec![] }).await?;
-    visits::check_in(&mut tx, &visits::CheckIn { patient_id: pids[2].clone(), doctor_id: docs[2].clone(), reason: "Booked online".into(), pay_first: true, charges: vec![ch("Consultation, specialist")] }).await?;
-    visits::check_in(&mut tx, &visits::CheckIn { patient_id: pids[3].clone(), doctor_id: docs[1].clone(), reason: "Stomach pain".into(), pay_first: false, charges: vec![ch("Ultrasound abdomen"), ch("Kidney function")] }).await?;
+    visits::check_in(
+        &mut tx,
+        &visits::CheckIn {
+            patient_id: pids[2].clone(),
+            doctor_id: docs[2].clone(),
+            reason: "Booked online".into(),
+            pay_first: true,
+            charges: vec![ch("Consultation, specialist")],
+        },
+    )
+    .await?;
+    visits::check_in(
+        &mut tx,
+        &visits::CheckIn {
+            patient_id: pids[3].clone(),
+            doctor_id: docs[1].clone(),
+            reason: "Stomach pain".into(),
+            pay_first: false,
+            charges: vec![ch("Ultrasound abdomen"), ch("Kidney function")],
+        },
+    )
+    .await?;
 
     // An earlier bill still due for Abdul Salam (₹1,150).
     let lines = vec![super::billing::LineIn {
-        line: clinicflow_domain::billing::Line { name: "Lipid profile + HbA1c + Fasting sugar".into(), unit_price: clinicflow_domain::Paise(115_000), qty: 1, gst_pct: 0, price_includes_gst: false },
+        line: clinicflow_domain::billing::Line {
+            name: "Lipid profile + HbA1c + Fasting sugar".into(),
+            unit_price: clinicflow_domain::Paise(115_000),
+            qty: 1,
+            gst_pct: 0,
+            price_includes_gst: false,
+        },
         service_id: None,
         medicine_id: None,
         batch_id: None,

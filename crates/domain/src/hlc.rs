@@ -32,11 +32,7 @@ impl Clock {
 
     /// Timestamp for a local change at wall time `now_ms`.
     pub fn tick(&mut self, now_ms: i64) -> Hlc {
-        let next = if now_ms > self.last.millis() {
-            Hlc::new(now_ms, 0)
-        } else {
-            Hlc::new(self.last.millis(), self.last.counter().saturating_add(1))
-        };
+        let next = if now_ms > self.last.millis() { Hlc::new(now_ms, 0) } else { Hlc::new(self.last.millis(), self.last.counter().saturating_add(1)) };
         self.last = next;
         next
     }

@@ -1,8 +1,8 @@
 //! Staff accounts and sign-in sessions. Passwords: Argon2id. Session tokens: random, stored only as a SHA-256 hash.
 
 use crate::{Db, Result, StoreError, Tx, now_ms};
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng};
 use argon2::Argon2;
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng};
 use clinicflow_domain::roles::Role;
 use rand::RngCore;
 use serde::Serialize;
@@ -47,7 +47,17 @@ pub async fn create_user(tx: &mut Tx, email: &str, name: &str, role: Role, passw
     let hash = hash_password(password)?;
     let q = tx.sql("INSERT INTO users (id, email, name, role, password_hash, clinic_id, active, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)");
     let (hlc, dev) = (tx.hlc(), tx.device());
-    sqlx::query(&q).bind(&id).bind(email.to_lowercase()).bind(name).bind(role.as_str()).bind(hash).bind(clinic_id).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+    sqlx::query(&q)
+        .bind(&id)
+        .bind(email.to_lowercase())
+        .bind(name)
+        .bind(role.as_str())
+        .bind(hash)
+        .bind(clinic_id)
+        .bind(hlc)
+        .bind(dev)
+        .execute(&mut *tx.tx)
+        .await?;
     tx.log("users", &id, "insert", &json!({"email": email, "name": name, "role": role.as_str()})).await?;
     Ok(id)
 }
@@ -95,7 +105,11 @@ pub async fn user_by_token(db: &Db, token: &str) -> Result<User> {
 }
 
 pub async fn user_by_id(db: &Db, id: &str) -> Result<User> {
-    sqlx::query_as(&db.sql("SELECT id, email, name, role, clinic_id FROM users WHERE id = ?")).bind(id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)
+    sqlx::query_as(&db.sql("SELECT id, email, name, role, clinic_id FROM users WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(db.pool())
+        .await?
+        .ok_or(StoreError::NotFound)
 }
 
 pub async fn logout(db: &Db, token: &str) -> Result<()> {

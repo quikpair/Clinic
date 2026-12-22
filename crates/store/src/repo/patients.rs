@@ -46,35 +46,59 @@ pub async fn create(tx: &mut Tx, p: &NewPatient) -> Result<Patient> {
     let flags = serde_json::to_string(&p.flags).unwrap_or_else(|_| "[]".into());
     let q = tx.sql("INSERT INTO patients (id, mrn, name, phone, age, sex, flags, created_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)");
     let (hlc, dev) = (tx.hlc(), tx.device());
-    sqlx::query(&q).bind(&id).bind(&mrn).bind(name).bind(&phone).bind(p.age).bind(&p.sex).bind(&flags).bind(now_ms()).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+    sqlx::query(&q)
+        .bind(&id)
+        .bind(&mrn)
+        .bind(name)
+        .bind(&phone)
+        .bind(p.age)
+        .bind(&p.sex)
+        .bind(&flags)
+        .bind(now_ms())
+        .bind(hlc)
+        .bind(dev)
+        .execute(&mut *tx.tx)
+        .await?;
     tx.log("patients", &id, "insert", &json!({"mrn": mrn, "name": name, "phone": phone, "age": p.age, "sex": p.sex, "flags": p.flags})).await?;
     Ok(Patient { id, mrn, name: name.into(), phone, age: p.age, sex: p.sex.clone(), flags })
 }
 
 pub async fn get(db: &Db, id: &str) -> Result<Patient> {
-    sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE id = ? AND deleted_at IS NULL"))).bind(id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)
+    sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE id = ? AND deleted_at IS NULL")))
+        .bind(id)
+        .fetch_optional(db.pool())
+        .await?
+        .ok_or(StoreError::NotFound)
 }
 
 /// By name, phone (any part) or MRN. Newest first.
 pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Patient>> {
     let t = q.trim();
     if t.is_empty() {
-        return Ok(sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ?"))).bind(limit).fetch_all(db.pool()).await?);
+        return Ok(sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ?")))
+            .bind(limit)
+            .fetch_all(db.pool())
+            .await?);
     }
     let like = format!("%{}%", t.to_lowercase());
     let digits: String = t.chars().filter(char::is_ascii_digit).collect();
     let phone_like = if digits.len() >= 4 { format!("%{digits}%") } else { "~".into() };
-    Ok(sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE deleted_at IS NULL AND (LOWER(name) LIKE ? OR LOWER(mrn) LIKE ? OR phone LIKE ?) ORDER BY id DESC LIMIT ?")))
-        .bind(&like)
-        .bind(&like)
-        .bind(phone_like)
-        .bind(limit)
-        .fetch_all(db.pool())
-        .await?)
+    Ok(sqlx::query_as(&db.sql(&format!(
+        "SELECT {COLS} FROM patients WHERE deleted_at IS NULL AND (LOWER(name) LIKE ? OR LOWER(mrn) LIKE ? OR phone LIKE ?) ORDER BY id DESC LIMIT ?"
+    )))
+    .bind(&like)
+    .bind(&like)
+    .bind(phone_like)
+    .bind(limit)
+    .fetch_all(db.pool())
+    .await?)
 }
 
 pub async fn by_phone(db: &Db, phone: &str) -> Result<Vec<Patient>> {
-    Ok(sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE phone = ? AND deleted_at IS NULL"))).bind(normalize_phone(phone)).fetch_all(db.pool()).await?)
+    Ok(sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE phone = ? AND deleted_at IS NULL")))
+        .bind(normalize_phone(phone))
+        .fetch_all(db.pool())
+        .await?)
 }
 
 #[cfg(test)]

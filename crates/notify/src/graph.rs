@@ -91,9 +91,18 @@ impl Graph for MetaGraph {
     }
 
     async fn exchange_code(&self, code: &str) -> GResult<String> {
-        let req = self.http.get(format!("{}oauth/access_token", self.base)).query(&[("client_id", self.app_id.as_str()), ("client_secret", self.app_secret.as_str()), ("code", code)]);
+        let req = self.http.get(format!("{}oauth/access_token", self.base)).query(&[
+            ("client_id", self.app_id.as_str()),
+            ("client_secret", self.app_secret.as_str()),
+            ("code", code),
+        ]);
         let v = self.call(req).await?;
-        v["access_token"].as_str().map(str::to_owned).ok_or_else(|| GraphError { status: 200, code: None, message: "Meta returned no access token".into(), permanent: true })
+        v["access_token"].as_str().map(str::to_owned).ok_or_else(|| GraphError {
+            status: 200,
+            code: None,
+            message: "Meta returned no access token".into(),
+            permanent: true,
+        })
     }
 
     async fn subscribe_app(&self, token: &str, waba_id: &str, override_url: Option<&str>, verify_token: Option<&str>) -> GResult<()> {
@@ -118,7 +127,8 @@ impl Graph for MetaGraph {
     }
 
     async fn phone_numbers(&self, token: &str, waba_id: &str) -> GResult<Vec<AccountNumber>> {
-        let v = self.call(self.get(token, &format!("{waba_id}/phone_numbers")).query(&[("fields", "id,display_phone_number,is_on_biz_app,platform_type")])).await?;
+        let v =
+            self.call(self.get(token, &format!("{waba_id}/phone_numbers")).query(&[("fields", "id,display_phone_number,is_on_biz_app,platform_type")])).await?;
         Ok(v["data"]
             .as_array()
             .into_iter()
@@ -132,7 +142,9 @@ impl Graph for MetaGraph {
     }
 
     async fn request_sync(&self, token: &str, phone_number_id: &str, sync_type: &str) -> GResult<()> {
-        self.call(self.post(token, &format!("{phone_number_id}/smb_app_data"), &json!({"messaging_product": "whatsapp", "sync_type": sync_type}))).await.map(|_| ())
+        self.call(self.post(token, &format!("{phone_number_id}/smb_app_data"), &json!({"messaging_product": "whatsapp", "sync_type": sync_type})))
+            .await
+            .map(|_| ())
     }
 
     async fn send(&self, token: &str, phone_number_id: &str, to: &str, message: &Value) -> GResult<String> {
@@ -145,7 +157,9 @@ impl Graph for MetaGraph {
     }
 
     async fn mark_read(&self, token: &str, phone_number_id: &str, wamid: &str) -> GResult<()> {
-        self.call(self.post(token, &format!("{phone_number_id}/messages"), &json!({"messaging_product": "whatsapp", "status": "read", "message_id": wamid}))).await.map(|_| ())
+        self.call(self.post(token, &format!("{phone_number_id}/messages"), &json!({"messaging_product": "whatsapp", "status": "read", "message_id": wamid})))
+            .await
+            .map(|_| ())
     }
 }
 
@@ -190,7 +204,11 @@ impl Graph for FakeGraph {
     }
     async fn phone_number(&self, _t: &str, pn: &str) -> GResult<NumberDetails> {
         self.rec(format!("phone_number {pn}"));
-        Ok(NumberDetails { display_phone_number: "+91 95444 46002".into(), verified_name: Some("Al Shifa Clinic".into()), quality_rating: Some("GREEN".into()) })
+        Ok(NumberDetails {
+            display_phone_number: "+91 95444 46002".into(),
+            verified_name: Some("Al Shifa Clinic".into()),
+            quality_rating: Some("GREEN".into()),
+        })
     }
     async fn phone_numbers(&self, _t: &str, waba: &str) -> GResult<Vec<AccountNumber>> {
         self.rec(format!("phone_numbers {waba}"));

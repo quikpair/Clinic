@@ -84,7 +84,13 @@ fn Settings() -> impl IntoView {
                 }
             } else {
                 // Local / demo server: no Meta popup; the server's fake Meta finishes the same steps.
-                Ok(Some(signup::SignupResult { code: "demo".into(), waba_id: format!("demo-{}", now_ms()), phone_number_id: None, business_id: None, coexistence }))
+                Ok(Some(signup::SignupResult {
+                    code: "demo".into(),
+                    waba_id: format!("demo-{}", now_ms()),
+                    phone_number_id: None,
+                    business_id: None,
+                    coexistence,
+                }))
             };
             match result {
                 Ok(Some(r)) => {

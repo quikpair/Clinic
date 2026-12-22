@@ -156,7 +156,15 @@ fn Bill(
     let lines = RwSignal::new(
         card.items
             .iter()
-            .map(|c| BillLine { charge_id: Some(c.id.clone()), service_id: None, name: c.name.clone(), price: c.price, gst_pct: c.gst_pct, qty: c.qty, include: true })
+            .map(|c| BillLine {
+                charge_id: Some(c.id.clone()),
+                service_id: None,
+                name: c.name.clone(),
+                price: c.price,
+                gst_pct: c.gst_pct,
+                qty: c.qty,
+                include: true,
+            })
             .collect::<Vec<_>>(),
     );
     let add = RwSignal::new(String::new());
@@ -197,7 +205,8 @@ fn Bill(
         let on_paid = on_paid.clone();
         let m = method.get();
         let charges: Vec<_> = lines.get().iter().filter(|l| l.include && l.charge_id.is_some()).map(|l| json!({"id": l.charge_id, "qty": l.qty})).collect();
-        let extra: Vec<_> = lines.get().iter().filter(|l| l.include && l.service_id.is_some()).map(|l| json!({"service_id": l.service_id, "qty": l.qty})).collect();
+        let extra: Vec<_> =
+            lines.get().iter().filter(|l| l.include && l.service_id.is_some()).map(|l| json!({"service_id": l.service_id, "qty": l.qty})).collect();
         let credit = on_credit().then(|| account.get()).filter(|a| !a.is_empty());
         if on_credit() && credit.is_none() {
             error.set(Some("Pick the insurance or company to bill".into()));
@@ -229,7 +238,9 @@ fn Bill(
 
     let add_service = move |id: String| {
         if let Some(s) = services.get().into_iter().find(|s| s.id == id) {
-            lines.update(|ls| ls.push(BillLine { charge_id: None, service_id: Some(s.id), name: s.name, price: s.price, gst_pct: s.gst_pct, qty: 1, include: true }));
+            lines.update(|ls| {
+                ls.push(BillLine { charge_id: None, service_id: Some(s.id), name: s.name, price: s.price, gst_pct: s.gst_pct, qty: 1, include: true })
+            });
         }
         add.set(String::new());
     };

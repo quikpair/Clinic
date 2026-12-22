@@ -51,7 +51,11 @@ pub async fn number_by_id(db: &Db, id: &str) -> Result<Number> {
 
 /// The sealed business token of the account a number belongs to.
 pub async fn sealed_token(db: &Db, account_id: &str) -> Result<String> {
-    sqlx::query_scalar(&db.sql("SELECT access_token_sealed FROM wa_accounts WHERE id = ?")).bind(account_id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)
+    sqlx::query_scalar(&db.sql("SELECT access_token_sealed FROM wa_accounts WHERE id = ?"))
+        .bind(account_id)
+        .fetch_optional(db.pool())
+        .await?
+        .ok_or(StoreError::NotFound)
 }
 
 pub async fn active_number_count(db: &Db) -> Result<i64> {
@@ -74,41 +78,95 @@ pub struct ConnectRow<'a> {
 /// Save (or refresh) the account and number after a successful connect.
 pub async fn save_connection(tx: &mut Tx, c: &ConnectRow<'_>) -> Result<String> {
     let now = now_ms();
-    let existing: Option<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM wa_accounts WHERE waba_id = ?")).bind(c.waba_id).fetch_optional(&mut *tx.tx).await?;
+    let existing: Option<String> =
+        sqlx::query_scalar(&tx.sql("SELECT id FROM wa_accounts WHERE waba_id = ?")).bind(c.waba_id).fetch_optional(&mut *tx.tx).await?;
     let account_id = match existing {
         Some(id) => {
             let q = tx.sql("UPDATE wa_accounts SET business_id = ?, name = ?, access_token_sealed = ?, status = 'connected', connected_via = ?, subscribed_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
             let (hlc, dev) = (tx.hlc(), tx.device());
-            sqlx::query(&q).bind(c.business_id).bind(c.verified_name).bind(&c.token_sealed).bind(c.via).bind(now).bind(hlc).bind(dev).bind(&id).execute(&mut *tx.tx).await?;
+            sqlx::query(&q)
+                .bind(c.business_id)
+                .bind(c.verified_name)
+                .bind(&c.token_sealed)
+                .bind(c.via)
+                .bind(now)
+                .bind(hlc)
+                .bind(dev)
+                .bind(&id)
+                .execute(&mut *tx.tx)
+                .await?;
             id
         }
         None => {
             let id = clinicflow_domain::new_id();
             let q = tx.sql("INSERT INTO wa_accounts (id, waba_id, business_id, name, access_token_sealed, status, connected_via, subscribed_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 'connected', ?, ?, 1, ?, ?)");
             let (hlc, dev) = (tx.hlc(), tx.device());
-            sqlx::query(&q).bind(&id).bind(c.waba_id).bind(c.business_id).bind(c.verified_name).bind(&c.token_sealed).bind(c.via).bind(now).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+            sqlx::query(&q)
+                .bind(&id)
+                .bind(c.waba_id)
+                .bind(c.business_id)
+                .bind(c.verified_name)
+                .bind(&c.token_sealed)
+                .bind(c.via)
+                .bind(now)
+                .bind(hlc)
+                .bind(dev)
+                .execute(&mut *tx.tx)
+                .await?;
             id
         }
     };
     // The token itself is never written to the change log.
     tx.log("wa_accounts", &account_id, "upsert", &json!({"waba_id": c.waba_id, "via": c.via})).await?;
-    let existing: Option<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM wa_numbers WHERE phone_number_id = ?")).bind(c.phone_number_id).fetch_optional(&mut *tx.tx).await?;
+    let existing: Option<String> =
+        sqlx::query_scalar(&tx.sql("SELECT id FROM wa_numbers WHERE phone_number_id = ?")).bind(c.phone_number_id).fetch_optional(&mut *tx.tx).await?;
     let number_id = match existing {
         Some(id) => {
             let q = tx.sql("UPDATE wa_numbers SET account_id = ?, display_phone_number = ?, verified_name = ?, quality_rating = ?, status = 'connected', active = 1, onboarding_type = ?, sync_error = NULL, clinic_id = COALESCE(clinic_id, ?), connected_at = ?, deleted_at = NULL, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
             let (hlc, dev) = (tx.hlc(), tx.device());
-            sqlx::query(&q).bind(&account_id).bind(c.display_phone_number).bind(c.verified_name).bind(c.quality_rating).bind(c.onboarding_type).bind(&c.clinic_id).bind(now).bind(hlc).bind(dev).bind(&id).execute(&mut *tx.tx).await?;
+            sqlx::query(&q)
+                .bind(&account_id)
+                .bind(c.display_phone_number)
+                .bind(c.verified_name)
+                .bind(c.quality_rating)
+                .bind(c.onboarding_type)
+                .bind(&c.clinic_id)
+                .bind(now)
+                .bind(hlc)
+                .bind(dev)
+                .bind(&id)
+                .execute(&mut *tx.tx)
+                .await?;
             id
         }
         None => {
             let id = clinicflow_domain::new_id();
             let q = tx.sql("INSERT INTO wa_numbers (id, account_id, phone_number_id, display_phone_number, verified_name, quality_rating, status, active, onboarding_type, bot_scope, clinic_id, connected_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, 'connected', 1, ?, 'all', ?, ?, 1, ?, ?)");
             let (hlc, dev) = (tx.hlc(), tx.device());
-            sqlx::query(&q).bind(&id).bind(&account_id).bind(c.phone_number_id).bind(c.display_phone_number).bind(c.verified_name).bind(c.quality_rating).bind(c.onboarding_type).bind(&c.clinic_id).bind(now).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+            sqlx::query(&q)
+                .bind(&id)
+                .bind(&account_id)
+                .bind(c.phone_number_id)
+                .bind(c.display_phone_number)
+                .bind(c.verified_name)
+                .bind(c.quality_rating)
+                .bind(c.onboarding_type)
+                .bind(&c.clinic_id)
+                .bind(now)
+                .bind(hlc)
+                .bind(dev)
+                .execute(&mut *tx.tx)
+                .await?;
             id
         }
     };
-    tx.log("wa_numbers", &number_id, "upsert", &json!({"phone_number_id": c.phone_number_id, "display": c.display_phone_number, "onboarding_type": c.onboarding_type})).await?;
+    tx.log(
+        "wa_numbers",
+        &number_id,
+        "upsert",
+        &json!({"phone_number_id": c.phone_number_id, "display": c.display_phone_number, "onboarding_type": c.onboarding_type}),
+    )
+    .await?;
     Ok(number_id)
 }
 
@@ -175,10 +233,17 @@ pub async fn inbox_insert(db: &Db, external_id: &str, kind: &str, payload: &Valu
 }
 
 pub async fn inbox_claim(db: &Db, limit: i64) -> Result<Vec<InboxRow>> {
-    let rows: Vec<InboxRow> = sqlx::query_as(&db.sql("SELECT id, kind, payload, attempts FROM webhook_inbox WHERE status IN ('pending', 'retry') ORDER BY received_at LIMIT ?")).bind(limit).fetch_all(db.pool()).await?;
+    let rows: Vec<InboxRow> =
+        sqlx::query_as(&db.sql("SELECT id, kind, payload, attempts FROM webhook_inbox WHERE status IN ('pending', 'retry') ORDER BY received_at LIMIT ?"))
+            .bind(limit)
+            .fetch_all(db.pool())
+            .await?;
     let mut out = Vec::new();
     for r in rows {
-        let u = sqlx::query(&db.sql("UPDATE webhook_inbox SET status = 'processing', attempts = attempts + 1 WHERE id = ? AND status IN ('pending', 'retry')")).bind(&r.id).execute(db.pool()).await?;
+        let u = sqlx::query(&db.sql("UPDATE webhook_inbox SET status = 'processing', attempts = attempts + 1 WHERE id = ? AND status IN ('pending', 'retry')"))
+            .bind(&r.id)
+            .execute(db.pool())
+            .await?;
         if u.rows_affected() == 1 {
             out.push(r);
         }
@@ -187,7 +252,11 @@ pub async fn inbox_claim(db: &Db, limit: i64) -> Result<Vec<InboxRow>> {
 }
 
 pub async fn inbox_done(db: &Db, id: &str) -> Result<()> {
-    sqlx::query(&db.sql("UPDATE webhook_inbox SET status = 'done', processed_at = ?, last_error = NULL WHERE id = ?")).bind(now_ms()).bind(id).execute(db.pool()).await?;
+    sqlx::query(&db.sql("UPDATE webhook_inbox SET status = 'done', processed_at = ?, last_error = NULL WHERE id = ?"))
+        .bind(now_ms())
+        .bind(id)
+        .execute(db.pool())
+        .await?;
     Ok(())
 }
 
@@ -322,7 +391,12 @@ pub async fn update_conversation(tx: &mut Tx, id: &str, u: &ConvUpdate) -> Resul
 }
 
 pub async fn fill_contact_name(db: &Db, number_id: &str, wa_id: &str, name: &str) -> Result<u64> {
-    let r = sqlx::query(&db.sql("UPDATE wa_conversations SET contact_name = ? WHERE number_id = ? AND wa_id = ? AND contact_name IS NULL")).bind(name).bind(number_id).bind(wa_id).execute(db.pool()).await?;
+    let r = sqlx::query(&db.sql("UPDATE wa_conversations SET contact_name = ? WHERE number_id = ? AND wa_id = ? AND contact_name IS NULL"))
+        .bind(name)
+        .bind(number_id)
+        .bind(wa_id)
+        .execute(db.pool())
+        .await?;
     Ok(r.rows_affected())
 }
 
@@ -413,12 +487,25 @@ pub async fn set_status(db: &Db, wamid: &str, status: &str, error: Option<&str>)
     if rank(status) <= rank(&cur) {
         return Ok(());
     }
-    sqlx::query(&db.sql("UPDATE wa_messages SET status = ?, error = ?, status_at = ? WHERE wamid = ?")).bind(status).bind(error).bind(now_ms()).bind(wamid).execute(db.pool()).await?;
+    sqlx::query(&db.sql("UPDATE wa_messages SET status = ?, error = ?, status_at = ? WHERE wamid = ?"))
+        .bind(status)
+        .bind(error)
+        .bind(now_ms())
+        .bind(wamid)
+        .execute(db.pool())
+        .await?;
     Ok(())
 }
 
 /// After the worker sends a queued message: its wamid and status.
 pub async fn mark_sent(db: &Db, message_id: &str, wamid: Option<&str>, status: &str, error: Option<&str>) -> Result<()> {
-    sqlx::query(&db.sql("UPDATE wa_messages SET wamid = ?, status = ?, error = ?, status_at = ? WHERE id = ?")).bind(wamid).bind(status).bind(error).bind(now_ms()).bind(message_id).execute(db.pool()).await?;
+    sqlx::query(&db.sql("UPDATE wa_messages SET wamid = ?, status = ?, error = ?, status_at = ? WHERE id = ?"))
+        .bind(wamid)
+        .bind(status)
+        .bind(error)
+        .bind(now_ms())
+        .bind(message_id)
+        .execute(db.pool())
+        .await?;
     Ok(())
 }

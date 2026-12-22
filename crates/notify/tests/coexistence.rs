@@ -45,7 +45,10 @@ async fn post(w: &World, b: &[u8]) -> usize {
 }
 
 fn text_msg(pn: &str, wamid: &str, from: &str, text: &str) -> Vec<u8> {
-    body("messages", json!({"metadata":{"phone_number_id":pn},"contacts":[{"wa_id":from,"profile":{"name":"Sreejith"}}],"messages":[{"id":wamid,"from":from,"timestamp":(now_ms()/1000).to_string(),"type":"text","text":{"body":text}}]}))
+    body(
+        "messages",
+        json!({"metadata":{"phone_number_id":pn},"contacts":[{"wa_id":from,"profile":{"name":"Sreejith"}}],"messages":[{"id":wamid,"from":from,"timestamp":(now_ms()/1000).to_string(),"type":"text","text":{"body":text}}]}),
+    )
 }
 
 #[tokio::test]
@@ -55,7 +58,13 @@ async fn coexistence_signup_and_webhooks() {
     let db = w.tenants.db(&t).await.unwrap();
 
     // Coexistence: the popup gives only the business account; the number on the phone app is found and NOT registered.
-    let n = w.wa.complete(&t, &Complete { code: "abc".into(), waba_id: "waba1".into(), phone_number_id: None, business_id: Some("biz1".into()), pin: None, coexistence: true }).await.unwrap();
+    let n =
+        w.wa.complete(
+            &t,
+            &Complete { code: "abc".into(), waba_id: "waba1".into(), phone_number_id: None, business_id: Some("biz1".into()), pin: None, coexistence: true },
+        )
+        .await
+        .unwrap();
     assert_eq!(n.phone_number_id, "waba1-app");
     assert!(n.is_coexistence());
     assert_eq!(n.display_phone_number, "+91 95444 46002");
@@ -69,15 +78,28 @@ async fn coexistence_signup_and_webhooks() {
     assert_eq!(w.tenants.sealer().open(&sealed).unwrap(), "token-for-abc");
 
     // The plan allows one number.
-    let again = w.wa.complete(&t, &Complete { code: "x".into(), waba_id: "waba9".into(), phone_number_id: Some("pn9".into()), business_id: None, pin: None, coexistence: false }).await;
+    let again =
+        w.wa.complete(
+            &t,
+            &Complete { code: "x".into(), waba_id: "waba9".into(), phone_number_id: Some("pn9".into()), business_id: None, pin: None, coexistence: false },
+        )
+        .await;
     assert!(matches!(again, Err(WaError::Limit(1))));
     // Another tenant cannot connect the same business account.
     let care = w.tenants.by_slug("care").await.unwrap();
-    let stolen = w.wa.complete(&care, &Complete { code: "y".into(), waba_id: "waba1".into(), phone_number_id: Some("other".into()), business_id: None, pin: None, coexistence: false }).await;
+    let stolen =
+        w.wa.complete(
+            &care,
+            &Complete { code: "y".into(), waba_id: "waba1".into(), phone_number_id: Some("other".into()), business_id: None, pin: None, coexistence: false },
+        )
+        .await;
     assert!(matches!(stolen, Err(WaError::Conflict(_))));
     // A tenant without the WhatsApp module cannot connect.
     let nowa = w.tenants.by_slug("nowa").await.unwrap();
-    assert!(matches!(w.wa.complete(&nowa, &Complete { code: "z".into(), waba_id: "w".into(), phone_number_id: None, business_id: None, pin: None, coexistence: true }).await, Err(WaError::Forbidden(_))));
+    assert!(matches!(
+        w.wa.complete(&nowa, &Complete { code: "z".into(), waba_id: "w".into(), phone_number_id: None, business_id: None, pin: None, coexistence: true }).await,
+        Err(WaError::Forbidden(_))
+    ));
 
     // The outbox asks Meta once for contacts and history.
     w.wa.run_outbox(&db).await.unwrap();
@@ -115,7 +137,10 @@ async fn coexistence_signup_and_webhooks() {
     assert_eq!(wa::messages(&db, &conv.id, 10).await.unwrap()[1].status, "read");
 
     // Staff reply from the WhatsApp Business app on the phone: stored as "From the phone", the bot goes quiet.
-    let echo = body("smb_message_echoes", json!({"metadata":{"phone_number_id":"waba1-app"},"message_echoes":[{"id":"wamid.e1","from":"919544446002","to":"919800000001","timestamp":(now_ms()/1000).to_string(),"type":"text","text":{"body":"Doctor is in till 1 pm"}}]}));
+    let echo = body(
+        "smb_message_echoes",
+        json!({"metadata":{"phone_number_id":"waba1-app"},"message_echoes":[{"id":"wamid.e1","from":"919544446002","to":"919800000001","timestamp":(now_ms()/1000).to_string(),"type":"text","text":{"body":"Doctor is in till 1 pm"}}]}),
+    );
     post(&w, &echo).await;
     w.wa.process_inbox(&db).await.unwrap();
     let conv = wa::conversation_by_id(&db, &conv.id).await.unwrap();
@@ -127,17 +152,26 @@ async fn coexistence_signup_and_webhooks() {
     assert_eq!(w.graph.calls().iter().filter(|c| c.starts_with("send")).count(), sends_before, "bot stays quiet while staff handle the chat on the phone");
 
     // "#bot" typed on the phone hands the chat back.
-    let back = body("smb_message_echoes", json!({"metadata":{"phone_number_id":"waba1-app"},"message_echoes":[{"id":"wamid.e2","from":"919544446002","to":"919800000001","timestamp":"1","type":"text","text":{"body":"#bot"}}]}));
+    let back = body(
+        "smb_message_echoes",
+        json!({"metadata":{"phone_number_id":"waba1-app"},"message_echoes":[{"id":"wamid.e2","from":"919544446002","to":"919800000001","timestamp":"1","type":"text","text":{"body":"#bot"}}]}),
+    );
     post(&w, &back).await;
     w.wa.process_inbox(&db).await.unwrap();
     assert!(wa::conversation_by_id(&db, &conv.id).await.unwrap().bot_paused_until.is_none());
 
     // Old chats from the phone arrive closed, at their own time; contacts fill names.
-    let hist = body("history", json!({"metadata":{"phone_number_id":"waba1-app"},"history":[{"metadata":{"progress":100},"threads":[{"id":"919800000002","messages":[
+    let hist = body(
+        "history",
+        json!({"metadata":{"phone_number_id":"waba1-app"},"history":[{"metadata":{"progress":100},"threads":[{"id":"919800000002","messages":[
         {"id":"wamid.h1","from":"919800000002","timestamp":"1766000000","type":"text","text":{"body":"Is the doctor in today?"}},
-        {"id":"wamid.h2","from":"919544446002","timestamp":"1766000060","type":"text","text":{"body":"Yes"}}]}]}]}));
+        {"id":"wamid.h2","from":"919544446002","timestamp":"1766000060","type":"text","text":{"body":"Yes"}}]}]}]}),
+    );
     post(&w, &hist).await;
-    let contacts = body("smb_app_state_sync", json!({"metadata":{"phone_number_id":"waba1-app"},"state_sync":[{"type":"contact","action":"add","contact":{"full_name":"Abdul Salam","phone_number":"919800000002"}}]}));
+    let contacts = body(
+        "smb_app_state_sync",
+        json!({"metadata":{"phone_number_id":"waba1-app"},"state_sync":[{"type":"contact","action":"add","contact":{"full_name":"Abdul Salam","phone_number":"919800000002"}}]}),
+    );
     post(&w, &contacts).await;
     w.wa.process_inbox(&db).await.unwrap();
     let old = wa::conversation(&db, &n.id, "919800000002", "bot").await.unwrap();
@@ -169,15 +203,38 @@ async fn new_number_is_registered_and_late_sync_is_recorded() {
     let w = world(true).await;
     let t = w.tenants.by_slug("care").await.unwrap();
     let db = w.tenants.db(&t).await.unwrap();
-    let n = w.wa.complete(&t, &Complete { code: "c1".into(), waba_id: "wabaC".into(), phone_number_id: Some("pnC".into()), business_id: None, pin: Some("123456".into()), coexistence: false }).await.unwrap();
+    let n =
+        w.wa.complete(
+            &t,
+            &Complete {
+                code: "c1".into(),
+                waba_id: "wabaC".into(),
+                phone_number_id: Some("pnC".into()),
+                business_id: None,
+                pin: Some("123456".into()),
+                coexistence: false,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(n.onboarding_type, "new");
     assert!(w.graph.calls().contains(&"register pnC".to_string()));
-    assert!(w.wa.complete(&t, &Complete { code: "bad".into(), waba_id: "w".into(), phone_number_id: None, business_id: None, pin: None, coexistence: false }).await.is_err());
+    assert!(
+        w.wa.complete(&t, &Complete { code: "bad".into(), waba_id: "w".into(), phone_number_id: None, business_id: None, pin: None, coexistence: false })
+            .await
+            .is_err()
+    );
     w.wa.disconnect(&t, &n.id).await.unwrap();
     assert!(w.tenants.wa_tenant("pnC").await.unwrap().is_none());
 
     // Coexistence where Meta refuses the sync (window passed): the reason is saved on the number, not retried.
-    let n2 = w.wa.complete(&t, &Complete { code: "c2".into(), waba_id: "wabaD".into(), phone_number_id: Some("pnD".into()), business_id: None, pin: None, coexistence: true }).await.unwrap();
+    let n2 =
+        w.wa.complete(
+            &t,
+            &Complete { code: "c2".into(), waba_id: "wabaD".into(), phone_number_id: Some("pnD".into()), business_id: None, pin: None, coexistence: true },
+        )
+        .await
+        .unwrap();
     w.wa.run_outbox(&db).await.unwrap();
     let n2 = wa::number_by_id(&db, &n2.id).await.unwrap();
     assert_eq!(n2.sync_error.as_deref(), Some("Sync window has passed"));

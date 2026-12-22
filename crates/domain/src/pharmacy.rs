@@ -122,10 +122,10 @@ mod tests {
         let b = |id: &str, exp: &str, n| Batch { id: id.into(), batch_no: id.into(), expiry: exp.into(), on_hand: n };
         let batches = vec![b("late", "2028-01-31", 100), b("soon", "2027-03-31", 8), b("old", "2026-11-30", 50)];
         let p = fefo(&batches, 20, "2026-12-22").unwrap();
-        assert_eq!(p, vec![
-            Pick { batch_id: "soon".into(), batch_no: "soon".into(), qty: 8 },
-            Pick { batch_id: "late".into(), batch_no: "late".into(), qty: 12 },
-        ]);
+        assert_eq!(
+            p,
+            vec![Pick { batch_id: "soon".into(), batch_no: "soon".into(), qty: 8 }, Pick { batch_id: "late".into(), batch_no: "late".into(), qty: 12 },]
+        );
         assert_eq!(fefo(&batches, 500, "2026-12-22"), Err(StockError::Short { have: 108, want: 500 }));
         assert!(Schedule::H1.needs_register() && !Schedule::Otc.needs_prescription());
     }

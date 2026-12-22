@@ -83,7 +83,9 @@ impl Tenants {
     }
 
     pub async fn all_active(&self) -> Result<Vec<Tenant>> {
-        Ok(sqlx::query_as("SELECT id, slug, name, database_url_sealed, modules, whatsapp_numbers_limit, status FROM tenants WHERE status = 'active'").fetch_all(self.control.pool()).await?)
+        Ok(sqlx::query_as("SELECT id, slug, name, database_url_sealed, modules, whatsapp_numbers_limit, status FROM tenants WHERE status = 'active'")
+            .fetch_all(self.control.pool())
+            .await?)
     }
 
     /// The tenant's database, connected and migrated on first use.
@@ -104,7 +106,10 @@ impl Tenants {
 
     /// Which tenant owns this WhatsApp number (webhook routing).
     pub async fn wa_tenant(&self, phone_number_id: &str) -> Result<Option<String>> {
-        Ok(sqlx::query_scalar(&self.control.sql("SELECT tenant_id FROM wa_directory WHERE phone_number_id = ?")).bind(phone_number_id).fetch_optional(self.control.pool()).await?)
+        Ok(sqlx::query_scalar(&self.control.sql("SELECT tenant_id FROM wa_directory WHERE phone_number_id = ?"))
+            .bind(phone_number_id)
+            .fetch_optional(self.control.pool())
+            .await?)
     }
 
     /// True when the number or the business account is already connected to another tenant.

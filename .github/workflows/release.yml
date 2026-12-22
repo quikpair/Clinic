@@ -1,0 +1,67 @@
+# Installers on version tags (v2.0.0 …): Windows, macOS, Linux desktop apps, the server binary and the web app.
+# Android and iOS builds are started by hand (they need signing keys set in the repository secrets).
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target\napps/clinic/src-tauri -> target"
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: cargo-bins/cargo-binstall@main
+      - run: cargo binstall -y --force tauri-cli trunk
+      - name: Icons
+        working-directory: apps/clinic/src-tauri
+        run: cargo tauri icon icons/icon.png
+      - name: Build
+        working-directory: apps/clinic/src-tauri
+        run: cargo tauri build
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: |
+            apps/clinic/src-tauri/target/release/bundle/**/*.dmg
+            apps/clinic/src-tauri/target/release/bundle/**/*.msi
+            apps/clinic/src-tauri/target/release/bundle/**/*.exe
+            apps/clinic/src-tauri/target/release/bundle/**/*.AppImage
+            apps/clinic/src-tauri/target/release/bundle/**/*.deb
+
+  server:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: cargo-bins/cargo-binstall@main
+      - run: cargo binstall -y --force trunk
+      - name: Web app
+        working-directory: apps/clinic-ui
+        run: trunk build --release
+      - name: Server
+        run: cargo build --release -p clinicflow-server
+      - run: tar -czf clinicflow-server-linux-x64.tar.gz -C target/release clinicflow-server -C ../../apps/clinic-ui dist
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: clinicflow-server-linux-x64.tar.gz

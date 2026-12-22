@@ -146,7 +146,13 @@ pub fn parse_webhook(body: &Value) -> Vec<Event> {
             match field {
                 "messages" => {
                     let name_of = |wa: &str| {
-                        v["contacts"].as_array().into_iter().flatten().find(|c| c["wa_id"].as_str() == Some(wa)).and_then(|c| c["profile"]["name"].as_str()).map(str::to_owned)
+                        v["contacts"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|c| c["wa_id"].as_str() == Some(wa))
+                            .and_then(|c| c["profile"]["name"].as_str())
+                            .map(str::to_owned)
                     };
                     for m in v["messages"].as_array().into_iter().flatten() {
                         let (Some(id), Some(from)) = (m["id"].as_str(), m["from"].as_str()) else { continue };
@@ -174,12 +180,23 @@ pub fn parse_webhook(body: &Value) -> Vec<Event> {
                 "smb_message_echoes" => {
                     for m in v["message_echoes"].as_array().into_iter().flatten() {
                         let (Some(id), Some(to)) = (m["id"].as_str(), m["to"].as_str()) else { continue };
-                        out.push(Event::Echo { phone_number_id: pn.clone(), wamid: id.into(), to: to.into(), ts: ts(&m["timestamp"]), content: Content::of(m), raw: m.clone() });
+                        out.push(Event::Echo {
+                            phone_number_id: pn.clone(),
+                            wamid: id.into(),
+                            to: to.into(),
+                            ts: ts(&m["timestamp"]),
+                            content: Content::of(m),
+                            raw: m.clone(),
+                        });
                     }
                 }
                 "history" => {
                     for chunk in v["history"].as_array().into_iter().flatten() {
-                        out.push(Event::History { phone_number_id: pn.clone(), progress: chunk["metadata"]["progress"].as_i64().unwrap_or(0), chunk: chunk.clone() });
+                        out.push(Event::History {
+                            phone_number_id: pn.clone(),
+                            progress: chunk["metadata"]["progress"].as_i64().unwrap_or(0),
+                            chunk: chunk.clone(),
+                        });
                     }
                 }
                 "smb_app_state_sync" => {
@@ -269,7 +286,8 @@ pub struct AccountNumber {
 /// The number just connected when the popup did not say: the only number in the account, or for coexistence the
 /// only one still on the WhatsApp Business app.
 pub fn pick_number(numbers: &[AccountNumber], coexistence: bool) -> Result<String, usize> {
-    let list: Vec<&AccountNumber> = if coexistence && numbers.len() > 1 { numbers.iter().filter(|n| n.is_on_biz_app).collect() } else { numbers.iter().collect() };
+    let list: Vec<&AccountNumber> =
+        if coexistence && numbers.len() > 1 { numbers.iter().filter(|n| n.is_on_biz_app).collect() } else { numbers.iter().collect() };
     match list.as_slice() {
         [one] if !one.id.is_empty() => Ok(one.id.clone()),
         other => Err(other.len()),
@@ -318,15 +336,18 @@ mod tests {
 
     #[test]
     fn parses_messages_and_statuses() {
-        let b = wrap("messages", json!({
-            "metadata":{"phone_number_id":"pn1"},
-            "contacts":[{"wa_id":"919800000001","profile":{"name":"Sreejith"}}],
-            "messages":[
-                {"id":"wamid.A","from":"919800000001","timestamp":"1766400000","type":"text","text":{"body":"Hi"}},
-                {"id":"wamid.B","from":"919800000001","timestamp":"1766400001","type":"interactive","interactive":{"button_reply":{"id":"3.menu:book","title":"Book"}}}
-            ],
-            "statuses":[{"id":"wamid.C","status":"read","timestamp":"1766400002"}]
-        }));
+        let b = wrap(
+            "messages",
+            json!({
+                "metadata":{"phone_number_id":"pn1"},
+                "contacts":[{"wa_id":"919800000001","profile":{"name":"Sreejith"}}],
+                "messages":[
+                    {"id":"wamid.A","from":"919800000001","timestamp":"1766400000","type":"text","text":{"body":"Hi"}},
+                    {"id":"wamid.B","from":"919800000001","timestamp":"1766400001","type":"interactive","interactive":{"button_reply":{"id":"3.menu:book","title":"Book"}}}
+                ],
+                "statuses":[{"id":"wamid.C","status":"read","timestamp":"1766400002"}]
+            }),
+        );
         let ev = parse_webhook(&b);
         assert_eq!(ev.len(), 3);
         match &ev[0] {
@@ -347,7 +368,10 @@ mod tests {
 
     #[test]
     fn parses_coexistence_webhooks() {
-        let echo = wrap("smb_message_echoes", json!({"metadata":{"phone_number_id":"pn1"},"message_echoes":[{"id":"wamid.E","from":"91944","to":"919800000001","timestamp":"1766400100","type":"text","text":{"body":"#bot"}}]}));
+        let echo = wrap(
+            "smb_message_echoes",
+            json!({"metadata":{"phone_number_id":"pn1"},"message_echoes":[{"id":"wamid.E","from":"91944","to":"919800000001","timestamp":"1766400100","type":"text","text":{"body":"#bot"}}]}),
+        );
         let ev = parse_webhook(&echo);
         assert_eq!(ev[0].kind(), "echo");
         if let Event::Echo { content, to, .. } = &ev[0] {
@@ -355,10 +379,13 @@ mod tests {
             assert!(is_hand_back(content.text.as_deref()));
         }
 
-        let hist = wrap("history", json!({"metadata":{"phone_number_id":"pn1"},"history":[{"metadata":{"phase":0,"chunk_order":1,"progress":100},"threads":[{"id":"919800000001","messages":[
-            {"id":"wamid.H1","from":"919800000001","timestamp":"1766000000","type":"text","text":{"body":"Is the doctor in today?"}},
-            {"id":"wamid.H2","from":"91944","timestamp":"1766000060","type":"text","text":{"body":"Yes, till 1 pm"}}
-        ]}]}]}));
+        let hist = wrap(
+            "history",
+            json!({"metadata":{"phone_number_id":"pn1"},"history":[{"metadata":{"phase":0,"chunk_order":1,"progress":100},"threads":[{"id":"919800000001","messages":[
+                {"id":"wamid.H1","from":"919800000001","timestamp":"1766000000","type":"text","text":{"body":"Is the doctor in today?"}},
+                {"id":"wamid.H2","from":"91944","timestamp":"1766000060","type":"text","text":{"body":"Yes, till 1 pm"}}
+            ]}]}]}),
+        );
         let ev = parse_webhook(&hist);
         let Event::History { progress, chunk, .. } = &ev[0] else { panic!() };
         assert_eq!(*progress, 100);
@@ -367,10 +394,13 @@ mod tests {
         assert!(msgs[0].inbound && !msgs[1].inbound);
         assert_eq!(ev[0].dedupe_key(), parse_webhook(&hist)[0].dedupe_key(), "same chunk, same key");
 
-        let contacts = wrap("smb_app_state_sync", json!({"metadata":{"phone_number_id":"pn1"},"state_sync":[
-            {"type":"contact","action":"add","contact":{"full_name":"Abdul Salam","phone_number":"+91 98000 00002"}},
-            {"type":"contact","action":"remove","contact":{"full_name":"Gone","phone_number":"9100"}}
-        ]}));
+        let contacts = wrap(
+            "smb_app_state_sync",
+            json!({"metadata":{"phone_number_id":"pn1"},"state_sync":[
+                {"type":"contact","action":"add","contact":{"full_name":"Abdul Salam","phone_number":"+91 98000 00002"}},
+                {"type":"contact","action":"remove","contact":{"full_name":"Gone","phone_number":"9100"}}
+            ]}),
+        );
         let Event::Contacts { items, .. } = &parse_webhook(&contacts)[0] else { panic!() };
         assert_eq!(contact_names(items), vec![("919800000002".to_string(), "Abdul Salam".to_string())]);
     }

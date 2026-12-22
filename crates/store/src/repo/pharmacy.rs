@@ -2,9 +2,9 @@
 
 use super::billing::{self, BillOut, LineIn, PaymentIn};
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
+use clinicflow_domain::Paise;
 use clinicflow_domain::billing::{Line, check_discount};
 use clinicflow_domain::pharmacy::{Batch, Dose, fefo, qty_for};
-use clinicflow_domain::Paise;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -126,9 +126,29 @@ pub async fn waiting(db: &Db) -> Result<Vec<RxCard>> {
                 Some(m) => medicine(db, m).await?,
                 None => None,
             };
-            list.push(RxItem { id: i.id, written_as: i.written_as, dose: format!("{}-{}-{}", i.dose_morning, i.dose_noon, i.dose_night), days: i.days, instructions: i.instructions, qty: qty_for(dose, i.days), medicine });
+            list.push(RxItem {
+                id: i.id,
+                written_as: i.written_as,
+                dose: format!("{}-{}-{}", i.dose_morning, i.dose_noon, i.dose_night),
+                days: i.days,
+                instructions: i.instructions,
+                qty: qty_for(dose, i.days),
+                medicine,
+            });
         }
-        out.push(RxCard { id: r.id, visit_id: r.visit_id, patient_id: r.patient_id, patient_name: r.patient_name, age: r.age, mrn: r.mrn, token: r.token, flags: r.flags, doctor_name: r.doctor_name, created_at: r.created_at, items: list });
+        out.push(RxCard {
+            id: r.id,
+            visit_id: r.visit_id,
+            patient_id: r.patient_id,
+            patient_name: r.patient_name,
+            age: r.age,
+            mrn: r.mrn,
+            token: r.token,
+            flags: r.flags,
+            doctor_name: r.doctor_name,
+            created_at: r.created_at,
+            items: list,
+        });
     }
     Ok(out)
 }
@@ -163,12 +183,20 @@ pub async fn sell(tx: &mut Tx, s: &Sale, user_id: &str, is_admin: bool, max_disc
     let mut lines = Vec::new();
     let mut moves = Vec::new();
     for l in &s.lines {
-        let m: Option<(String, i64, i64, String)> = sqlx::query_as(&tx.sql("SELECT name, mrp_per_unit, gst_pct, schedule FROM medicines WHERE id = ? AND active = 1")).bind(&l.medicine_id).fetch_optional(&mut *tx.tx).await?;
+        let m: Option<(String, i64, i64, String)> =
+            sqlx::query_as(&tx.sql("SELECT name, mrp_per_unit, gst_pct, schedule FROM medicines WHERE id = ? AND active = 1"))
+                .bind(&l.medicine_id)
+                .fetch_optional(&mut *tx.tx)
+                .await?;
         let (name, mrp, gst, schedule) = m.ok_or_else(|| StoreError::Invalid("Unknown medicine".into()))?;
         if matches!(schedule.as_str(), "h" | "h1" | "x") && s.prescription_id.is_none() {
             return Err(StoreError::Invalid(format!("{name} needs a prescription (Schedule {})", schedule.to_uppercase())));
         }
-        let batches: Vec<(String, String, String, i64)> = sqlx::query_as(&tx.sql("SELECT id, batch_no, expiry, on_hand FROM batches WHERE medicine_id = ? AND on_hand > 0 AND deleted_at IS NULL")).bind(&l.medicine_id).fetch_all(&mut *tx.tx).await?;
+        let batches: Vec<(String, String, String, i64)> =
+            sqlx::query_as(&tx.sql("SELECT id, batch_no, expiry, on_hand FROM batches WHERE medicine_id = ? AND on_hand > 0 AND deleted_at IS NULL"))
+                .bind(&l.medicine_id)
+                .fetch_all(&mut *tx.tx)
+                .await?;
         let batches: Vec<Batch> = batches.into_iter().map(|(id, batch_no, expiry, on_hand)| Batch { id, batch_no, expiry, on_hand }).collect();
         let picks = fefo(&batches, l.qty, &day).map_err(|e| StoreError::Conflict(format!("{name}: {e}")))?;
         for p in picks {
@@ -206,7 +234,19 @@ pub async fn sell(tx: &mut Tx, s: &Sale, user_id: &str, is_admin: bool, max_disc
         }
         tx.log("prescriptions", rx, "update", &json!({"status": "dispensed", "bill_id": bill_id})).await?;
     }
-    let mut out = BillOut { bill_id: bill_id.clone(), bill_no, total: t.total.0, gst: t.gst.0, discount: t.discount.0, round_off: t.round_off.0, paid: 0, balance: t.total.0, receipt_no: None, change: None, billed_to: None };
+    let mut out = BillOut {
+        bill_id: bill_id.clone(),
+        bill_no,
+        total: t.total.0,
+        gst: t.gst.0,
+        discount: t.discount.0,
+        round_off: t.round_off.0,
+        paid: 0,
+        balance: t.total.0,
+        receipt_no: None,
+        change: None,
+        billed_to: None,
+    };
     if let Some(p) = &s.payment {
         let paid = billing::pay(tx, s.patient_id.as_deref(), std::slice::from_ref(&bill_id), false, p, user_id, "pharmacy").await?;
         out.paid = paid.amount;

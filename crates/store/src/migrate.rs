@@ -13,7 +13,8 @@ pub(crate) const TENANT: &[(&str, &str)] = &[
 pub(crate) async fn run(db: &Db, set: &[(&str, &str)]) -> Result<()> {
     sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)").execute(db.pool()).await?;
     for (version, sql) in set {
-        let done: Option<String> = sqlx::query_scalar(&db.sql("SELECT version FROM schema_migrations WHERE version = ?")).bind(*version).fetch_optional(db.pool()).await?;
+        let done: Option<String> =
+            sqlx::query_scalar(&db.sql("SELECT version FROM schema_migrations WHERE version = ?")).bind(*version).fetch_optional(db.pool()).await?;
         if done.is_some() {
             continue;
         }

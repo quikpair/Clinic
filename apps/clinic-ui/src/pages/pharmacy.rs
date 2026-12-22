@@ -97,7 +97,12 @@ pub fn Pharmacy() -> impl IntoView {
 fn Sale(card: Option<RxCard>, on_sold: impl Fn(BillOut) + Clone + Send + Sync + 'static, on_back: impl Fn() + Send + Sync + 'static) -> impl IntoView {
     let lines = RwSignal::new(
         card.as_ref()
-            .map(|c| c.items.iter().map(|i| SaleLine { written_as: Some(format!("{} · {} × {} d", i.written_as, i.dose, i.days)), medicine: i.medicine.clone(), qty: i.qty }).collect::<Vec<_>>())
+            .map(|c| {
+                c.items
+                    .iter()
+                    .map(|i| SaleLine { written_as: Some(format!("{} · {} × {} d", i.written_as, i.dose, i.days)), medicine: i.medicine.clone(), qty: i.qty })
+                    .collect::<Vec<_>>()
+            })
             .unwrap_or_default(),
     );
     let search = RwSignal::new(String::new());
@@ -130,7 +135,15 @@ fn Sale(card: Option<RxCard>, on_sold: impl Fn(BillOut) + Clone + Send + Sync + 
         let ls: Vec<Line> = lines
             .get()
             .into_iter()
-            .filter_map(|l| l.medicine.filter(|_| l.qty > 0).map(|m| Line { name: m.name, unit_price: Paise(m.mrp_per_unit), qty: l.qty, gst_pct: m.gst_pct, price_includes_gst: true }))
+            .filter_map(|l| {
+                l.medicine.filter(|_| l.qty > 0).map(|m| Line {
+                    name: m.name,
+                    unit_price: Paise(m.mrp_per_unit),
+                    qty: l.qty,
+                    gst_pct: m.gst_pct,
+                    price_includes_gst: true,
+                })
+            })
             .collect();
         if ls.is_empty() { None } else { totals(&ls, discount.get().trim().parse().unwrap_or(0)).ok() }
     });

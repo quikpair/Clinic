@@ -74,7 +74,13 @@ impl WhatsApp {
     }
 
     pub fn session(&self) -> Session {
-        Session { driver: self.cfg.driver, app_id: self.cfg.app_id.clone(), config_id: self.cfg.embedded_signup_config_id.clone(), graph_version: self.cfg.graph_version.clone(), ready: self.cfg.ready() }
+        Session {
+            driver: self.cfg.driver,
+            app_id: self.cfg.app_id.clone(),
+            config_id: self.cfg.embedded_signup_config_id.clone(),
+            graph_version: self.cfg.graph_version.clone(),
+            ready: self.cfg.ready(),
+        }
     }
 
     // ------------------------------------------------------------------ connect
@@ -96,7 +102,8 @@ impl WhatsApp {
             Some(p) => p.to_owned(),
             None => {
                 let list = self.graph.phone_numbers(&token, &c.waba_id).await?;
-                rules::pick_number(&list, c.coexistence).map_err(|n| WaError::Invalid(format!("Could not tell which number to connect ({n} found). Connect again and pick one number.")))?
+                rules::pick_number(&list, c.coexistence)
+                    .map_err(|n| WaError::Invalid(format!("Could not tell which number to connect ({n} found). Connect again and pick one number.")))?
             }
         };
         if self.tenants.wa_taken_elsewhere(&tenant.id, &pn, &c.waba_id).await? {
@@ -105,7 +112,11 @@ impl WhatsApp {
         self.graph.subscribe_app(&token, &c.waba_id, self.cfg.webhook_override_url.as_deref(), self.cfg.verify_token.as_deref()).await?;
         if !c.coexistence {
             // A new API number is registered with a two-step PIN. A coexistence number is owned by the phone app.
-            let pin = c.pin.clone().filter(|p| p.len() == 6 && p.chars().all(|ch| ch.is_ascii_digit())).unwrap_or_else(|| format!("{:06}", rand::random::<u32>() % 1_000_000));
+            let pin = c
+                .pin
+                .clone()
+                .filter(|p| p.len() == 6 && p.chars().all(|ch| ch.is_ascii_digit()))
+                .unwrap_or_else(|| format!("{:06}", rand::random::<u32>() % 1_000_000));
             self.graph.register_number(&token, &pn, &pin).await?;
         }
         let details = self.graph.phone_number(&token, &pn).await?;
@@ -129,7 +140,13 @@ impl WhatsApp {
         .await?;
         if c.coexistence {
             for t in COEXISTENCE_SYNCS {
-                outbox::enqueue(&mut tx, "whatsapp.coexistence_sync", &format!("wa.coexistence_sync:{number_id}:{t}"), &json!({"number_id": number_id, "sync_type": t})).await?;
+                outbox::enqueue(
+                    &mut tx,
+                    "whatsapp.coexistence_sync",
+                    &format!("wa.coexistence_sync:{number_id}:{t}"),
+                    &json!({"number_id": number_id, "sync_type": t}),
+                )
+                .await?;
             }
         }
         tx.commit().await?;
@@ -205,7 +222,9 @@ impl WhatsApp {
             return Ok(());
         }
         match ev {
-            Event::Message { wamid, from, profile_name, ts, content, raw, .. } => self.on_message(db, &number, &wamid, &from, profile_name, ts, &content, &raw).await,
+            Event::Message { wamid, from, profile_name, ts, content, raw, .. } => {
+                self.on_message(db, &number, &wamid, &from, profile_name, ts, &content, &raw).await
+            }
             Event::Status { wamid, status, error, .. } => Ok(wa::set_status(db, &wamid, &status, error.as_deref()).await?),
             Event::Echo { wamid, to, ts, content, raw, .. } => self.on_echo(db, &number, &wamid, &to, ts, &content, &raw).await,
             Event::History { progress, chunk, .. } => self.on_history(db, &number, progress, &chunk).await,
@@ -220,11 +239,36 @@ impl WhatsApp {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn on_message(&self, db: &Db, number: &Number, wamid: &str, from: &str, profile_name: Option<String>, ts: i64, content: &Content, raw: &Value) -> Result<()> {
+    async fn on_message(
+        &self,
+        db: &Db,
+        number: &Number,
+        wamid: &str,
+        from: &str,
+        profile_name: Option<String>,
+        ts: i64,
+        content: &Content,
+        raw: &Value,
+    ) -> Result<()> {
         let conv = wa::conversation(db, &number.id, from, "bot").await?;
         let at = if ts > 0 { ts } else { now_ms() };
         let mut tx = db.begin().await?;
-        let stored = wa::insert_message(&mut tx, &NewMessage { conversation_id: &conv.id, direction: "in", source: "patient", wamid: Some(wamid), kind: &content.kind, body: content.text.as_deref(), payload: raw, status: "received", sent_by: None, at }).await?;
+        let stored = wa::insert_message(
+            &mut tx,
+            &NewMessage {
+                conversation_id: &conv.id,
+                direction: "in",
+                source: "patient",
+                wamid: Some(wamid),
+                kind: &content.kind,
+                body: content.text.as_deref(),
+                payload: raw,
+                status: "received",
+                sent_by: None,
+                at,
+            },
+        )
+        .await?;
         if stored.is_none() {
             return Ok(()); // already handled
         }
@@ -245,7 +289,19 @@ impl WhatsApp {
         .await?;
         let state = if reopened { "bot".to_owned() } else { conv.state.clone() };
         if state == "human" {
-            notifications::notify(&mut tx, New { user_id: conv.assigned_to.as_deref(), role: conv.assigned_to.is_none().then_some("reception"), kind: "whatsapp.message", title: format!("WhatsApp: {}", profile_name.or(conv.contact_name.clone()).unwrap_or_else(|| from.to_owned())), body: content.text.clone().unwrap_or_default(), link: Some(format!("/whatsapp/{}", conv.id)), urgent: false }).await?;
+            notifications::notify(
+                &mut tx,
+                New {
+                    user_id: conv.assigned_to.as_deref(),
+                    role: conv.assigned_to.is_none().then_some("reception"),
+                    kind: "whatsapp.message",
+                    title: format!("WhatsApp: {}", profile_name.or(conv.contact_name.clone()).unwrap_or_else(|| from.to_owned())),
+                    body: content.text.clone().unwrap_or_default(),
+                    link: Some(format!("/whatsapp/{}", conv.id)),
+                    urgent: false,
+                },
+            )
+            .await?;
         }
         tx.commit().await?;
         if state == "bot" && number.bot_scope != "off" && rules::bot_may_answer(conv.bot_paused_until, now_ms()) {
@@ -273,7 +329,19 @@ impl WhatsApp {
             }
             let mut tx = db.begin().await?;
             wa::update_conversation(&mut tx, conv_id, &ConvUpdate { state: Some("human".into()), ..Default::default() }).await?;
-            notifications::notify(&mut tx, New { user_id: None, role: Some("reception"), kind: "whatsapp.handover", title: "WhatsApp chat needs a reply".into(), body: content.text.clone().unwrap_or_default(), link: Some(format!("/whatsapp/{conv_id}")), urgent: false }).await?;
+            notifications::notify(
+                &mut tx,
+                New {
+                    user_id: None,
+                    role: Some("reception"),
+                    kind: "whatsapp.handover",
+                    title: "WhatsApp chat needs a reply".into(),
+                    body: content.text.clone().unwrap_or_default(),
+                    link: Some(format!("/whatsapp/{conv_id}")),
+                    urgent: false,
+                },
+            )
+            .await?;
             tx.commit().await?;
             return Ok(());
         }
@@ -297,13 +365,33 @@ impl WhatsApp {
         let conv = wa::conversation(db, &number.id, to, "bot").await?;
         let at = if ts > 0 { ts } else { now_ms() };
         let mut tx = db.begin().await?;
-        let stored = wa::insert_message(&mut tx, &NewMessage { conversation_id: &conv.id, direction: "out", source: "business_app", wamid: Some(wamid), kind: &content.kind, body: content.text.as_deref(), payload: raw, status: "sent", sent_by: None, at }).await?;
+        let stored = wa::insert_message(
+            &mut tx,
+            &NewMessage {
+                conversation_id: &conv.id,
+                direction: "out",
+                source: "business_app",
+                wamid: Some(wamid),
+                kind: &content.kind,
+                body: content.text.as_deref(),
+                payload: raw,
+                status: "sent",
+                sent_by: None,
+                at,
+            },
+        )
+        .await?;
         if stored.is_none() {
             return Ok(());
         }
         // Staff answered from the phone: the bot keeps quiet in this chat for a while; "#bot" hands it back.
         let pause = rules::bot_pause_after_echo(content.text.as_deref(), now_ms(), self.cfg.coexistence_pause_hours);
-        wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { bot_paused_until: Some(pause), last_message_at: Some(at), preview: content.text.clone(), unread: Some(0), ..Default::default() }).await?;
+        wa::update_conversation(
+            &mut tx,
+            &conv.id,
+            &ConvUpdate { bot_paused_until: Some(pause), last_message_at: Some(at), preview: content.text.clone(), unread: Some(0), ..Default::default() },
+        )
+        .await?;
         tx.commit().await?;
         wa::stamp_number(db, &number.id, "last_app_echo_at").await?;
         Ok(())
@@ -322,7 +410,22 @@ impl WhatsApp {
             let (mut latest, mut latest_in, mut preview) = (None::<i64>, None::<i64>, None::<String>);
             for m in list {
                 let raw = json!({"id": m.wamid, "type": m.content.kind, "text": m.content.text});
-                let stored = wa::insert_message(&mut tx, &NewMessage { conversation_id: &conv.id, direction: if m.inbound { "in" } else { "out" }, source: "history", wamid: Some(&m.wamid), kind: &m.content.kind, body: m.content.text.as_deref(), payload: &raw, status: if m.inbound { "received" } else { "sent" }, sent_by: None, at: m.ts }).await?;
+                let stored = wa::insert_message(
+                    &mut tx,
+                    &NewMessage {
+                        conversation_id: &conv.id,
+                        direction: if m.inbound { "in" } else { "out" },
+                        source: "history",
+                        wamid: Some(&m.wamid),
+                        kind: &m.content.kind,
+                        body: m.content.text.as_deref(),
+                        payload: &raw,
+                        status: if m.inbound { "received" } else { "sent" },
+                        sent_by: None,
+                        at: m.ts,
+                    },
+                )
+                .await?;
                 if stored.is_none() {
                     continue;
                 }
@@ -335,7 +438,8 @@ impl WhatsApp {
                 }
             }
             if latest.is_some() {
-                wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { last_message_at: latest, last_inbound_at: latest_in, preview, ..Default::default() }).await?;
+                wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { last_message_at: latest, last_inbound_at: latest_in, preview, ..Default::default() })
+                    .await?;
             }
             tx.commit().await?;
         }
@@ -374,7 +478,12 @@ impl WhatsApp {
             return Err(WaError::Invalid("state must be bot, human or closed".into()));
         }
         let mut tx = db.begin().await?;
-        wa::update_conversation(&mut tx, conversation_id, &ConvUpdate { state: Some(state.into()), bot_paused_until: (state == "bot").then_some(None), ..Default::default() }).await?;
+        wa::update_conversation(
+            &mut tx,
+            conversation_id,
+            &ConvUpdate { state: Some(state.into()), bot_paused_until: (state == "bot").then_some(None), ..Default::default() },
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -386,12 +495,37 @@ impl WhatsApp {
 
     /// Save an outgoing message as queued and hand it to the outbox, in one transaction.
     #[allow(clippy::too_many_arguments)]
-    async fn queue(&self, db: &Db, number: &Number, conv_id: &str, to: &str, kind: &str, preview: Option<&str>, body: &Value, source: &str, user: Option<&str>) -> Result<()> {
+    async fn queue(
+        &self,
+        db: &Db,
+        number: &Number,
+        conv_id: &str,
+        to: &str,
+        kind: &str,
+        preview: Option<&str>,
+        body: &Value,
+        source: &str,
+        user: Option<&str>,
+    ) -> Result<()> {
         let mut tx = db.begin().await?;
         let at = now_ms();
-        let id = wa::insert_message(&mut tx, &NewMessage { conversation_id: conv_id, direction: "out", source, wamid: None, kind, body: preview, payload: body, status: "queued", sent_by: user, at })
-            .await?
-            .ok_or_else(|| WaError::Conflict("message already stored".into()))?;
+        let id = wa::insert_message(
+            &mut tx,
+            &NewMessage {
+                conversation_id: conv_id,
+                direction: "out",
+                source,
+                wamid: None,
+                kind,
+                body: preview,
+                payload: body,
+                status: "queued",
+                sent_by: user,
+                at,
+            },
+        )
+        .await?
+        .ok_or_else(|| WaError::Conflict("message already stored".into()))?;
         wa::update_conversation(&mut tx, conv_id, &ConvUpdate { last_message_at: Some(at), preview: preview.map(str::to_owned), ..Default::default() }).await?;
         outbox::enqueue(&mut tx, "whatsapp.send", &format!("wa.send:{id}"), &json!({"message_id": id, "number_id": number.id, "to": to, "body": body})).await?;
         tx.commit().await?;
@@ -461,8 +595,24 @@ impl WhatsApp {
         let wamid = self.graph.send(&token, &number.phone_number_id, to, &body).await?;
         let mut tx = db.begin().await?;
         let preview = format!("Template: {name}");
-        wa::insert_message(&mut tx, &NewMessage { conversation_id: &conv.id, direction: "out", source: "bot", wamid: Some(&wamid), kind: "template", body: Some(&preview), payload: &body, status: "sent", sent_by: None, at: now_ms() }).await?;
-        wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { last_message_at: Some(now_ms()), preview: Some(preview.clone()), ..Default::default() }).await?;
+        wa::insert_message(
+            &mut tx,
+            &NewMessage {
+                conversation_id: &conv.id,
+                direction: "out",
+                source: "bot",
+                wamid: Some(&wamid),
+                kind: "template",
+                body: Some(&preview),
+                payload: &body,
+                status: "sent",
+                sent_by: None,
+                at: now_ms(),
+            },
+        )
+        .await?;
+        wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { last_message_at: Some(now_ms()), preview: Some(preview.clone()), ..Default::default() })
+            .await?;
         tx.commit().await?;
         Ok(())
     }

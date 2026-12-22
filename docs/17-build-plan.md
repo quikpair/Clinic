@@ -9,52 +9,95 @@ Yes. The same code ships as:
 
 | Target | How |
 |---|---|
-| Windows, macOS, Linux desktop | `apps/clinic` (Tauri 2) wrapping `apps/clinic-ui` (Leptos → WebAssembly) |
-| Android, iOS | the same Tauri 2 project (`tauri android build`, `tauri ios build`) |
-| Browser / PWA | `apps/clinic-ui` built with Trunk, served by the server |
+| Windows, macOS, Linux desktop | `apps/clinic/src-tauri` (Tauri 2) showing `apps/clinic-ui` (Leptos → WebAssembly) |
+| Android, iOS | the same Tauri 2 project (`cargo tauri android build`, `cargo tauri ios build`) |
+| Browser / PWA | `apps/clinic-ui` built with Trunk, served by the server (`--ui dist`) |
 | Cloud server | `apps/server` (Axum) on Postgres, one database per tenant |
-| Clinic hub (offline) | the same API inside the desktop app, on SQLite, reachable over the LAN |
+| Clinic hub (offline) | the same server inside the desktop app, on SQLite, optionally reachable over the LAN |
 
-Online, offline and hybrid come from the store working on **both Postgres and SQLite with the same queries**
-(sea-query), UUIDv7 ids made on any device, and the change log that sync replays (doc 03).
+Online, offline and hybrid come from the store running the **same SQL on Postgres and SQLite** (sqlx `Any`, portable
+SQL, no triggers), UUIDv7 ids made on any device, and the change log that sync will replay (doc 03).
 
 ## Workspace
 
 ```
 crates/domain    rules with no I/O: money, ids, HLC, numbering, billing totals, pharmacy FEFO,
                  visit states, roles, WhatsApp webhook parsing + signature + coexistence rules
-crates/store     database: one pool (Postgres or SQLite), migrations, repositories, change log, outbox
-crates/notify    WhatsApp: Meta Graph client, fake client, onboarding, coexistence, outbox worker
+crates/store     database: Postgres or SQLite pool, migrations, repositories, change log, outbox, tenant directory
+crates/notify    WhatsApp: Meta Graph client (+ fake), Embedded Signup, coexistence, inbox and outbox workers
 crates/api       Axum routes shared by the cloud server and the clinic hub
-crates/ui-kit    Leptos components + design tokens (same tokens as the mock-ups)
-apps/server      cloud / hub binary
-apps/clinic-ui   Leptos app: login, reception, billing counter, pharmacy counter, WhatsApp settings + inbox
-apps/clinic      Tauri 2 shell (desktop + mobile), can run the hub inside
+crates/ui-kit    Leptos building blocks + the mock-ups' look (desktop / tablet / phone by container width)
+apps/server      server library + binary (cloud, hub, --demo)
+apps/clinic-ui   Leptos staff app
+apps/clinic      Tauri 2 shell (desktop runs the hub inside; phones connect to a hub or the cloud)
 ```
 
 ## Slices, in order
 
+"Built" = in the repo, compiles, passes its tests. "Checked in a browser" = run against the demo server and used.
+Nothing here is used by a clinic yet.
+
 | # | Slice | State |
 |---|---|---|
-| 1 | Workspace, CI (fmt, clippy, tests, WASM check) | built |
-| 2 | Domain rules + unit tests | built |
-| 3 | Store: migrations for Postgres and SQLite, change log, outbox, tenant directory | built |
-| 4 | API: sign in, patients, check in + tokens, today's list with doctor filter | built |
-| 5 | Billing counter API: ready to bill, services, bill + pay, earlier dues, bill to account | built |
-| 6 | Pharmacy counter API: prescriptions queue, FEFO batches, sale | built |
-| 7 | WhatsApp: Embedded Signup + coexistence, webhooks, inbox, sending, outbox worker (doc 16) | built |
-| 8 | Leptos UI: shell with desktop / tablet / phone layouts, the screens above | built |
-| 9 | Tauri shell for desktop and mobile | built (installers on release tags) |
+| 1 | Workspace, CI (fmt, clippy, tests, WASM check) | built; all checks pass locally, the first GitHub run is still to be watched |
+| 2 | Domain rules + unit tests | built (19 tests) |
+| 3 | Store: migrations, change log, outbox, tenant directory, sealed secrets | built; tests run on **SQLite only** — the Postgres path compiles but no test runs it yet |
+| 4 | API: sign in, patients, check in + tokens, today's list with doctor filter, notifications | built; called over HTTP against the demo |
+| 5 | Billing counter: ready to bill, services, bill + pay, earlier dues, bill to insurance / company | built; checked in a browser |
+| 6 | Pharmacy counter: prescriptions queue, typed medicines, FEFO batches, schedule H rule, sale | built; checked in a browser (phone layout) |
+| 7 | WhatsApp: Embedded Signup + coexistence, signed webhooks, inbox, bot hand-over, phone-app echoes, history, sending (doc 16) | built; end-to-end tests against a fake Meta; connect checked in a browser with the fake driver; **not yet tried against real Meta** |
+| 8 | Leptos UI: shell, sign-in, Today, Check in, billing, pharmacy, WhatsApp | built; desktop / tablet / phone checked in a browser |
+| 9 | Tauri shell for desktop and mobile, release workflow | written; **not compiled yet** (first build runs on a release tag; this Mac lacked disk space) |
 | 10 | Sync push/pull between hub and cloud, LAN discovery | next |
-| 11 | Booking engine, doctor EMR, lab, radiology, HRM, expenses, storage router, backups | after |
+| 11 | Port of the rest of today's app (below) | after |
 
-"Built" means code in the repo that compiles and passes its tests in CI; it is not yet used by a clinic.
+## Port of the whole current app
+
+`docs/research-existing-app.md` lists every feature area (33), route (542 under `/api/v1`) and table of today's
+Laravel app. Its database is **FHIR-aligned relational**, not a FHIR store: ordinary tables are the source of truth,
+column names and statuses follow FHIR R4 where it fits (Encounter, Observation, Condition, AllergyIntolerance,
+ServiceRequest, DiagnosticReport, MedicationRequest…), and FHIR JSON is produced by read-only mappers. Pharmacy ERP,
+billing, queues and WhatsApp are plain relational.
+
+The Rust rewrite keeps that model:
+
+- **Same tables, columns, statuses and FHIR mappings** as today's app, so data can move over and the FHIR / ABDM
+  output stays the same. The first tables written here (`visits`, `visit_charges`, `bills`, `bill_lines`, `batches`…)
+  were a simpler draft and will be renamed and widened to match (`encounters`, `queue_tokens`, `invoices`,
+  `invoice_items`, `payments`, `payment_allocations`, `medicines`, stock batches, `prescriptions`,
+  `prescription_items`, `observations`, `conditions`, `allergies`, `clinical_orders`, `lab_*`, `scan_*`…).
+- **Kept from this plan, because offline needs them:** UUIDv7 ids (today: ULID — both sort by time; ULIDs are kept as
+  they are on import), the sync columns (`version`, `updated_at` HLC, `updated_by_device`, `deleted_at`), one
+  database per tenant (today: one shared database with `organization_id`), number series by node (MRN, tokens, bills),
+  no database triggers (today's append-only logs use MySQL triggers; here the service layer enforces it).
+- Money stays in integer paise (today: `DECIMAL(12,2)`); converted on import.
+
+Order of the port, each with its screens from the agreed mock-ups:
+
+1. Organization, clinics, departments, rooms, users, roles and permissions, subscription and module gates.
+2. Patients (contacts, relationships, documents, merge), practitioners and schedules.
+3. Appointments and booking (slot / token, availability, waitlist, booking requests, public booking + OTP).
+4. Reception, encounters, queues and tokens, TV display, kiosk.
+5. Nurse vitals (Observations, LOINC / UCUM), doctor consultation (notes, diagnoses, allergies, prescriptions, orders,
+   referrals, certificates, follow-ups).
+6. Laboratory, radiology.
+7. Pharmacy ERP (purchasing, GRN, returns, transfers, central warehouse); billing (refunds, cash shifts, expenses,
+   credit accounts, packages, fee shares, payouts, online payments).
+8. WhatsApp parts not yet ported (template sync, WhatsApp Flows booking forms, booking bot, feedback), patient portal,
+   notifications and push.
+9. FHIR R4 API (same mappers), ABDM, AI connectors, analytics and reports, imports / exports, storage and backups,
+   super admin.
 
 ## Running it
 
 ```bash
-cargo run -p clinicflow-server -- --demo          # SQLite in ./data, demo tenant + logins, http://localhost:7420
-DATABASE_URL=postgres://… cargo run -p clinicflow-server
+cargo run -p clinicflow-server -- --demo        # SQLite in ./data, demo clinic, API on http://127.0.0.1:7420
+cd apps/clinic-ui && trunk serve                 # web app on http://localhost:8080 (sends /api to :7420)
+CONTROL_DATABASE_URL=postgres://… CLINICFLOW_SEAL_KEY=… cargo run -p clinicflow-server   # cloud
 ```
 
-Demo logins (local only): `reception@demo` / `demo1234`, `pharmacy@demo` / `demo1234`, `admin@demo` / `demo1234`.
+Demo sign-in (local only): clinic account `demo`; `reception@demo`, `pharmacy@demo` or `admin@demo`; password
+`demo1234`.
+
+WhatsApp: set `WHATSAPP_DRIVER=meta` and the same `WHATSAPP_*` values as today's app (app id, app secret, verify token,
+Embedded Signup configuration id). Without them the server uses a stand-in for Meta and says so on the WhatsApp page.

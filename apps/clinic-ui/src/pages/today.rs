@@ -142,7 +142,12 @@ fn CheckIn(doctors: RwSignal<Vec<Doctor>>, on_done: impl Fn() + Clone + Send + S
                 }
             };
             let res = match patient {
-                Ok(p) => api::post::<serde_json::Value>("/visits", json!({"patient_id": p.id, "doctor_id": doctor.get_untracked(), "pay_first": pay_first.get_untracked()})).await.map(|_| ()),
+                Ok(p) => api::post::<serde_json::Value>(
+                    "/visits",
+                    json!({"patient_id": p.id, "doctor_id": doctor.get_untracked(), "pay_first": pay_first.get_untracked()}),
+                )
+                .await
+                .map(|_| ()),
                 Err(e) => Err(e),
             };
             busy.set(false);

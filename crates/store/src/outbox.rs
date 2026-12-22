@@ -33,14 +33,19 @@ pub async fn enqueue(tx: &mut Tx, kind: &str, dedupe_key: &str, payload: &Value)
 /// Take up to `limit` due jobs. Each job is claimed by one worker only (conditional update).
 pub async fn claim(db: &Db, limit: i64) -> Result<Vec<Job>> {
     let now = now_ms();
-    let rows: Vec<Job> = sqlx::query_as(&db.sql("SELECT id, kind, dedupe_key, payload, attempts FROM outbox WHERE status IN ('pending', 'retry') AND run_at <= ? ORDER BY run_at LIMIT ?"))
-        .bind(now)
-        .bind(limit)
-        .fetch_all(db.pool())
-        .await?;
+    let rows: Vec<Job> = sqlx::query_as(
+        &db.sql("SELECT id, kind, dedupe_key, payload, attempts FROM outbox WHERE status IN ('pending', 'retry') AND run_at <= ? ORDER BY run_at LIMIT ?"),
+    )
+    .bind(now)
+    .bind(limit)
+    .fetch_all(db.pool())
+    .await?;
     let mut out = Vec::new();
     for j in rows {
-        let r = sqlx::query(&db.sql("UPDATE outbox SET status = 'running', attempts = attempts + 1 WHERE id = ? AND status IN ('pending', 'retry')")).bind(&j.id).execute(db.pool()).await?;
+        let r = sqlx::query(&db.sql("UPDATE outbox SET status = 'running', attempts = attempts + 1 WHERE id = ? AND status IN ('pending', 'retry')"))
+            .bind(&j.id)
+            .execute(db.pool())
+            .await?;
         if r.rows_affected() == 1 {
             out.push(Job { attempts: j.attempts + 1, ..j });
         }
@@ -70,6 +75,9 @@ pub async fn fail(db: &Db, job: &Job, error: &str, permanent: bool) -> Result<()
 
 /// Jobs left `running` by a crashed worker go back to the queue.
 pub async fn recover_stuck(db: &Db, older_than_ms: i64) -> Result<u64> {
-    let r = sqlx::query(&db.sql("UPDATE outbox SET status = 'retry' WHERE status = 'running' AND run_at < ?")).bind(now_ms() - older_than_ms).execute(db.pool()).await?;
+    let r = sqlx::query(&db.sql("UPDATE outbox SET status = 'retry' WHERE status = 'running' AND run_at < ?"))
+        .bind(now_ms() - older_than_ms)
+        .execute(db.pool())
+        .await?;
     Ok(r.rows_affected())
 }

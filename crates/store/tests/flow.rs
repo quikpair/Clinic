@@ -122,7 +122,10 @@ async fn reception_bills_with_earlier_due() {
     assert!(billing::counter_bill(&mut tx, &no_ref, "user", false, 20).await.is_err(), "UPI needs a reference");
     drop(tx);
     let mut tx = db.begin().await.unwrap();
-    let with_ref = billing::CounterBill { payment: Some(billing::PaymentIn { method: Method::Upi, amount: None, tendered: None, reference: Some("UTR123".into()) }), ..no_ref };
+    let with_ref = billing::CounterBill {
+        payment: Some(billing::PaymentIn { method: Method::Upi, amount: None, tendered: None, reference: Some("UTR123".into()) }),
+        ..no_ref
+    };
     billing::counter_bill(&mut tx, &with_ref, "user", false, 20).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(visits::get(&db, &lak.visit_id).await.unwrap().status, "waiting");
@@ -142,9 +145,16 @@ async fn pharmacy_sells_from_prescription() {
 
     // The pharmacist gives Paracetamol 650 for the typed Dolo 650.
     let dolo = pharmacy::search(&db, "paracetamol", 5).await.unwrap().remove(0);
-    let mut lines: Vec<pharmacy::SaleLine> = card.items.iter().filter_map(|i| i.medicine.as_ref().map(|m| pharmacy::SaleLine { medicine_id: m.id.clone(), qty: i.qty })).collect();
+    let mut lines: Vec<pharmacy::SaleLine> =
+        card.items.iter().filter_map(|i| i.medicine.as_ref().map(|m| pharmacy::SaleLine { medicine_id: m.id.clone(), qty: i.qty })).collect();
     lines.push(pharmacy::SaleLine { medicine_id: dolo.id.clone(), qty: 10 });
-    let sale = pharmacy::Sale { patient_id: Some(card.patient_id.clone()), prescription_id: Some(card.id.clone()), lines, discount_pct: 0, payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: Some(50_000), reference: None }) };
+    let sale = pharmacy::Sale {
+        patient_id: Some(card.patient_id.clone()),
+        prescription_id: Some(card.id.clone()),
+        lines,
+        discount_pct: 0,
+        payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: Some(50_000), reference: None }),
+    };
     let mut tx = db.begin().await.unwrap();
     let out = pharmacy::sell(&mut tx, &sale, "user", false, 20).await.unwrap();
     tx.commit().await.unwrap();
@@ -161,12 +171,24 @@ async fn pharmacy_sells_from_prescription() {
     assert!(pharmacy::sell(&mut tx, &sale, "user", false, 20).await.is_err());
     drop(tx);
     let mut tx = db.begin().await.unwrap();
-    let no_rx = pharmacy::Sale { patient_id: None, prescription_id: None, lines: vec![pharmacy::SaleLine { medicine_id: telmi.id.clone(), qty: 10 }], discount_pct: 0, payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }) };
+    let no_rx = pharmacy::Sale {
+        patient_id: None,
+        prescription_id: None,
+        lines: vec![pharmacy::SaleLine { medicine_id: telmi.id.clone(), qty: 10 }],
+        discount_pct: 0,
+        payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
+    };
     assert!(pharmacy::sell(&mut tx, &no_rx, "user", false, 20).await.is_err());
     drop(tx);
     // More than in stock is refused.
     let mut tx = db.begin().await.unwrap();
-    let too_many = pharmacy::Sale { patient_id: None, prescription_id: None, lines: vec![pharmacy::SaleLine { medicine_id: dolo.id.clone(), qty: 10_000 }], discount_pct: 0, payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }) };
+    let too_many = pharmacy::Sale {
+        patient_id: None,
+        prescription_id: None,
+        lines: vec![pharmacy::SaleLine { medicine_id: dolo.id.clone(), qty: 10_000 }],
+        discount_pct: 0,
+        payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
+    };
     assert!(pharmacy::sell(&mut tx, &too_many, "user", false, 20).await.is_err());
 }
 
@@ -179,7 +201,23 @@ async fn whatsapp_messages_store_once_and_tenants_route() {
     let payload = serde_json::json!({});
     for _ in 0..2 {
         let mut tx = db.begin().await.unwrap();
-        let _ = whatsapp::insert_message(&mut tx, &whatsapp::NewMessage { conversation_id: &conv.id, direction: "in", source: "patient", wamid: Some("wamid.1"), kind: "text", body: Some("Hi"), payload: &payload, status: "received", sent_by: None, at: 1 }).await.unwrap();
+        let _ = whatsapp::insert_message(
+            &mut tx,
+            &whatsapp::NewMessage {
+                conversation_id: &conv.id,
+                direction: "in",
+                source: "patient",
+                wamid: Some("wamid.1"),
+                kind: "text",
+                body: Some("Hi"),
+                payload: &payload,
+                status: "received",
+                sent_by: None,
+                at: 1,
+            },
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
     }
     assert_eq!(whatsapp::messages(&db, &conv.id, 10).await.unwrap().len(), 1);

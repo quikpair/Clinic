@@ -1,0 +1,36 @@
+# Fast checks on every push and pull request (target: 2–3 minutes with a warm cache).
+# Installers and mobile builds run only on release tags (release.yml).
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets
+      - name: Tests (rules, SQLite store, WhatsApp against fake Meta)
+        run: cargo test --workspace
+      - name: Web app builds for the browser
+        run: cargo check -p clinicflow-clinic-ui --target wasm32-unknown-unknown

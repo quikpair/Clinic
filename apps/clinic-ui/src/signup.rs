@@ -109,7 +109,11 @@ pub async fn embedded_signup(app_id: &str, config_id: &str, version: &str, coexi
     let login: Function = Reflect::get(&fb, &"login".into()).map_err(|_| "Facebook did not load")?.unchecked_into();
     let promise = Promise::new(&mut |resolve: Function, _reject: Function| {
         let cb = Closure::once_into_js(move |response: JsValue| {
-            let code = Reflect::get(&response, &"authResponse".into()).ok().filter(|a| a.is_object()).and_then(|a| Reflect::get(&a, &"code".into()).ok()).unwrap_or(JsValue::NULL);
+            let code = Reflect::get(&response, &"authResponse".into())
+                .ok()
+                .filter(|a| a.is_object())
+                .and_then(|a| Reflect::get(&a, &"code".into()).ok())
+                .unwrap_or(JsValue::NULL);
             let _ = resolve.call1(&JsValue::NULL, &code);
         });
         let _ = login.call2(&fb, &cb, &js(&opts));

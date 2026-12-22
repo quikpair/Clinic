@@ -65,6 +65,9 @@ What is *not* identical everywhere, and why:
 | [12-pharmacy.md](12-pharmacy.md) | Pharmacy: purchase, batch stock, sale from prescription, GST |
 | [13-hrm.md](13-hrm.md) | HRM: staff, roster, attendance, leave, payroll |
 | [14-expenses.md](14-expenses.md) | Expenses, petty cash, profit per clinic |
+| [16-whatsapp-coexistence.md](16-whatsapp-coexistence.md) | WhatsApp connect (Embedded Signup, coexistence with the phone app), webhooks, inbox |
+| [17-build-plan.md](17-build-plan.md) | What is built, what is checked, and the order for porting today's whole app |
+| [research-existing-app.md](research-existing-app.md) | Today's app: every feature, route, table, FHIR mapping, number series and state machine |
 | [15-notifications.md](15-notifications.md) | Notifications: bell, pop-up, push, WhatsApp; who is told at each hand-over |
 | [mockups/patient.html](mockups/patient.html) | Patient page: tabs under the name, General tab, medicine search with free text, fixed action bar, history sheet, new patient |
 | [mockups/reception-billing.html](mockups/reception-billing.html) | Reception billing counter, same layout: patients ready to bill in the sidebar, bill, collect payment |

@@ -19,7 +19,9 @@ pub struct Service {
 }
 
 pub async fn services(db: &Db) -> Result<Vec<Service>> {
-    Ok(sqlx::query_as("SELECT id, name, category, price, gst_pct, doctor_share FROM services WHERE active = 1 AND deleted_at IS NULL ORDER BY category, name").fetch_all(db.pool()).await?)
+    Ok(sqlx::query_as("SELECT id, name, category, price, gst_pct, doctor_share FROM services WHERE active = 1 AND deleted_at IS NULL ORDER BY category, name")
+        .fetch_all(db.pool())
+        .await?)
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
@@ -32,7 +34,9 @@ pub struct CreditAccount {
 }
 
 pub async fn credit_accounts(db: &Db) -> Result<Vec<CreditAccount>> {
-    Ok(sqlx::query_as("SELECT id, name, kind, credit_days, credit_limit FROM credit_accounts WHERE deleted_at IS NULL ORDER BY name").fetch_all(db.pool()).await?)
+    Ok(sqlx::query_as("SELECT id, name, kind, credit_days, credit_limit FROM credit_accounts WHERE deleted_at IS NULL ORDER BY name")
+        .fetch_all(db.pool())
+        .await?)
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
@@ -168,7 +172,17 @@ pub struct BillOut {
     pub billed_to: Option<String>,
 }
 
-pub(crate) async fn insert_bill(tx: &mut Tx, source: &str, patient_id: Option<&str>, visit_id: Option<&str>, credit_account_id: Option<&str>, discount_pct: i64, lines: &[LineIn], user_id: &str) -> Result<(String, String, billing::Totals)> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn insert_bill(
+    tx: &mut Tx,
+    source: &str,
+    patient_id: Option<&str>,
+    visit_id: Option<&str>,
+    credit_account_id: Option<&str>,
+    discount_pct: i64,
+    lines: &[LineIn],
+    user_id: &str,
+) -> Result<(String, String, billing::Totals)> {
     let plain: Vec<Line> = lines.iter().map(|l| l.line.clone()).collect();
     let t = billing::totals(&plain, discount_pct).map_err(|e| StoreError::Invalid(e.to_string()))?;
     let day = today();
@@ -246,7 +260,15 @@ pub(crate) struct Paid {
 }
 
 /// Take one payment for `bill_ids` (and, when asked, the patient's earlier dues), oldest first.
-pub(crate) async fn pay(tx: &mut Tx, patient_id: Option<&str>, bill_ids: &[String], collect_dues: bool, p: &PaymentIn, user_id: &str, counter: &str) -> Result<Paid> {
+pub(crate) async fn pay(
+    tx: &mut Tx,
+    patient_id: Option<&str>,
+    bill_ids: &[String],
+    collect_dues: bool,
+    p: &PaymentIn,
+    user_id: &str,
+    counter: &str,
+) -> Result<Paid> {
     if p.method == Method::Credit {
         return Err(StoreError::Invalid("Use Bill to account for credit".into()));
     }
@@ -303,7 +325,8 @@ pub(crate) async fn pay(tx: &mut Tx, patient_id: Option<&str>, bill_ids: &[Strin
     tx.log("payments", &pay_id, "insert", &json!({"receipt_no": receipt_no, "method": p.method.as_str(), "amount": amount.0})).await?;
     for a in &allocations {
         let aid = clinicflow_domain::new_id();
-        let q = tx.sql("INSERT INTO payment_allocations (id, payment_id, bill_id, amount, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, 1, ?, ?)");
+        let q =
+            tx.sql("INSERT INTO payment_allocations (id, payment_id, bill_id, amount, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, 1, ?, ?)");
         let (hlc, dev) = (tx.hlc(), tx.device());
         sqlx::query(&q).bind(&aid).bind(&pay_id).bind(&a.bill_id).bind(a.amount.0).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
         let q = tx.sql("UPDATE bills SET paid = paid + ?, balance = balance - ?, status = CASE WHEN balance - ? <= 0 THEN 'paid' ELSE 'partially_paid' END, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
@@ -367,20 +390,45 @@ pub async fn counter_bill(tx: &mut Tx, b: &CounterBill, user_id: &str, is_admin:
         if b.visit_id.as_deref() != Some(visit.as_str()) {
             return Err(StoreError::Invalid("Charge is from another visit".into()));
         }
-        lines.push(LineIn { line: Line { name, unit_price: Paise(price), qty: c.qty, gst_pct: gst, price_includes_gst: false }, service_id: Some(sid), medicine_id: None, batch_id: None, doctor_id: doc });
+        lines.push(LineIn {
+            line: Line { name, unit_price: Paise(price), qty: c.qty, gst_pct: gst, price_includes_gst: false },
+            service_id: Some(sid),
+            medicine_id: None,
+            batch_id: None,
+            doctor_id: doc,
+        });
     }
     for e in &b.extra {
-        let row: Option<(String, i64, i64)> = sqlx::query_as(&tx.sql("SELECT name, price, gst_pct FROM services WHERE id = ? AND active = 1")).bind(&e.service_id).fetch_optional(&mut *tx.tx).await?;
+        let row: Option<(String, i64, i64)> = sqlx::query_as(&tx.sql("SELECT name, price, gst_pct FROM services WHERE id = ? AND active = 1"))
+            .bind(&e.service_id)
+            .fetch_optional(&mut *tx.tx)
+            .await?;
         let (name, price, gst) = row.ok_or_else(|| StoreError::Invalid("Unknown service".into()))?;
-        lines.push(LineIn { line: Line { name, unit_price: Paise(price), qty: e.qty, gst_pct: gst, price_includes_gst: false }, service_id: Some(e.service_id.clone()), medicine_id: None, batch_id: None, doctor_id: e.doctor_id.clone() });
+        lines.push(LineIn {
+            line: Line { name, unit_price: Paise(price), qty: e.qty, gst_pct: gst, price_includes_gst: false },
+            service_id: Some(e.service_id.clone()),
+            medicine_id: None,
+            batch_id: None,
+            doctor_id: e.doctor_id.clone(),
+        });
     }
     let account = match &b.credit_account_id {
-        Some(id) => Some(sqlx::query_as::<_, (String, i64)>(&tx.sql("SELECT name, credit_limit FROM credit_accounts WHERE id = ?")).bind(id).fetch_optional(&mut *tx.tx).await?.ok_or_else(|| StoreError::Invalid("Unknown account".into()))?),
+        Some(id) => Some(
+            sqlx::query_as::<_, (String, i64)>(&tx.sql("SELECT name, credit_limit FROM credit_accounts WHERE id = ?"))
+                .bind(id)
+                .fetch_optional(&mut *tx.tx)
+                .await?
+                .ok_or_else(|| StoreError::Invalid("Unknown account".into()))?,
+        ),
         None => None,
     };
-    let (bill_id, bill_no, t) = insert_bill(tx, "reception", Some(&b.patient_id), b.visit_id.as_deref(), b.credit_account_id.as_deref(), b.discount_pct, &lines, user_id).await?;
+    let (bill_id, bill_no, t) =
+        insert_bill(tx, "reception", Some(&b.patient_id), b.visit_id.as_deref(), b.credit_account_id.as_deref(), b.discount_pct, &lines, user_id).await?;
     if let (Some((name, limit)), Some(id)) = (&account, &b.credit_account_id) {
-        let open: i64 = sqlx::query_scalar(&tx.sql("SELECT CAST(COALESCE(SUM(balance), 0) AS BIGINT) FROM bills WHERE credit_account_id = ? AND balance > 0")).bind(id).fetch_one(&mut *tx.tx).await?;
+        let open: i64 = sqlx::query_scalar(&tx.sql("SELECT CAST(COALESCE(SUM(balance), 0) AS BIGINT) FROM bills WHERE credit_account_id = ? AND balance > 0"))
+            .bind(id)
+            .fetch_one(&mut *tx.tx)
+            .await?;
         if *limit > 0 && open > *limit && !is_admin {
             return Err(StoreError::Conflict(format!("{name} is over its credit limit ({}).", Paise(*limit))));
         }
@@ -391,7 +439,19 @@ pub async fn counter_bill(tx: &mut Tx, b: &CounterBill, user_id: &str, is_admin:
         sqlx::query(&q).bind(&bill_id).bind(c.qty).bind(hlc).bind(dev).bind(&c.id).execute(&mut *tx.tx).await?;
         tx.log("visit_charges", &c.id, "update", &json!({"billed_bill_id": bill_id})).await?;
     }
-    let mut out = BillOut { bill_id: bill_id.clone(), bill_no, total: t.total.0, gst: t.gst.0, discount: t.discount.0, round_off: t.round_off.0, paid: 0, balance: t.total.0, receipt_no: None, change: None, billed_to: account.map(|a| a.0) };
+    let mut out = BillOut {
+        bill_id: bill_id.clone(),
+        bill_no,
+        total: t.total.0,
+        gst: t.gst.0,
+        discount: t.discount.0,
+        round_off: t.round_off.0,
+        paid: 0,
+        balance: t.total.0,
+        receipt_no: None,
+        change: None,
+        billed_to: account.map(|a| a.0),
+    };
     if let (Some(p), None) = (&b.payment, &b.credit_account_id) {
         let paid = pay(tx, Some(&b.patient_id), std::slice::from_ref(&bill_id), b.collect_dues, p, user_id, "reception").await?;
         let bal: i64 = sqlx::query_scalar(&tx.sql("SELECT balance FROM bills WHERE id = ?")).bind(&bill_id).fetch_one(&mut *tx.tx).await?;
@@ -406,7 +466,19 @@ pub async fn counter_bill(tx: &mut Tx, b: &CounterBill, user_id: &str, is_admin:
         let status: Option<String> = sqlx::query_scalar(&tx.sql("SELECT status FROM visits WHERE id = ?")).bind(v).fetch_optional(&mut *tx.tx).await?;
         if status.as_deref() == Some(VisitStatus::AwaitingPayment.as_str()) && (out.balance == 0 || out.billed_to.is_some()) {
             super::visits::set_status(tx, v, VisitStatus::Waiting).await?;
-            notifications::notify(tx, New { user_id: None, role: Some("doctor"), kind: "queue.checked_in", title: "Patient checked in".into(), body: format!("Paid and waiting. Bill {}", out.bill_no), link: Some("/queue".into()), urgent: false }).await?;
+            notifications::notify(
+                tx,
+                New {
+                    user_id: None,
+                    role: Some("doctor"),
+                    kind: "queue.checked_in",
+                    title: "Patient checked in".into(),
+                    body: format!("Paid and waiting. Bill {}", out.bill_no),
+                    link: Some("/queue".into()),
+                    urgent: false,
+                },
+            )
+            .await?;
         }
     }
     Ok(out)
@@ -414,7 +486,8 @@ pub async fn counter_bill(tx: &mut Tx, b: &CounterBill, user_id: &str, is_admin:
 
 /// WhatsApp receipt (sent by the outbox worker when the tenant has a connected number).
 pub(crate) async fn queue_receipt(tx: &mut Tx, patient_id: &str, receipt_no: &str, amount: i64) -> Result<()> {
-    let row: Option<(String, Option<String>)> = sqlx::query_as(&tx.sql("SELECT name, phone FROM patients WHERE id = ?")).bind(patient_id).fetch_optional(&mut *tx.tx).await?;
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as(&tx.sql("SELECT name, phone FROM patients WHERE id = ?")).bind(patient_id).fetch_optional(&mut *tx.tx).await?;
     if let Some((name, Some(phone))) = row {
         outbox::enqueue(
             tx,

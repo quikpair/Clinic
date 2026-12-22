@@ -117,8 +117,8 @@ mod tests {
     fn formats_indian_grouping() {
         assert_eq!(Paise(0).to_string(), "₹0.00");
         assert_eq!(Paise(98_50).to_string(), "₹98.50");
-        assert_eq!(Paise(1_234_56).to_string(), "₹1,234.56");
-        assert_eq!(Paise(12_34_567_00).to_string(), "₹12,34,567.00");
+        assert_eq!(Paise(123_456).to_string(), "₹1,234.56");
+        assert_eq!(Paise(123_456_700).to_string(), "₹12,34,567.00");
         assert_eq!(Paise(-5_00).to_string(), "−₹5.00");
     }
 
