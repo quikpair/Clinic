@@ -55,14 +55,16 @@ shown masked after save.
 | Core (always on) | `core` | — | Users, roles, clinics, patients registry, settings, audit |
 | Booking | `booking` | core | Doctor schedules, slots, appointments, booking link, widget, Booking API, reminders |
 | Reception & Queue | `reception` | core | Walk-ins, check-in, tokens, queue, TV display, kiosk |
-| WhatsApp | `whatsapp` | core | Inbox, booking bot, reminders, bill/report delivery |
+| WhatsApp | `whatsapp` | core | Inbox, booking bot, reminders, bill/report delivery, staff menus by role (doc 11) |
 | Doctor / EMR | `emr` | core | Vitals, consultation, diagnosis, prescriptions, history, templates |
 | Billing | `billing` | core | Services/price list, bills, payments, receipts, day close, packages, insurance |
-| Pharmacy | `pharmacy` | billing | Medicines, batches, expiry, purchase, sales, stock |
+| Pharmacy | `pharmacy` | billing | Medicines, suppliers, purchase bills, batches, expiry, sales from prescriptions, GST, H1 register (doc 12) |
 | Laboratory | `lab` | core | Orders, samples, results, reports |
 | Radiology | `radiology` | core | Orders, studies, reports, image links |
 | Patient portal | `portal` | core | Patient login, records, bills, bookings |
 | Reports | `reports` | core | Cross-module reports and dashboards |
+| HRM | `hrm` | core | Staff, documents with expiry, roster, attendance, leave, payroll, doctor pay share (doc 13) |
+| Expenses | `expenses` | core | Expenses with bill photos, recurring, petty cash, approvals, profit view (doc 14) |
 | Interop | `interop` | core | FHIR / ABDM |
 
 Dependencies are minimal on purpose (same as current ClinicFlow ADR-0012): every module can be sold alone with core.

@@ -13,7 +13,8 @@ Order chosen so that a **Booking-only** clinic can go live early, while the offl
 | **6. Storage router + backups** | Storage accounts with priority/caps/fallback/replica, backups to Drive/S3/local, schedules, test restore, health board | R2 #1 fills → R2 #2 takes over with no one noticing |
 | **7. Billing** | Services, bills, payments, day close, packages | Booking + Billing tenants live |
 | **8. Doctor / EMR + mobile apps** | Vitals, consultation, prescriptions, templates, history; Android + iOS release | Doctor works from tablet/phone, offline too |
-| **9. Pharmacy, Lab, Radiology, Portal, Reports** | From today's ClinicFlow spec | Full clinic |
+| **9. Pharmacy, Lab, Radiology, Portal, Reports** | Pharmacy purchase/stock/sale (doc 12); lab and scan room/radiologist screens (doc 10) | Full clinic |
+| **9b. Staff WhatsApp, HRM, Expenses** | Role menus on WhatsApp (doc 11); HRM (doc 13); Expenses (doc 14) | Owner runs staff and money from the same app |
 | **10. Move customers** | Importer from current ClinicFlow (MySQL) → tenant DB; run side by side; switch | Existing clinics moved without data loss |
 | **11. Interop** | FHIR, ABDM | |
 

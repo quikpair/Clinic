@@ -72,6 +72,29 @@ MRN, bill numbers and token numbers can't wait for the server. Each device has a
   which one is in use: `● Online` · `◐ Hub (internet down)` · `○ Offline — 12 changes waiting`.
 - Hub ↔ cloud uses the same protocol as device ↔ cloud. Devices synced through the hub don't sync twice.
 
+### 7a. One machine serves the whole clinic (same as the Billing app's offline hub)
+
+Yes — install once on one machine in the clinic and everyone on the same Wi-Fi / network uses it:
+
+| Who | How they connect to the hub |
+|---|---|
+| Other clinic PCs (Windows / Mac) | Our desktop app, set to *Use the clinic hub* — finds it by itself |
+| Tablets and phones (Android / iOS) | Our mobile app, same choice; or just a browser |
+| **Any device with a browser, no install** | `http://clinic.local:7420` (or the hub's IP) — the hub serves the same Leptos app as a PWA, can be "added to home screen" |
+| Token TV screen | Browser on the TV / mini PC, `…/display` |
+
+- **What the hub can be:** a normal clinic PC with the desktop app (Windows or Mac), **or a small local server**
+  (mini PC / Linux box) running the headless `clinicflow-server --hub` as a system service, with no screen needed.
+- **Hub database:** SQLite (encrypted) for small clinics; **Postgres on the local server** for bigger clinics or many
+  users (the store layer supports both, doc 01). The installer sets this up; nobody types SQL.
+- **Needs:** the hub machine switched on and on the same network; a fixed IP or the `clinic.local` name; the installer
+  adds the firewall rule; the hub never sleeps while the app runs. If the hub restarts, the other devices keep working on
+  their own copy and catch up when it is back.
+- **Internet:** not needed for any of this. With internet, the hub also syncs to the cloud (setup *Cloud + hub*) so
+  the owner sees everything from home, WhatsApp and online booking work, and backups go off-site.
+- **Printers, barcode scanners, X-ray machine images:** connected to any PC; the hub routes print jobs and receives
+  images from the scan room PC (DICOM import later).
+
 ## 8. Offline-only tenants
 
 No cloud DB. The hub is the server for everything. Off-PC safety comes from backups (doc 04 §6): Google Drive / S3 /

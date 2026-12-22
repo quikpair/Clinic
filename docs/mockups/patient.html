@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClinicFlow — patient page, doctor and reception (mock-up)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Atkinson+Hyperlegible+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --base:#F4F6F5; --panel:#FFFFFF; --rail:#1B2430; --ink:#1B2430; --muted:#5D6B74; --line:#DCE2E0;
+  --blue:#1767A8; --blue-soft:#E4EEF7; --haldi:#E3A21A; --haldi-soft:#FBF1DA;
+  --ok:#2E7D57; --ok-soft:#E2F1E8; --bad:#B93D2A; --bad-soft:#F7E3DF;
+  --font:"Atkinson Hyperlegible",system-ui,sans-serif; --mono:"Atkinson Hyperlegible Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#C9D1CE;font:15px/1.45 var(--font);color:var(--ink);padding:20px}
+button,input,select,textarea{font:inherit;color:inherit}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+[hidden]{display:none !important}
+
+.controls{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin:0 auto 14px;max-width:1360px}
+.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.group > span{font-size:13px;color:#3d4a50;margin-right:2px}
+.group button{padding:6px 11px;border-radius:6px;border:1px solid #9AA7A3;background:#E9EEEC;cursor:pointer;font-size:13px}
+.group button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+.frame{container:win/inline-size;margin:0 auto;width:100%;max-width:1360px;transition:max-width .25s}
+.frame[data-size=tablet]{max-width:834px}
+.frame[data-size=phone]{max-width:390px}
+.window{height:min(820px,calc(100dvh - 90px));min-height:600px;background:var(--base);border-radius:10px;overflow:hidden;
+  box-shadow:0 30px 60px -20px rgba(20,35,40,.45);display:flex;flex-direction:column;position:relative}
+.frame[data-size=tablet] .window{height:min(1000px,calc(100dvh - 90px));border-radius:18px}
+.frame[data-size=phone] .window{height:min(800px,calc(100dvh - 90px));border-radius:28px}
+
+.titlebar{flex:none;height:34px;display:flex;align-items:center;gap:8px;padding:0 12px;background:#E6EBE9;border-bottom:1px solid var(--line)}
+.dots span{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
+.dots span:nth-child(1){background:#EE6A5F}.dots span:nth-child(2){background:#F5BE4F}.dots span:nth-child(3){background:#62C554}
+.titlebar .t{flex:1;text-align:center;color:var(--muted);font-size:13px}
+.appbar{flex:none;display:none;height:56px;align-items:center;gap:10px;padding:0 12px;background:#fff;border-bottom:1px solid var(--line)}
+.appbar b{flex:1;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iconbtn{width:42px;height:42px;border-radius:10px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;cursor:pointer;flex:none}
+.iconbtn svg{width:20px;height:20px}
+.chip{display:flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;border-radius:14px;background:var(--ok-soft);color:var(--ok);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+
+.body{flex:1;min-height:0;display:grid;grid-template-columns:76px 1fr}
+.rail{background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:4px}
+.rail button{width:62px;height:56px;border:0;border-radius:8px;background:transparent;color:#AFC0C8;font-size:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer}
+.rail svg{width:20px;height:20px}
+.rail button[aria-current=true]{background:#2C3A47;color:#fff}
+.work{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
+.bottomnav{flex:none;display:none;height:64px;border-top:1px solid var(--line);background:#fff}
+.bottomnav button{flex:1;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--muted);cursor:pointer}
+.bottomnav svg{width:22px;height:22px}
+.bottomnav button[aria-current=true]{color:var(--blue);font-weight:700}
+
+/* ---------- list of today's patients ---------- */
+.listview{flex:1;min-height:0;overflow:auto;padding:16px}
+.lhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.lhead h1{margin:0;font-size:21px;flex:1;min-width:180px}
+.lhead h1 small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 16px;cursor:pointer;white-space:nowrap;font-size:15px}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
+.btn.go{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:700}
+.btn.ghost{background:transparent}
+.search{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:0 12px;height:46px;margin-bottom:14px;color:var(--muted)}
+.search svg{width:18px;height:18px;flex:none}
+.search input{border:0;outline:0;flex:1;min-width:0;background:transparent}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.pc{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;text-align:left}
+.pc:hover{border-color:var(--blue)}
+.pc .tok{grid-row:span 3;font:600 20px var(--mono);align-self:start;padding-top:2px}
+.pc b{font-size:16px}
+.pc .why{color:var(--muted);font-size:13px}
+.pc .st{justify-self:start}
+.pc.now{border:2px solid var(--blue);background:#F6FAFE}
+.sect{font-size:13px;color:var(--muted);margin:16px 2px 8px}
+.pill{font-size:12px;padding:2px 9px;border-radius:10px;white-space:nowrap;display:inline-block}
+.pill.wait{background:var(--haldi-soft);color:#7A5306}
+.pill.in{background:var(--blue-soft);color:var(--blue)}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+
+/* ---------- patient page ---------- */
+.pview{flex:1;min-height:0;display:grid;grid-template-columns:250px minmax(0,1fr) 310px;grid-template-rows:minmax(0,1fr) auto}
+.pleft{grid-column:1;grid-row:1/3;border-right:1px solid var(--line);background:#FAFBFB;overflow:auto;padding:14px}
+.pmain{grid-column:2;grid-row:1;overflow:auto;padding:16px 22px 24px;min-width:0}
+.phist{grid-column:3;grid-row:1/3;border-left:1px solid var(--line);overflow:auto;padding:14px;background:#FAFBFB}
+.back{border:0;background:none;color:var(--blue);padding:0 0 10px;cursor:pointer;font-size:14px}
+.who{display:flex;gap:12px;align-items:center;margin-bottom:10px}
+.av{width:48px;height:48px;border-radius:50%;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:700;flex:none}
+.who h2{margin:0;font-size:19px;line-height:1.2}
+.who .meta{color:var(--muted);font-size:13px}
+.flag{display:inline-block;font-size:12px;font-weight:700;color:var(--bad);background:var(--bad-soft);border-radius:6px;padding:2px 8px;margin:2px 4px 0 0}
+.from{background:var(--haldi-soft);border-radius:10px;padding:10px 12px;font-size:13px;margin:10px 0}
+.from b{display:block;font-size:12px;color:#7A5306}
+/* steps */
+.steps{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;counter-reset:s}
+.steps button{width:100%;display:flex;align-items:center;gap:10px;border:0;background:none;padding:10px;border-radius:10px;cursor:pointer;text-align:left}
+.steps button::before{counter-increment:s;content:counter(s);width:26px;height:26px;border-radius:50%;border:2px solid #B9C4C0;display:grid;place-items:center;font-size:13px;font-weight:700;flex:none;color:var(--muted)}
+.steps button[aria-current=step]{background:var(--blue-soft);font-weight:700}
+.steps button[aria-current=step]::before{border-color:var(--blue);background:var(--blue);color:#fff}
+.steps button.done::before{content:"✓";border-color:var(--ok);background:var(--ok);color:#fff}
+.stepbar{display:none}
+.pmain h3{margin:0 0 4px;font-size:20px}
+.pmain .hint{color:var(--muted);margin:0 0 14px;font-size:14px}
+.pane{display:none}
+.pane.on{display:block}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.c{border:1px solid var(--line);border-radius:22px;padding:9px 16px;background:#fff;cursor:pointer}
+.c[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.label{font-size:13px;color:var(--muted);margin:4px 0 6px;display:block}
+textarea,.inp{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 12px;background:#fff;min-width:0}
+textarea{min-height:84px;resize:vertical}
+.vit{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.vit .f{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.vit .f label{font-size:13px;color:var(--muted);display:block}
+.vit .f input{border:0;outline:0;font:600 24px var(--mono);width:100%;padding:2px 0;background:transparent}
+.vit .f small{font-size:12px;font-weight:700}
+.vit .f.hi{border-color:var(--bad);background:#FFF8F6}
+.vit .f.hi small{color:var(--bad)}
+.vit .f small.okk{color:var(--ok)}
+.med{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center}
+.med b{font-size:15px}
+.med .x{border:0;background:none;color:var(--muted);cursor:pointer;font-size:13px}
+.dose{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
+.dose button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;cursor:pointer;font-size:13px}
+.dose button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.days{display:flex;align-items:center;gap:6px;margin-left:auto}
+.days button{width:34px;height:34px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer}
+.days span{font:600 15px var(--mono);min-width:56px;text-align:center}
+.summary{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:8px}
+.summary div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid #EEF2F0;font-size:14px}
+.summary div:first-child{border-top:0}
+.summary span:first-child{color:var(--muted)}
+
+/* the action bar: always visible at the bottom of the work area */
+.actionbar{grid-column:2;grid-row:2;display:flex;align-items:center;gap:8px;padding:10px 16px;background:#fff;border-top:1px solid var(--line);box-shadow:0 -8px 20px -12px rgba(20,35,40,.25)}
+.actionbar .grow{flex:1}
+.actionbar .prog{font-size:13px;color:var(--muted)}
+.actionbar .btn{padding:12px 18px}
+.histbtn{display:none}
+
+/* history (right column on desktop, bottom sheet elsewhere) */
+.phist h3{margin:0 0 10px;font-size:15px;display:flex;justify-content:space-between;align-items:center}
+.phist .close{display:none;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
+.trend{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.trend div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px}
+.trend b{display:block;font:600 15px var(--mono)}
+.trend span{font-size:12px;color:var(--muted)}
+details{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:8px}
+summary{cursor:pointer;padding:10px 12px;list-style:none;display:flex;justify-content:space-between;gap:8px}
+summary::-webkit-details-marker{display:none}
+summary b{font-size:14px}
+summary span{color:var(--muted);font-size:13px;white-space:nowrap}
+details .in{padding:0 12px 12px;font-size:13px;color:#33424B}
+details .in p{margin:6px 0}
+.sheet-handle{display:none}
+.scrim{display:none}
+
+/* new patient sheet */
+.npsheet{position:absolute;inset:0;background:rgba(27,36,48,.35);display:grid;place-items:center;z-index:20;padding:16px}
+.np{background:#fff;border-radius:14px;width:100%;max-width:520px;padding:20px;max-height:100%;overflow:auto}
+.np h3{margin:0 0 12px;font-size:19px}
+.np .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.np .found{background:var(--blue-soft);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+.np .found button{margin:6px 6px 0 0}
+.np .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+
+/* ===== TABLET ===== */
+@container win (max-width:1099px){
+  .titlebar{display:none}
+  .appbar{display:flex}
+  .pview{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+  .pleft{grid-column:1;grid-row:1;border-right:0;border-bottom:1px solid var(--line);padding:12px 16px 0;overflow:visible}
+  .pleft .who{margin-bottom:6px}
+  .pleft .steps{display:none}
+  .pleft .back{display:none}
+  .stepbar{display:flex;gap:6px;overflow-x:auto;padding:10px 0 12px}
+  .stepbar button{border:1px solid var(--line);background:#fff;border-radius:20px;padding:7px 14px;cursor:pointer;white-space:nowrap;font-size:14px}
+  .stepbar button[aria-current=step]{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .stepbar button.done{border-color:var(--ok);color:var(--ok)}
+  .from{margin:6px 0 0}
+  .pmain{grid-column:1;grid-row:2;padding:16px}
+  .actionbar{grid-column:1;grid-row:3}
+  .histbtn{display:inline-flex}
+  .phist{grid-row:auto;position:absolute;left:0;right:0;bottom:0;height:72%;z-index:12;border-left:0;border-radius:18px 18px 0 0;
+    box-shadow:0 -20px 40px -10px rgba(20,35,40,.35);transform:translateY(105%);transition:transform .22s;background:#fff;padding-top:6px}
+  .phist.open{transform:none}
+  .phist .close{display:inline-block}
+  .sheet-handle{display:block;width:44px;height:5px;border-radius:3px;background:#C5CFCB;margin:4px auto 10px}
+  .scrim{display:block;position:absolute;inset:0;background:rgba(27,36,48,.3);z-index:11;opacity:0;pointer-events:none;transition:opacity .2s}
+  .scrim.open{opacity:1;pointer-events:auto}
+}
+/* ===== PHONE ===== */
+@container win (max-width:699px){
+  body{padding:0}
+  .body{grid-template-columns:1fr}
+  .rail{display:none}
+  .bottomnav{display:flex}
+  .window.inpatient .bottomnav{display:none}
+  .listview{padding:12px}
+  .lhead .btn{flex:1}
+  .vit{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .actionbar{padding:10px 12px;gap:6px}
+  .actionbar .prog{display:none}
+  .actionbar .btn{padding:12px 12px}
+  .actionbar .ghost{padding:12px 8px}
+  .phist{height:82%}
+  .np .row{grid-template-columns:1fr}
+  .np{padding:16px}
+}
+@media (max-width:700px){body{padding:8px}}
+@media (prefers-reduced-motion:reduce){.phist,.scrim,.frame{transition:none}}
+</style>
+</head>
+<body>
+
+<div class="controls">
+  <div class="group" role="group" aria-label="Who"><span>Person</span>
+    <button data-role="doctor" aria-pressed="true">Doctor</button>
+    <button data-role="reception" aria-pressed="false">Receptionist</button>
+  </div>
+  <div class="group" role="group" aria-label="Screen size"><span>Screen</span>
+    <button data-size="desktop" aria-pressed="true">Desktop</button>
+    <button data-size="tablet" aria-pressed="false">Tablet</button>
+    <button data-size="phone" aria-pressed="false">Phone</button>
+  </div>
+</div>
+
+<div class="frame" id="frame" data-size="desktop">
+<div class="window" id="win" data-role="doctor">
+  <div class="titlebar"><div class="dots"><span></span><span></span><span></span></div><div class="t" id="title">ClinicFlow — Dr. Anu Mathew</div></div>
+  <header class="appbar">
+    <button class="iconbtn" id="abBack" aria-label="Back" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <b id="abTitle">My patients</b>
+    <span class="chip"><span class="dot"></span>Online</span>
+    <button class="iconbtn addp" aria-label="New patient"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+  </header>
+  <div class="body">
+    <nav class="rail" id="rail"></nav>
+    <div class="work">
+
+      <!-- today's patients -->
+      <section class="listview" id="listview">
+        <div class="lhead"><h1 id="lh">My patients today<small>Dr. Anu Mathew, Room 2. 5 waiting, 14 seen</small></h1>
+          <button class="btn addp">New patient</button><button class="btn primary" id="nextPt">Next patient</button></div>
+        <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input placeholder="Search by name, phone or number"></label>
+        <div class="sect">In room now</div>
+        <div class="cards">
+          <button class="pc now" data-open><span class="tok">A-15</span><b>Sreejith P., 41</b><span class="why">Headache 2 days. BP 150/96</span><span class="st pill in">In room</span></button>
+        </div>
+        <div class="sect">Waiting</div>
+        <div class="cards">
+          <button class="pc" data-open><span class="tok">A-16</span><b>Abdul Salam, 58</b><span class="why">Sugar review</span><span class="st pill ok">Notes added by reception</span></button>
+          <button class="pc" data-open><span class="tok">A-17</span><b>Fathima K., 52</b><span class="why">BP review</span><span class="st pill ok">Vitals done</span></button>
+          <button class="pc" data-open><span class="tok">A-18</span><b>Shameer A., 36</b><span class="why">New patient. Fever</span><span class="st pill wait">Just arrived</span></button>
+          <button class="pc" data-open><span class="tok">A-19</span><b>Priya Nair, 31</b><span class="why">Booked 11:30</span><span class="st pill wait">Not here yet</span></button>
+        </div>
+        <div class="sect">Reports ready</div>
+        <div class="cards">
+          <button class="pc" data-open><span class="tok">Lab</span><b>Nisha Thomas, 47</b><span class="why">Lipid profile, 2 high</span><span class="st pill bad">See report</span></button>
+        </div>
+      </section>
+
+      <!-- patient page -->
+      <section class="pview" id="pview" hidden>
+        <aside class="pleft">
+          <button class="back" id="backList">‹ My patients</button>
+          <div class="who"><div class="av">SP</div><div><h2>Sreejith P.</h2><div class="meta">Male, 41. A-15. MRN CLN-000415</div></div></div>
+          <span class="flag">Diabetic</span><span class="flag">No allergies known</span>
+          <div class="from" id="fromRecep"><b>From reception, 10:42</b>Headache 2 days. Missed BP tablets. BP 150/96, sugar 212.</div>
+          <ol class="steps" id="steps"></ol>
+          <div class="stepbar" id="stepbar"></div>
+        </aside>
+
+        <main class="pmain">
+          <div class="pane" data-step="details">
+            <h3>Check details</h3><p class="hint">Ask the patient and fix anything wrong.</p>
+            <span class="label">Phone</span><input class="inp" value="+91 98470 31122">
+            <span class="label" style="margin-top:12px">Address</span><input class="inp" value="Kunnappally, Perinthalmanna">
+            <span class="label" style="margin-top:12px">Seeing</span>
+            <div class="chips"><button class="c" aria-pressed="true">Dr. Anu Mathew</button><button class="c" aria-pressed="false">Dr. Hari Krishnan</button><button class="c" aria-pressed="false">Dr. Sana Ibrahim</button></div>
+          </div>
+          <div class="pane" data-step="problem">
+            <h3>What is the problem?</h3><p class="hint">Tap what fits, then add a few words.</p>
+            <div class="chips"><button class="c" aria-pressed="false">Fever</button><button class="c" aria-pressed="false">Cough</button><button class="c" aria-pressed="true">Headache</button><button class="c" aria-pressed="true">BP check</button><button class="c" aria-pressed="false">Sugar check</button><button class="c" aria-pressed="false">Pain</button><button class="c" aria-pressed="false">Follow-up</button><button class="c" aria-pressed="false">Report showing</button></div>
+            <span class="label">Since</span>
+            <div class="chips"><button class="c" aria-pressed="false">Today</button><button class="c" aria-pressed="true">2 days</button><button class="c" aria-pressed="false">1 week</button><button class="c" aria-pressed="false">Longer</button></div>
+            <span class="label">In words</span><textarea>Headache for 2 days. Missed BP tablets this week. No chest pain.</textarea>
+          </div>
+          <div class="pane" data-step="check">
+            <h3>Pressure, sugar, weight</h3><p class="hint">Fill what you measured. Leave the rest empty.</p>
+            <div class="vit">
+              <div class="f hi"><label>BP</label><input value="150/96"><small>High</small></div>
+              <div class="f"><label>Pulse</label><input value="84"><small class="okk">Normal</small></div>
+              <div class="f"><label>Temperature °F</label><input value="98.6"><small class="okk">Normal</small></div>
+              <div class="f"><label>SpO₂ %</label><input value="98"><small class="okk">Normal</small></div>
+              <div class="f"><label>Weight kg</label><input value="82"><small></small></div>
+              <div class="f hi"><label>Sugar mg/dL</label><input value="212"><small>High</small></div>
+            </div>
+          </div>
+          <div class="pane" data-step="diagnosis">
+            <h3>Diagnosis</h3><p class="hint">Recent ones for this patient come first.</p>
+            <div class="chips"><button class="c" aria-pressed="true">Hypertension</button><button class="c" aria-pressed="true">Type 2 diabetes</button><button class="c" aria-pressed="false">Tension headache</button><button class="c" aria-pressed="false">Viral fever</button><button class="c" aria-pressed="false">+ Other</button></div>
+            <span class="label">Note</span><textarea style="min-height:60px">BP not controlled, missed doses.</textarea>
+          </div>
+          <div class="pane" data-step="medicines">
+            <h3>Medicines</h3><p class="hint">Start from a set or the last visit, then change what you need.</p>
+            <div class="chips"><button class="c" aria-pressed="false">Same as last visit</button><button class="c" aria-pressed="false">BP set</button><button class="c" aria-pressed="false">Sugar set</button><button class="c" aria-pressed="false">Fever set</button></div>
+            <div class="med"><b>Telmisartan 40 mg</b><button class="x">Remove</button>
+              <div class="dose"><button aria-pressed="true">Morning</button><button aria-pressed="false">Noon</button><button aria-pressed="false">Night</button><button aria-pressed="true">After food</button>
+                <span class="days"><button>−</button><span>30 days</span><button>+</button></span></div></div>
+            <div class="med"><b>Metformin 500 mg</b><button class="x">Remove</button>
+              <div class="dose"><button aria-pressed="true">Morning</button><button aria-pressed="false">Noon</button><button aria-pressed="true">Night</button><button aria-pressed="true">After food</button>
+                <span class="days"><button>−</button><span>30 days</span><button>+</button></span></div></div>
+            <div class="med"><b>Paracetamol 650 mg</b><button class="x">Remove</button>
+              <div class="dose"><button aria-pressed="false">Morning</button><button aria-pressed="false">Noon</button><button aria-pressed="false">Night</button><button aria-pressed="true">When needed</button>
+                <span class="days"><button>−</button><span>3 days</span><button>+</button></span></div></div>
+            <input class="inp" placeholder="Type to add a medicine">
+          </div>
+          <div class="pane" data-step="tests">
+            <h3>Tests and scans</h3><p class="hint">They go straight to the lab and scan room.</p>
+            <div class="chips"><button class="c" aria-pressed="true">HbA1c</button><button class="c" aria-pressed="true">Lipid profile</button><button class="c" aria-pressed="false">Kidney function</button><button class="c" aria-pressed="false">CBC</button><button class="c" aria-pressed="false">ECG</button><button class="c" aria-pressed="false">Chest X-ray</button><button class="c" aria-pressed="false">Ultrasound abdomen</button></div>
+          </div>
+          <div class="pane" data-step="finish">
+            <h3>Come back and finish</h3><p class="hint">Reception books the next visit by itself.</p>
+            <div class="chips"><button class="c" aria-pressed="false">3 days</button><button class="c" aria-pressed="true">1 week</button><button class="c" aria-pressed="false">1 month</button><button class="c" aria-pressed="false">When needed</button></div>
+            <div class="summary"><div><span>Diagnosis</span><span>Hypertension, Type 2 diabetes</span></div><div><span>Medicines</span><span>3</span></div><div><span>Tests</span><span>HbA1c, Lipid profile</span></div><div><span>Come back</span><span>29 Dec</span></div></div>
+          </div>
+          <div class="pane" data-step="send">
+            <h3>Send to the doctor</h3><p class="hint">Dr. Anu sees these notes before calling the patient.</p>
+            <div class="summary"><div><span>Problem</span><span>Headache, BP check, 2 days</span></div><div><span>BP</span><span>150/96 (high)</span></div><div><span>Sugar</span><span>212 (high)</span></div><div><span>Token</span><span>A-15</span></div></div>
+          </div>
+        </main>
+
+        <div class="actionbar">
+          <button class="btn ghost" id="prevBtn">Back</button>
+          <button class="btn histbtn" id="histBtn">History</button>
+          <span class="grow"></span><span class="prog" id="prog"></span>
+          <button class="btn" id="saveBtn">Save</button>
+          <button class="btn primary" id="nextBtn">Next</button>
+        </div>
+
+        <div class="scrim" id="scrim"></div>
+        <aside class="phist" id="phist" aria-label="History">
+          <div class="sheet-handle"></div>
+          <h3>History <button class="close" id="closeHist">Close</button></h3>
+          <div class="trend"><div><b>142/90</b><span>BP, 14 Nov</span></div><div><b>6.4 %</b><span>HbA1c, Aug</span></div><div><b>81 kg</b><span>Weight, Nov</span></div></div>
+          <details open><summary><b>14 Nov. BP review</b><span>Dr. Anu</span></summary><div class="in"><p>BP 142/90. Told to cut salt.</p><p>Telmisartan 40 mg, Metformin 500 mg, 30 days.</p></div></details>
+          <details><summary><b>18 Aug. Lab</b><span>HbA1c 6.4 %</span></summary><div class="in"><p>HbA1c 6.4 %. Fasting sugar 118.</p></div></details>
+          <details><summary><b>2 Jun. Sugar found high</b><span>Dr. Anu</span></summary><div class="in"><p>Started Metformin 500 mg twice a day.</p></div></details>
+          <details><summary><b>Mar 2025. Chest X-ray</b><span>Normal</span></summary><div class="in"><p>Report by Dr. Kiran Raj: normal chest.</p></div></details>
+          <details><summary><b>Taking now</b><span>2 medicines</span></summary><div class="in"><p>Telmisartan 40 mg, morning. Metformin 500 mg, morning and night.</p></div></details>
+        </aside>
+      </section>
+
+      <!-- new patient -->
+      <div class="npsheet" id="npsheet" hidden>
+        <div class="np" role="dialog" aria-label="New patient">
+          <h3>New patient</h3>
+          <span class="label">Phone first, so we don't make the same patient twice</span>
+          <input class="inp" value="+91 98470 31122">
+          <div class="found" style="margin-top:10px">2 people already use this phone:<br>
+            <button class="btn">Sreejith P., 41</button><button class="btn">Anjali S., 12</button><button class="btn ghost">Someone else</button></div>
+          <div class="row"><div><span class="label">Name</span><input class="inp" placeholder="Full name"></div><div><span class="label">Age or date of birth</span><input class="inp" placeholder="e.g. 34"></div></div>
+          <span class="label">Sex</span>
+          <div class="chips"><button class="c" aria-pressed="false">Male</button><button class="c" aria-pressed="false">Female</button><button class="c" aria-pressed="false">Other</button></div>
+          <div class="foot"><button class="btn" id="npCancel">Cancel</button><button class="btn go" id="npSave">Save and add to queue</button></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+  <nav class="bottomnav" id="bottomnav"></nav>
+</div>
+</div>
+
+<script>
+const I={steth:'<path d="M6 3v6a6 6 0 0 0 12 0V3M12 15v3a3 3 0 0 0 6 0v-2"/><circle cx="18" cy="14" r="2"/>',
+  today:'<path d="M4 6h16M4 12h16M4 18h10"/>',cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  person:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',file:'<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7"/>',
+  bill:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>'};
+const svg=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'+I[k]+'</svg>';
+const ROLES={
+  doctor:{title:'Dr. Anu Mathew',list:'My patients today<small>Dr. Anu Mathew, Room 2. 5 waiting, 14 seen</small>',
+    nav:[['steth','My patients'],['file','Reports'],['person','Patients'],['cal','Schedule']],
+    steps:[['problem','Problem'],['check','Check'],['diagnosis','Diagnosis'],['medicines','Medicines'],['tests','Tests'],['finish','Finish']],
+    last:'Finish and print'},
+  reception:{title:'Reception',list:'Today\'s patients<small>All doctors. 6 waiting. Tap a patient to add notes for the doctor</small>',
+    nav:[['today','Today'],['cal','Booking'],['person','Patients'],['bill','Billing']],
+    steps:[['details','Details'],['problem','Problem'],['check','Check'],['send','Send']],
+    last:'Send to Dr. Anu'}
+};
+const win=document.getElementById('win'),frame=document.getElementById('frame');
+const listview=document.getElementById('listview'),pview=document.getElementById('pview');
+const press=(sel,b)=>document.querySelectorAll(sel).forEach(x=>x.setAttribute('aria-pressed',x===b));
+let role='doctor',step=0;
+
+function setRole(r){
+  role=r;win.dataset.role=r;const R=ROLES[r];
+  document.getElementById('title').textContent='ClinicFlow — '+R.title;
+  document.getElementById('lh').innerHTML=R.list;
+  document.getElementById('nextPt').hidden=r!=='doctor';
+  document.getElementById('fromRecep').hidden=r!=='doctor';
+  document.getElementById('backList').textContent=r==='doctor'?'‹ My patients':'‹ Today\'s patients';
+  const navHtml=R.nav.map((n,i)=>'<button'+(i===0?' aria-current="true"':'')+'>'+svg(n[0])+n[1]+'</button>').join('');
+  document.getElementById('rail').innerHTML=navHtml;document.getElementById('bottomnav').innerHTML=navHtml;
+  buildSteps();showList();
+}
+function buildSteps(){
+  const S=ROLES[role].steps;
+  document.getElementById('steps').innerHTML=S.map((s,i)=>'<li><button data-i="'+i+'">'+s[1]+'</button></li>').join('');
+  document.getElementById('stepbar').innerHTML=S.map((s,i)=>'<button data-i="'+i+'">'+(i+1)+'. '+s[1]+'</button>').join('');
+  document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>goStep(+b.dataset.i));
+}
+function goStep(i){
+  const S=ROLES[role].steps;step=Math.max(0,Math.min(i,S.length-1));
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.step===S[step][0]));
+  document.querySelectorAll('[data-i]').forEach(b=>{const k=+b.dataset.i;
+    if(k===step)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');
+    b.classList.toggle('done',k<step);});
+  document.getElementById('prog').textContent='Step '+(step+1)+' of '+S.length;
+  const nb=document.getElementById('nextBtn');
+  const last=step===S.length-1;
+  nb.textContent=last?ROLES[role].last:'Next: '+S[step+1][1];
+  nb.className='btn '+(last?'go':'primary');
+  document.getElementById('prevBtn').style.visibility=step===0?'hidden':'visible';
+  document.querySelector('.pmain').scrollTop=0;
+}
+function showList(){pview.hidden=true;listview.hidden=false;win.classList.remove('inpatient');closeHist();
+  document.getElementById('abTitle').textContent=role==='doctor'?'My patients':'Today';document.getElementById('abBack').hidden=true;}
+function showPatient(){listview.hidden=true;pview.hidden=false;win.classList.add('inpatient');goStep(0);
+  document.getElementById('abTitle').textContent='Sreejith P., A-15';document.getElementById('abBack').hidden=false;}
+
+document.querySelectorAll('[data-open]').forEach(b=>b.onclick=showPatient);
+document.getElementById('nextPt').onclick=showPatient;
+document.getElementById('backList').onclick=showList;
+document.getElementById('abBack').onclick=showList;
+document.getElementById('nextBtn').onclick=()=>{const S=ROLES[role].steps;if(step<S.length-1)goStep(step+1);else showList();};
+document.getElementById('prevBtn').onclick=()=>goStep(step-1);
+
+const ph=document.getElementById('phist'),scrim=document.getElementById('scrim');
+function openHist(){ph.classList.add('open');scrim.classList.add('open');}
+function closeHist(){ph.classList.remove('open');scrim.classList.remove('open');}
+document.getElementById('histBtn').onclick=openHist;document.getElementById('closeHist').onclick=closeHist;scrim.onclick=closeHist;
+
+const np=document.getElementById('npsheet');
+document.querySelectorAll('.addp').forEach(b=>b.onclick=()=>np.hidden=false);
+document.getElementById('npCancel').onclick=()=>np.hidden=true;
+document.getElementById('npSave').onclick=()=>{np.hidden=true;showPatient();};
+
+document.querySelectorAll('.c,.dose button').forEach(c=>c.onclick=()=>c.setAttribute('aria-pressed',c.getAttribute('aria-pressed')!=='true'));
+document.querySelectorAll('.controls [data-role]').forEach(b=>b.onclick=()=>{press('.controls [data-role]',b);setRole(b.dataset.role);});
+document.querySelectorAll('.controls [data-size]').forEach(b=>b.onclick=()=>{press('.controls [data-size]',b);frame.dataset.size=b.dataset.size;closeHist();});
+setRole('doctor');
+</script>
+</body>
+</html>

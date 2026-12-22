@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClinicFlow — WhatsApp for staff (mock-up)</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#C9D1CE;font:14px/1.4 "Atkinson Hyperlegible",system-ui,sans-serif;color:#1B2430;padding:24px}
+h1{font-size:20px;margin:0 auto 4px;max-width:1240px}
+p.lead{margin:0 auto 18px;max-width:1240px;color:#3d4a50}
+.row{display:flex;flex-wrap:wrap;gap:22px;justify-content:center;max-width:1240px;margin:0 auto}
+.phone{width:340px;height:680px;background:#EFE7DD;border-radius:30px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 30px 60px -20px rgba(20,35,40,.45);border:8px solid #1B2430}
+.top{background:#1F5F4F;color:#fff;padding:12px 14px;display:flex;gap:10px;align-items:center}
+.top .av{width:34px;height:34px;border-radius:50%;background:#2E7D57;display:grid;place-items:center;font-weight:700;font-size:13px}
+.top b{display:block;font-size:15px}.top small{opacity:.8;font-size:12px}
+.chat{flex:1;overflow:auto;padding:12px 10px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:84%;padding:7px 10px;border-radius:10px;font-size:13.5px;box-shadow:0 1px 0 rgba(0,0,0,.08);white-space:pre-line}
+.me{align-self:flex-end;background:#D9FDD3}
+.bot{align-self:flex-start;background:#fff}
+.bot b{font-size:14px}
+.t{display:block;text-align:right;font-size:10.5px;color:#667781;margin-top:2px}
+.btns{display:flex;flex-direction:column;gap:4px;align-self:flex-start;width:84%}
+.btns span{background:#fff;border-radius:10px;text-align:center;color:#027EB5;padding:8px;font-size:13.5px;box-shadow:0 1px 0 rgba(0,0,0,.08)}
+.list{align-self:flex-start;width:84%;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.08)}
+.list div{padding:8px 10px;border-top:1px solid #EEE;font-size:13px}
+.list div:first-child{border-top:0;font-weight:700;background:#F7F7F7}
+.list small{display:block;color:#667781}
+.cap{text-align:center;font-size:13px;color:#3d4a50;margin-top:8px}
+.foot{background:#F0F2F5;padding:8px 10px;display:flex;gap:8px}
+.foot span{flex:1;background:#fff;border-radius:18px;padding:8px 12px;color:#8696A0;font-size:13px}
+</style>
+</head>
+<body>
+<h1>WhatsApp for staff: each person gets their own menu</h1>
+<p class="lead">The clinic's WhatsApp number knows who is writing. A registered doctor, nurse, lab, scan room, radiologist or admin who sends "Hi" gets their own menu. Patients who send "Hi" get the booking menu. A 4-digit PIN is asked once a day.</p>
+<div class="row">
+
+<div><div class="phone">
+  <div class="top"><div class="av">AS</div><div><b>Al Shifa Clinic</b><small>Business account</small></div></div>
+  <div class="chat">
+    <div class="m me">Hi<span class="t">8:52</span></div>
+    <div class="m bot"><b>Good morning, Dr. Anu</b>
+Today at Perinthalmanna: 18 booked, 4 here already. First at 9:00.<span class="t">8:52</span></div>
+    <div class="btns"><span>Today's list</span><span>Reports ready (3)</span><span>More</span></div>
+    <div class="m me">Today's list<span class="t">8:53</span></div>
+    <div class="list"><div>Today, 18 patients</div>
+      <div>9:00 Nisha Thomas, 47<small>BP review. Arrived</small></div>
+      <div>9:15 Muhammed Rafi, 34<small>Fever 3 days. Arrived</small></div>
+      <div>9:30 Sreejith P., 41<small>Headache. BP 150/96 (nurse)</small></div>
+      <div>Show next 15</div></div>
+    <div class="m me">Sreejith P.<span class="t">8:54</span></div>
+    <div class="m bot"><b>Sreejith P., 41, male</b>
+Diabetic. No allergies.
+Today: headache 2 days, BP 150/96, sugar 212.
+Last visit 14 Nov: BP 142/90, Telmisartan 40, Metformin 500.<span class="t">8:54</span></div>
+    <div class="btns"><span>Full history</span><span>I'm running late</span></div>
+  </div>
+  <div class="foot"><span>Message</span></div>
+</div><div class="cap">Doctor</div></div>
+
+<div><div class="phone">
+  <div class="top"><div class="av">AS</div><div><b>Al Shifa Clinic</b><small>Business account</small></div></div>
+  <div class="chat">
+    <div class="m me">Hi<span class="t">11:02</span></div>
+    <div class="m bot"><b>Hello, Ravi (Lab in-charge)</b>
+Take sample 6. Testing 9. Waiting for your approval 4.<span class="t">11:02</span></div>
+    <div class="btns"><span>Waiting for approval</span><span>Samples to take</span><span>More</span></div>
+    <div class="m me">Waiting for approval<span class="t">11:03</span></div>
+    <div class="m bot"><b>L-231 Nisha Thomas, lipid profile</b>
+Total cholesterol 236 (high)
+LDL 158 (high)
+HDL 46
+Triglycerides 142
+Entered by Jisha at 10:40<span class="t">11:03</span></div>
+    <div class="btns"><span>Approve and send</span><span>Open in app</span><span>Next report</span></div>
+    <div class="m me">Approve and send<span class="t">11:04</span></div>
+    <div class="m bot">Approved. Sent to Dr. Anu and to the patient.<span class="t">11:04</span></div>
+  </div>
+  <div class="foot"><span>Message</span></div>
+</div><div class="cap">Laboratory</div></div>
+
+<div><div class="phone">
+  <div class="top"><div class="av">AS</div><div><b>Al Shifa Clinic</b><small>Business account</small></div></div>
+  <div class="chat">
+    <div class="m bot"><b>Urgent scan waiting</b>
+X-41 Rajan M., 63. Chest X-ray. Dr. Hari asks for a report soon.<span class="t">11:05</span></div>
+    <div class="btns"><span>Open images</span><span>Later</span></div>
+    <div class="m me">Hi<span class="t">11:20</span></div>
+    <div class="m bot"><b>Hello, Dr. Kiran</b>
+To report: 7 (1 urgent). Reported today: 18.<span class="t">11:20</span></div>
+    <div class="btns"><span>To report</span><span>Today's count</span><span>More</span></div>
+    <div class="m bot">Images open in a safe link that works for 15 minutes, on your phone only. Reports are written in the app.<span class="t">11:20</span></div>
+  </div>
+  <div class="foot"><span>Message</span></div>
+</div><div class="cap">Radiologist</div></div>
+
+</div>
+</body>
+</html>

@@ -61,6 +61,12 @@ What is *not* identical everywhere, and why:
 | [08-roadmap.md](08-roadmap.md) | Phases, milestones, extra ideas |
 | [09-decisions.md](09-decisions.md) | Decisions taken and open questions |
 | [10-roles-and-screens.md](10-roles-and-screens.md) | Sign-in and each role's dashboard: reception, nurse, doctor, lab, scan room, radiologist, clinic admin |
+| [11-whatsapp-for-staff.md](11-whatsapp-for-staff.md) | WhatsApp menus by role: doctor, nurse, lab, scan room, radiologist, admin |
+| [12-pharmacy.md](12-pharmacy.md) | Pharmacy: purchase, batch stock, sale from prescription, GST |
+| [13-hrm.md](13-hrm.md) | HRM: staff, roster, attendance, leave, payroll |
+| [14-expenses.md](14-expenses.md) | Expenses, petty cash, profit per clinic |
+| [mockups/patient.html](mockups/patient.html) | Patient page with steps, fixed action bar, history sheet, new patient |
+| [mockups/whatsapp-staff.html](mockups/whatsapp-staff.html) | WhatsApp chats for doctor, lab, radiologist |
 | [mockups/roles.html](mockups/roles.html) | Mock-up of sign-in and every role's dashboard (desktop, tablet, phone) |
 | [mockups/desktop.html](mockups/desktop.html) | Clickable mock-up of the desktop main window and Super admin |
 

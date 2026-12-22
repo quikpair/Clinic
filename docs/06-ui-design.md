@@ -39,6 +39,23 @@ gets the tablet layout and a big tablet in landscape can get the desktop layout.
 Health, Settings. It never shows clinic screens (Doctor, Billing, Patients). Its colour is a deep violet rail so
 nobody mistakes it for a clinic's app.
 
+## 2b. Patient page: steps, fixed action bar, history sheet
+
+Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, Desktop / Tablet / Phone).
+
+- **New patient** button on the patients list and in the top bar. Phone number first; people already using that phone
+  are shown so nobody is registered twice; then name, age, sex → *Save and add to queue*.
+- Opening a patient shows **steps** — one small page at a time with big chips and fields:
+  - Doctor: Problem → Check (BP, sugar…) → Diagnosis → Medicines → Tests → Finish.
+  - Receptionist: Details → Problem → Check → Send to the doctor. What reception writes shows on the doctor's screen as
+    "From reception" before the patient walks in.
+  - Nurse: Check → Send.
+- **Fixed action bar** at the bottom, always visible: *Back* · *History* · *Save* · **Next: (step name)**; on the last
+  step it turns green (*Finish and print*, *Send to Dr. Anu*). Nobody hunts for a button.
+- **History:** a column on the right on desktop; on tablet and phone the *History* button opens a **bottom sheet**
+  (BP/sugar/weight trend, past visits that open on tap, reports, medicines taken now). Close by tapping outside.
+- Medicines as cards with Morning / Noon / Night and After food buttons and a days counter — no typing "1-0-1".
+
 ## 2. Design system
 
 - **Built with:** Leptos components from `crates/ui-kit`, plain CSS tokens.
