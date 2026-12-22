@@ -34,8 +34,14 @@ async fn medicines(a: Auth, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
 async fn sell(State(s): State<AppState>, a: Auth, Json(sale): Json<pharmacy::Sale>) -> ApiResult<Json<Value>> {
     a.module("pharmacy")?;
     a.require(Permission::PharmacySell)?;
+    let clinic = match a.user.clinic_id.clone() {
+        Some(c) => c,
+        None => {
+            clinicflow_store::repo::encounters::clinic_ids(&a.db).await?.into_iter().next().ok_or_else(|| crate::ApiError::invalid("Add a clinic first"))?
+        }
+    };
     let mut tx = a.db.begin().await?;
-    let out = pharmacy::sell(&mut tx, &sale, &a.user.id, a.user.role().can(Permission::BillsDiscountAny), s.max_discount_pct).await?;
+    let out = pharmacy::sell(&mut tx, &sale, &a.user.id, &clinic, a.can(Permission::InvoicesDiscountAny), s.max_discount_pct).await?;
     tx.commit().await?;
     Ok(Json(json!({"data": out})))
 }

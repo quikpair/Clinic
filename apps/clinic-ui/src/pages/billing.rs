@@ -3,11 +3,11 @@
 
 use crate::api::{self, Data};
 use crate::app::Ctx;
-use crate::model::{BillOut, CreditAccount, ReadyCard, Service};
+use crate::model::{CreditAccount, InvoiceOut, ReadyCard, Service};
 use crate::util::ago;
 use clinicflow_domain::Paise;
 use clinicflow_domain::billing::{Line, totals};
-use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, parse_rupees, rs};
+use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, Stepper, parse_rupees, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -42,7 +42,7 @@ pub fn Billing() -> impl IntoView {
     let doctor = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
     let card = RwSignal::new(None::<ReadyCard>);
-    let done = RwSignal::new(None::<BillOut>);
+    let done = RwSignal::new(None::<InvoiceOut>);
 
     let load = move || {
         spawn_local(async move {
@@ -67,28 +67,28 @@ pub fn Billing() -> impl IntoView {
 
     let shown = move || {
         let d = doctor.get();
-        cards.get().into_iter().filter(|c| d.is_empty() || c.doctor_id == d).collect::<Vec<_>>()
+        cards.get().into_iter().filter(|c| d.is_empty() || c.practitioner_id.as_deref() == Some(d.as_str())).collect::<Vec<_>>()
     };
 
     view! {
-        <ErrorNote error=error/>
         <div class="counter" class:picked=move || card.get().is_some() || done.get().is_some()>
-            <section class="queue panel" aria-label="Ready to bill">
-                <div class="section">
-                    <div class="spread"><h2>"Ready to bill"</h2><span class="badge">{move || shown().len()}</span></div>
-                    <div style="margin-top:.6rem">
-                        {move || {
-                            let mut seen = Vec::<(String, String)>::new();
-                            for c in cards.get() {
-                                if !seen.iter().any(|(id, _)| *id == c.doctor_id) {
-                                    seen.push((c.doctor_id.clone(), c.doctor_name.clone()));
-                                }
+            <section class="pane-list" aria-label="Ready to bill">
+                <div class="pane-head">
+                    <div class="spread"><h2>"Ready to bill"</h2><span class="count">{move || shown().len()}</span></div>
+                    {move || {
+                        let mut seen = Vec::<(String, String)>::new();
+                        for c in cards.get() {
+                            if let (Some(id), Some(name)) = (&c.practitioner_id, &c.practitioner_name)
+                                && !seen.iter().any(|(s, _)| s == id)
+                            {
+                                seen.push((id.clone(), name.clone()));
                             }
-                            let mut opts = vec![(String::new(), "All".to_owned())];
-                            opts.extend(seen);
-                            view! { <Chips options=opts selected=doctor label="Doctor"/> }
-                        }}
-                    </div>
+                        }
+                        let mut opts = vec![(String::new(), "All".to_owned())];
+                        opts.extend(seen);
+                        view! { <Chips options=opts selected=doctor label="Doctor"/> }
+                    }}
+                    <ErrorNote error=error/>
                 </div>
                 <div class="list">
                     {move || {
@@ -98,13 +98,13 @@ pub fn Billing() -> impl IntoView {
                         }
                         list.into_iter().map(|c| {
                             let c2 = c.clone();
-                            let id = c.visit_id.clone();
+                            let id = c.encounter_id.clone();
                             view! {
-                                <button class="li" class:on=move || card.get().is_some_and(|x| x.visit_id == id) on:click=move |_| { done.set(None); card.set(Some(c2.clone())); }>
-                                    <span class="token">{c.token.clone()}</span>
+                                <button class="li conv" class:on=move || card.get().is_some_and(|x| x.encounter_id == id) on:click=move |_| { done.set(None); card.set(Some(c2.clone())); }>
+                                    <span class="token">{c.token.clone().unwrap_or_else(|| "—".into())}</span>
                                     <div class="grow">
-                                        <div class="spread"><strong>{c.patient_name.clone()}</strong><span class="muted">{ago(c.since)}</span></div>
-                                        <div class="muted">{c.doctor_name.clone()}</div>
+                                        <div class="spread"><strong class="clip">{c.patient_name.clone()}</strong><span class="sub">{ago(c.since)}</span></div>
+                                        <div class="sub clip">{c.practitioner_name.clone().unwrap_or_default()}</div>
                                         <div class="tags">
                                             {c.reasons.iter().map(|r| { let (t, s) = reason_tag(r); view! { <Badge tone=t>{s}</Badge> } }).collect_view()}
                                         </div>
@@ -115,11 +115,11 @@ pub fn Billing() -> impl IntoView {
                     }}
                 </div>
             </section>
-            <section class="bill" aria-label="Bill">
+            <section class="pane-work" aria-label="Bill">
                 {move || match (done.get(), card.get()) {
                     (Some(b), _) => view! { <Paid bill=b on_next=move || { done.set(None); card.set(None); load(); }/> }.into_any(),
                     (None, Some(c)) => view! { <Bill card=c services=services accounts=accounts on_paid=move |b| { done.set(Some(b)); } on_back=move || card.set(None)/> }.into_any(),
-                    (None, None) => view! { <div class="panel"><Empty title="Pick a patient on the left" hint="Their tests and consultation are added to the bill for you."/></div> }.into_any(),
+                    (None, None) => view! { <Empty title="Pick a patient to bill" hint="Their tests and consultation are added to the bill for you."/> }.into_any(),
                 }}
             </section>
         </div>
@@ -127,20 +127,22 @@ pub fn Billing() -> impl IntoView {
 }
 
 #[component]
-fn Paid(bill: BillOut, on_next: impl Fn() + Send + Sync + 'static) -> impl IntoView {
+fn Paid(bill: InvoiceOut, on_next: impl Fn() + Send + Sync + 'static) -> impl IntoView {
     view! {
-        <div class="panel">
-            <div class="section">
-                <p class="note ok">"Paid. Bill " <strong>{bill.bill_no.clone()}</strong> {bill.receipt_no.clone().map(|r| format!(", receipt {r}"))}</p>
-                <div class="sum">
+        <div class="panel done">
+            <span class="done-mark"><Icon name="check"/></span>
+            <div>
+                <h2>"Paid"</h2>
+                <p class="muted">"Bill " <strong>{bill.invoice_no.clone()}</strong> {bill.receipt_no.clone().map(|r| format!(", receipt {r}"))}</p>
+            </div>
+            <div class="sum">
                     <span>"Bill total"</span><span>{rs(bill.total)}</span>
-                    <span>"Received"</span><span>{rs(bill.paid)}</span>
+                    <span>"Received"</span><span>{rs(bill.amount_paid)}</span>
                     {(bill.balance > 0).then(|| view! { <span>"Balance"</span><span>{rs(bill.balance)}</span> })}
                     {bill.billed_to.clone().map(|t| view! { <span>"Billed to"</span><span>{t}</span> })}
                     {bill.change.filter(|c| *c > 0).map(|c| view! { <span class="total">"Give change"</span><span class="total">{rs(c)}</span> })}
                 </div>
-                <button class="btn primary" style="margin-top:1rem" on:click=move |_| on_next()>"Next patient"</button>
-            </div>
+            <button class="btn primary" on:click=move |_| on_next()>"Next patient"</button>
         </div>
     }
 }
@@ -150,7 +152,7 @@ fn Bill(
     card: ReadyCard,
     services: RwSignal<Vec<Service>>,
     accounts: RwSignal<Vec<CreditAccount>>,
-    on_paid: impl Fn(BillOut) + Clone + Send + Sync + 'static,
+    on_paid: impl Fn(InvoiceOut) + Clone + Send + Sync + 'static,
     on_back: impl Fn() + Send + Sync + 'static,
 ) -> impl IntoView {
     let lines = RwSignal::new(
@@ -159,10 +161,10 @@ fn Bill(
             .map(|c| BillLine {
                 charge_id: Some(c.id.clone()),
                 service_id: None,
-                name: c.name.clone(),
-                price: c.price,
-                gst_pct: c.gst_pct,
-                qty: c.qty,
+                name: c.description.clone(),
+                price: c.unit_price,
+                gst_pct: c.tax_rate,
+                qty: c.quantity,
                 include: true,
             })
             .collect::<Vec<_>>(),
@@ -197,16 +199,18 @@ fn Bill(
     let change = move || parse_rupees(&tendered.get()).map(|t| t - to_collect()).filter(|c| *c >= 0);
 
     let patient_id = card.patient_id.clone();
-    let visit_id = card.visit_id.clone();
+    let encounter_id = card.encounter_id.clone();
+    let invoice_id = card.invoice_id.clone();
     let pay = move |_| {
         if busy.get() {
             return;
         }
         let on_paid = on_paid.clone();
         let m = method.get();
-        let charges: Vec<_> = lines.get().iter().filter(|l| l.include && l.charge_id.is_some()).map(|l| json!({"id": l.charge_id, "qty": l.qty})).collect();
+        let charges: Vec<_> =
+            lines.get().iter().filter(|l| l.include && l.charge_id.is_some()).map(|l| json!({"id": l.charge_id, "quantity": l.qty})).collect();
         let extra: Vec<_> =
-            lines.get().iter().filter(|l| l.include && l.service_id.is_some()).map(|l| json!({"service_id": l.service_id, "qty": l.qty})).collect();
+            lines.get().iter().filter(|l| l.include && l.service_id.is_some()).map(|l| json!({"service_id": l.service_id, "quantity": l.qty})).collect();
         let credit = on_credit().then(|| account.get()).filter(|a| !a.is_empty());
         if on_credit() && credit.is_none() {
             error.set(Some("Pick the insurance or company to bill".into()));
@@ -221,14 +225,14 @@ fn Bill(
             })
         });
         let body = json!({
-            "patient_id": patient_id, "visit_id": visit_id, "charges": charges, "extra": extra,
+            "patient_id": patient_id, "encounter_id": encounter_id, "invoice_id": invoice_id, "charges": charges, "extra": extra,
             "discount_pct": discount.get().trim().parse::<i64>().unwrap_or(0),
             "credit_account_id": credit, "payment": payment, "collect_dues": collect_due.get(),
         });
         busy.set(true);
         error.set(None);
         spawn_local(async move {
-            match api::post::<Data<BillOut>>("/billing/bills", body).await {
+            match api::post::<Data<InvoiceOut>>("/billing/invoices", body).await {
                 Ok(b) => on_paid(b.data),
                 Err(e) => error.set(Some(e)),
             }
@@ -239,60 +243,73 @@ fn Bill(
     let add_service = move |id: String| {
         if let Some(s) = services.get().into_iter().find(|s| s.id == id) {
             lines.update(|ls| {
-                ls.push(BillLine { charge_id: None, service_id: Some(s.id), name: s.name, price: s.price, gst_pct: s.gst_pct, qty: 1, include: true })
+                ls.push(BillLine { charge_id: None, service_id: Some(s.id), name: s.name, price: s.default_price, gst_pct: s.tax_rate, qty: 1, include: true })
             });
         }
         add.set(String::new());
     };
 
+    let sub = [
+        card.token.clone().unwrap_or_default(),
+        card.mrn.clone(),
+        card.age.map(|a| format!("{a} y")).unwrap_or_default(),
+        card.practitioner_name.clone().unwrap_or_default(),
+    ]
+    .into_iter()
+    .filter(|p| !p.is_empty())
+    .collect::<Vec<_>>()
+    .join(", ");
+
     view! {
-        <div class="panel">
-            <div class="section spread">
-                <div>
-                    <button class="btn ghost small back" on:click=move |_| on_back()>"‹ Back"</button>
-                    <h2>{card.patient_name.clone()}</h2>
-                    <span class="muted">{format!("{} · {}{} · {}", card.token, card.mrn, card.age.map(|a| format!(" · {a} y")).unwrap_or_default(), card.doctor_name)}</span>
+        <div class="bill-grid">
+            <div class="bill-main">
+                <div class="bill-head">
+                    <button class="btn icon back" aria-label="Back to the list" on:click=move |_| on_back()><Icon name="back"/></button>
+                    <div class="grow">
+                        <h2>{card.patient_name.clone()}</h2>
+                        <span class="muted">{sub}</span>
+                    </div>
+                </div>
+                <div class="panel">
+                    <table class="lines">
+                        <thead><tr><th class="c-chk"></th><th>"Item"</th><th>"Qty"</th><th class="amt">"Amount"</th></tr></thead>
+                        <tbody>
+                            {move || lines.get().into_iter().enumerate().map(|(i, l)| view! {
+                                <tr>
+                                    <td class="c-chk"><input type="checkbox" aria-label=format!("Include {}", l.name) prop:checked=l.include on:change=move |ev| { let on = event_target_checked(&ev); lines.update(|ls| ls[i].include = on); }/></td>
+                                    <td class="c-item">{l.name.clone()}{(l.gst_pct > 0).then(|| view! { <div class="muted small">{format!("GST {}%", l.gst_pct)}</div> })}</td>
+                                    <td class="c-qty"><Stepper value=l.qty min=1 label="Quantity" on_change=Callback::new(move |q| lines.update(|ls| ls[i].qty = q))/></td>
+                                    <td class="amt">{rs(l.price * l.qty)}</td>
+                                </tr>
+                            }).collect_view()}
+                        </tbody>
+                    </table>
+                    <div class="add-row">
+                        <select class="input" aria-label="Add a test or service" prop:value=move || add.get() on:change=move |ev| add_service(event_target_value(&ev))>
+                            <option value="">"Add a test or service"</option>
+                            {move || services.get().into_iter().map(|s| view! { <option value=s.id.clone()>{format!("{}, {}", s.name, rs(s.default_price))}</option> }).collect_view()}
+                        </select>
+                        <input class="input" inputmode="numeric" placeholder="Discount %" aria-label="Discount percent" prop:value=move || discount.get() on:input=move |ev| discount.set(event_target_value(&ev))/>
+                    </div>
+                </div>
+                <div class="panel section">
+                    <div class="section-title">"Bill to"</div>
+                    <Chips options=vec![("patient".into(), "Patient".into()), ("insurance".into(), "Insurance".into()), ("company".into(), "Company".into())] selected=bill_to label="Bill to"/>
+                    <Show when=on_credit>
+                        <select class="input" aria-label="Insurance or company" prop:value=move || account.get() on:change=move |ev| account.set(event_target_value(&ev))>
+                            <option value="">"Pick the insurance or company"</option>
+                            {move || accounts.get().into_iter().filter(|a| (bill_to.get() == "insurance") == (a.kind == "insurance")).map(|a| view! { <option value=a.id.clone()>{a.name.clone()}</option> }).collect_view()}
+                        </select>
+                    </Show>
+                    {(earlier_due > 0).then(|| view! {
+                        <label class="check note warn">
+                            <input type="checkbox" prop:checked=move || collect_due.get() on:change=move |ev| collect_due.set(event_target_checked(&ev))/>
+                            {format!("Also collect earlier due {}", rs(earlier_due))}
+                        </label>
+                    })}
                 </div>
             </div>
-            <div class="section">
-                <table class="lines">
-                    <thead><tr><th></th><th>"Item"</th><th>"Qty"</th><th class="amt">"Amount"</th></tr></thead>
-                    <tbody>
-                        {move || lines.get().into_iter().enumerate().map(|(i, l)| view! {
-                            <tr>
-                                <td><input type="checkbox" aria-label=format!("Include {}", l.name) prop:checked=l.include on:change=move |ev| { let on = event_target_checked(&ev); lines.update(|ls| ls[i].include = on); }/></td>
-                                <td>{l.name.clone()}{(l.gst_pct > 0).then(|| view! { <span class="muted">{format!("  GST {}%", l.gst_pct)}</span> })}</td>
-                                <td><input class="input qty" inputmode="numeric" aria-label="Quantity" prop:value=l.qty.to_string() on:change=move |ev| { let q = event_target_value(&ev).trim().parse().unwrap_or(1).max(1); lines.update(|ls| ls[i].qty = q); }/></td>
-                                <td class="amt">{rs(l.price * l.qty)}</td>
-                            </tr>
-                        }).collect_view()}
-                    </tbody>
-                </table>
-                <div class="row" style="margin-top:.6rem">
-                    <select class="input grow" aria-label="Add a service" prop:value=move || add.get() on:change=move |ev| add_service(event_target_value(&ev))>
-                        <option value="">"+ Add a test or service"</option>
-                        {move || services.get().into_iter().map(|s| view! { <option value=s.id.clone()>{format!("{} — {}", s.name, rs(s.price))}</option> }).collect_view()}
-                    </select>
-                    <input class="input" style="max-width:8rem" inputmode="numeric" placeholder="Discount %" aria-label="Discount percent" prop:value=move || discount.get() on:input=move |ev| discount.set(event_target_value(&ev))/>
-                </div>
-            </div>
-            <div class="section">
-                <div class="section-title">"Bill to"</div>
-                <Chips options=vec![("patient".into(), "Patient".into()), ("insurance".into(), "Insurance".into()), ("company".into(), "Company".into())] selected=bill_to label="Bill to"/>
-                <Show when=on_credit>
-                    <select class="input" style="margin-top:.6rem" aria-label="Insurance or company" prop:value=move || account.get() on:change=move |ev| account.set(event_target_value(&ev))>
-                        <option value="">"Pick…"</option>
-                        {move || accounts.get().into_iter().filter(|a| (bill_to.get() == "insurance") == (a.kind == "insurance")).map(|a| view! { <option value=a.id.clone()>{a.name.clone()}</option> }).collect_view()}
-                    </select>
-                </Show>
-                {(earlier_due > 0).then(|| view! {
-                    <label class="row note warn" style="margin-top:.7rem">
-                        <input type="checkbox" prop:checked=move || collect_due.get() on:change=move |ev| collect_due.set(event_target_checked(&ev))/>
-                        {format!("Also collect earlier due {}", rs(earlier_due))}
-                    </label>
-                })}
-            </div>
-            <div class="section">
+            <aside class="bill-pay" aria-label="Payment">
                 <div class="sum">
                     {move || sum.get().map(|t| view! {
                         <span>"Subtotal"</span><span>{rs(t.subtotal.0)}</span>
@@ -303,26 +320,32 @@ fn Bill(
                     })}
                     <span class="total">"Collect"</span><span class="total">{move || rs(to_collect())}</span>
                 </div>
-            </div>
-            <div class="section">
-                <Show when=move || { to_collect() > 0 } fallback=|| view! { <p class="muted">"Nothing to collect now; the bill goes to the insurance or company."</p> }>
+                <Show when=move || { to_collect() > 0 } fallback=|| view! { <p class="muted">"Nothing to collect now. The bill goes to the insurance or company."</p> }>
                     <Chips options=super::methods() selected=method label="Payment"/>
                     {move || if method.get() == "cash" {
                         view! {
-                            <div class="row" style="margin-top:.6rem">
-                                <input class="input" style="max-width:12rem" inputmode="decimal" placeholder="Cash given (₹)" aria-label="Cash given" prop:value=move || tendered.get() on:input=move |ev| tendered.set(event_target_value(&ev))/>
-                                {move || change().map(|c| view! { <strong>{format!("Change {}", rs(c))}</strong> })}
+                            <div class="field">
+                                <label for="cash">"Cash given (₹)"</label>
+                                <input id="cash" class="input num" inputmode="decimal" prop:value=move || tendered.get() on:input=move |ev| tendered.set(event_target_value(&ev))/>
+                                {move || change().map(|c| view! { <p class="note ok">"Give change " <strong class="num">{rs(c)}</strong></p> })}
                             </div>
                         }.into_any()
                     } else {
-                        view! { <input class="input" style="margin-top:.6rem" placeholder="Reference no." aria-label="Reference number" prop:value=move || reference.get() on:input=move |ev| reference.set(event_target_value(&ev))/> }.into_any()
+                        view! {
+                            <div class="field">
+                                <label for="payref">"Reference no."</label>
+                                <input id="payref" class="input" prop:value=move || reference.get() on:input=move |ev| reference.set(event_target_value(&ev))/>
+                            </div>
+                        }.into_any()
                     }}
                 </Show>
-                <ErrorNote error=error/>
-                <button class="btn pay" style="margin-top:.8rem" disabled=move || busy.get() || sum.get().is_none() on:click=pay>
-                    {move || if to_collect() > 0 { format!("Pay {}", rs(to_collect())) } else { "Bill".to_owned() }}
-                </button>
-            </div>
+                <div class="paybar">
+                    <ErrorNote error=error/>
+                    <button class="btn pay" disabled=move || busy.get() || sum.get().is_none() on:click=pay>
+                        {move || if to_collect() > 0 { format!("Pay {}", rs(to_collect())) } else { "Bill".to_owned() }}
+                    </button>
+                </div>
+            </aside>
         </div>
     }
 }

@@ -128,6 +128,15 @@ In the route lists below, G = GET, P = POST, U = PUT/PATCH, D = DELETE. All path
 | 32 | Lookups, countries, misc | Countries (phone rules, currency, timezone), generic lookups for pickers (concepts by value set and others), client error reporting, health check | `G countries(/{code})`, `P countries/validate-phone`, `G lookups/{lookup}`, `P client-errors`, `G health` |
 | 33 | Storage / backup (Support) | Per-organization R2 bucket or the platform bucket (`storage_connections`), backups and restore tests, retention pruning | Filament pages and console commands |
 
+**Added after the first research pass (Laravel commits 4–7 Dec 2026, checked 22 Dec 2026):**
+- Super Admin module switches per business (`Subscription/Services/ModuleSwitches.php`): each module follows the plan unless switched on or off; a switch is an override without expiry, and setting it back to the plan ends it. A preset `whatsapp_booking` leaves only Booking + WhatsApp on. A set that leaves a module on without one it needs is refused.
+- Storage: Cloudflare R2 or this server, per company; a per-clinic own bucket; a 3 GB R2 limit; upload compression; a backup folder.
+- Super Admin pages: Backups (with restore), Server status, System logs, Storage & backups, System health, WhatsApp overview, AI connectors overview.
+- WhatsApp: QR / Embedded Signup finds the number when Meta sends only the account id; links go out as buttons instead of bare URLs.
+- Queues: the outbox and reports queues are worked by Horizon.
+
+API check (22 Dec 2026): `php artisan route:list --path=api/v1` gives 543 routes in 118 groups; every group appears in the table above.
+
 **Scheduled jobs** (`routes/console.php`):
 
 | Command | Schedule |

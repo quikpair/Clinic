@@ -1,7 +1,7 @@
 //! End to end on a real SQLite database: demo clinic → reception billing → pharmacy sale.
 
 use clinicflow_domain::billing::Method;
-use clinicflow_store::repo::{auth, billing, demo, pharmacy, visits, whatsapp};
+use clinicflow_store::repo::{auth, billing, demo, encounters, patients, pharmacy, whatsapp};
 use clinicflow_store::{Db, Sealer, Tenants, outbox};
 
 async fn fresh() -> (Db, tempdir::Dir) {
@@ -39,7 +39,10 @@ async fn sign_in() {
     assert!(auth::login(&db, "reception@demo", "wrong-password", "d1").await.is_err());
     assert!(auth::login(&db, "nobody@demo", demo::PASSWORD, "d1").await.is_err());
     let (token, user) = auth::login(&db, "Reception@Demo", demo::PASSWORD, "d1").await.unwrap();
-    assert_eq!(user.role, "reception");
+    assert_eq!(user.role, "receptionist");
+    assert_eq!(user.roles, vec!["receptionist".to_owned()]);
+    assert!(!user.is_admin());
+    assert!(user.clinic_id.is_some());
     assert_eq!(auth::user_by_token(&db, &token).await.unwrap().id, user.id);
     auth::logout(&db, &token).await.unwrap();
     assert!(auth::user_by_token(&db, &token).await.is_err());
@@ -54,7 +57,12 @@ async fn reception_bills_with_earlier_due() {
     assert_eq!(abdul.earlier_due, 115_000);
     assert_eq!(abdul.items.len(), 2);
     let lakshmi = ready.iter().find(|r| r.patient_name == "Lakshmi Devi").unwrap();
-    assert_eq!(lakshmi.status, "awaiting_payment");
+    assert_eq!(lakshmi.status, "planned");
+    assert_eq!(abdul.token.as_deref(), Some("AM-02"), "token prefix from the doctor's initials");
+    let enc = encounters::get(&db, &abdul.encounter_id).await.unwrap();
+    assert!(enc.encounter_no.starts_with("PMN/V/"), "{}", enc.encounter_no);
+    assert_eq!(enc.age, Some(58));
+    assert_eq!(patients::get(&db, &abdul.patient_id).await.unwrap().mrn, "ASC-000002");
 
     // Abdul: consultation 300 + ECG 250 = 550, plus earlier 1,150 → collect 1,700 in cash from 2,000.
     let mut tx = db.begin().await.unwrap();
@@ -62,8 +70,9 @@ async fn reception_bills_with_earlier_due() {
         &mut tx,
         &billing::CounterBill {
             patient_id: abdul.patient_id.clone(),
-            visit_id: Some(abdul.visit_id.clone()),
-            charges: abdul.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), qty: c.qty }).collect(),
+            encounter_id: Some(abdul.encounter_id.clone()),
+            invoice_id: Some(abdul.invoice_id.clone()),
+            charges: abdul.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), quantity: c.quantity }).collect(),
             extra: vec![],
             discount_pct: 0,
             credit_account_id: None,
@@ -71,6 +80,7 @@ async fn reception_bills_with_earlier_due() {
             collect_dues: true,
         },
         "user",
+        None,
         false,
         20,
     )
@@ -78,10 +88,10 @@ async fn reception_bills_with_earlier_due() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(out.total, 55_000);
-    assert_eq!(out.paid, 170_000);
+    assert_eq!(out.amount_paid, 170_000);
     assert_eq!(out.balance, 0);
     assert_eq!(out.change, Some(30_000));
-    assert!(out.bill_no.starts_with("INV/"));
+    assert!(out.invoice_no.starts_with("PMN/INV/"), "{}", out.invoice_no);
     assert_eq!(billing::patient_due(&db, &abdul.patient_id).await.unwrap(), 0);
     assert_eq!(billing::ready_to_bill(&db).await.unwrap().len(), 3);
 
@@ -95,15 +105,16 @@ async fn reception_bills_with_earlier_due() {
     let joseph = ready.iter().find(|r| r.patient_name == "Joseph Varghese").unwrap();
     let bill = billing::CounterBill {
         patient_id: joseph.patient_id.clone(),
-        visit_id: Some(joseph.visit_id.clone()),
-        charges: joseph.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), qty: c.qty }).collect(),
+        encounter_id: Some(joseph.encounter_id.clone()),
+        invoice_id: Some(joseph.invoice_id.clone()),
+        charges: joseph.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), quantity: c.quantity }).collect(),
         extra: vec![],
         discount_pct: 25,
         credit_account_id: None,
         payment: None,
         collect_dues: false,
     };
-    assert!(billing::counter_bill(&mut tx, &bill, "user", false, 20).await.is_err());
+    assert!(billing::counter_bill(&mut tx, &bill, "user", None, false, 20).await.is_err());
     drop(tx);
 
     // Lakshmi pays before check-in: after paying by UPI she is checked in (waiting).
@@ -111,43 +122,47 @@ async fn reception_bills_with_earlier_due() {
     let mut tx = db.begin().await.unwrap();
     let no_ref = billing::CounterBill {
         patient_id: lak.patient_id.clone(),
-        visit_id: Some(lak.visit_id.clone()),
-        charges: lak.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), qty: c.qty }).collect(),
+        encounter_id: Some(lak.encounter_id.clone()),
+        invoice_id: Some(lak.invoice_id.clone()),
+        charges: lak.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), quantity: c.quantity }).collect(),
         extra: vec![],
         discount_pct: 0,
         credit_account_id: None,
         payment: Some(billing::PaymentIn { method: Method::Upi, amount: None, tendered: None, reference: None }),
         collect_dues: false,
     };
-    assert!(billing::counter_bill(&mut tx, &no_ref, "user", false, 20).await.is_err(), "UPI needs a reference");
+    assert!(billing::counter_bill(&mut tx, &no_ref, "user", None, false, 20).await.is_err(), "UPI needs a reference");
     drop(tx);
     let mut tx = db.begin().await.unwrap();
     let with_ref = billing::CounterBill {
         payment: Some(billing::PaymentIn { method: Method::Upi, amount: None, tendered: None, reference: Some("UTR123".into()) }),
         ..no_ref
     };
-    billing::counter_bill(&mut tx, &with_ref, "user", false, 20).await.unwrap();
+    billing::counter_bill(&mut tx, &with_ref, "user", None, false, 20).await.unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(visits::get(&db, &lak.visit_id).await.unwrap().status, "waiting");
+    assert_eq!(encounters::get(&db, &lak.encounter_id).await.unwrap().status, "arrived");
 }
 
 #[tokio::test]
 async fn pharmacy_sells_from_prescription() {
     let (db, _d) = fresh().await;
+    let clinic = encounters::clinic_ids(&db).await.unwrap().remove(0);
     let rx = pharmacy::waiting(&db).await.unwrap();
     assert_eq!(rx.len(), 1);
     let card = &rx[0];
     assert_eq!(card.patient_name, "Sreejith P.");
     assert_eq!(card.items.len(), 3);
-    assert_eq!(card.items[0].qty, 30);
-    assert_eq!(card.items[1].qty, 60);
+    assert_eq!(card.items[0].quantity, 30);
+    assert_eq!(card.items[1].quantity, 60);
+    assert_eq!(card.items[1].frequency, "1-0-1");
+    assert!(card.prescription_no.as_deref().unwrap_or_default().starts_with("PMN/RX/"));
     assert!(card.items[2].medicine.is_none(), "Dolo 650 was written as typed");
 
     // The pharmacist gives Paracetamol 650 for the typed Dolo 650.
     let dolo = pharmacy::search(&db, "paracetamol", 5).await.unwrap().remove(0);
     let mut lines: Vec<pharmacy::SaleLine> =
-        card.items.iter().filter_map(|i| i.medicine.as_ref().map(|m| pharmacy::SaleLine { medicine_id: m.id.clone(), qty: i.qty })).collect();
-    lines.push(pharmacy::SaleLine { medicine_id: dolo.id.clone(), qty: 10 });
+        card.items.iter().filter_map(|i| i.medicine.as_ref().map(|m| pharmacy::SaleLine { medicine_id: m.id.clone(), quantity: i.quantity })).collect();
+    lines.push(pharmacy::SaleLine { medicine_id: dolo.id.clone(), quantity: 10 });
     let sale = pharmacy::Sale {
         patient_id: Some(card.patient_id.clone()),
         prescription_id: Some(card.id.clone()),
@@ -156,40 +171,44 @@ async fn pharmacy_sells_from_prescription() {
         payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: Some(50_000), reference: None }),
     };
     let mut tx = db.begin().await.unwrap();
-    let out = pharmacy::sell(&mut tx, &sale, "user", false, 20).await.unwrap();
+    let out = pharmacy::sell(&mut tx, &sale, "user", &clinic, false, 20).await.unwrap();
     tx.commit().await.unwrap();
     // 30 × 9.85 + 60 × 2.24 + 10 × 2.06 = 295.50 + 134.40 + 20.60 = 450.50 → ₹451.
     assert_eq!(out.total, 45_100);
     assert_eq!(out.change, Some(4_900));
-    assert!(out.bill_no.starts_with("PH/"));
+    assert!(out.invoice_no.starts_with("PMN/INV/"));
+    let moves: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM stock_movements WHERE type = 'dispense'").fetch_one(db.pool()).await.unwrap();
+    assert_eq!(moves, 3);
+    let given: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM medication_dispenses").fetch_one(db.pool()).await.unwrap();
+    assert_eq!(given, 3);
     assert!(pharmacy::waiting(&db).await.unwrap().is_empty());
     let telmi = pharmacy::search(&db, "telmisartan", 5).await.unwrap().remove(0);
     assert_eq!(telmi.in_stock, 16);
 
     // Selling the same prescription twice is refused; Schedule H without a prescription too.
     let mut tx = db.begin().await.unwrap();
-    assert!(pharmacy::sell(&mut tx, &sale, "user", false, 20).await.is_err());
+    assert!(pharmacy::sell(&mut tx, &sale, "user", &clinic, false, 20).await.is_err());
     drop(tx);
     let mut tx = db.begin().await.unwrap();
     let no_rx = pharmacy::Sale {
         patient_id: None,
         prescription_id: None,
-        lines: vec![pharmacy::SaleLine { medicine_id: telmi.id.clone(), qty: 10 }],
+        lines: vec![pharmacy::SaleLine { medicine_id: telmi.id.clone(), quantity: 10 }],
         discount_pct: 0,
         payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
     };
-    assert!(pharmacy::sell(&mut tx, &no_rx, "user", false, 20).await.is_err());
+    assert!(pharmacy::sell(&mut tx, &no_rx, "user", &clinic, false, 20).await.is_err());
     drop(tx);
     // More than in stock is refused.
     let mut tx = db.begin().await.unwrap();
     let too_many = pharmacy::Sale {
         patient_id: None,
         prescription_id: None,
-        lines: vec![pharmacy::SaleLine { medicine_id: dolo.id.clone(), qty: 10_000 }],
+        lines: vec![pharmacy::SaleLine { medicine_id: dolo.id.clone(), quantity: 10_000 }],
         discount_pct: 0,
         payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
     };
-    assert!(pharmacy::sell(&mut tx, &too_many, "user", false, 20).await.is_err());
+    assert!(pharmacy::sell(&mut tx, &too_many, "user", &clinic, false, 20).await.is_err());
 }
 
 #[tokio::test]

@@ -15,13 +15,14 @@
 | D-1 | **Pure Rust UI: Leptos inside Tauri 2** (decided 2026-12-22) | One language and shared types end to end; Tauri plugins for print/update/mobile. Cost: we build our own grid, scheduler and pickers (doc 01 §1) |
 | T-9 | Super admin is its own app with its own navigation (Overview, Tenants, Plans, Devices, Storage, Backups, Health, Settings) — never the clinic's screens | Different job, different people |
 | T-10 | One UI, three layouts by available width: desktop (≥1100 px), tablet (700–1099), phone (<700) | Same screens arranged properly on each device (doc 06 §2a) |
+| D-3 | **One database per tenant (group with branches)** (decided 2026-12-22) | Needed for offline hubs and per-tenant storage; a branch can still be split out later |
+| D-8 | **Today's FHIR-aligned schema, with four differences** (decided 2026-12-22) | Same tables, columns, statuses and FHIR R4 mappings as today's ClinicFlow (`research-existing-app.md`), except: one database per tenant instead of `organization_id` in a shared one; UUIDv7 ids instead of ULID (imported ULIDs kept as they are); money in integer paise instead of `DECIMAL(12,2)`; no database triggers (append-only rules in the service layer) |
 
 ## Open — need your answer
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | D-2 | Product name for the new app | keep "ClinicFlow" · new name | Keep ClinicFlow, version 2 |
-| D-3 | Tenant = clinic or group? | DB per tenant (group with branches) · DB per branch | Per tenant; a branch can still be split out later |
 | D-4 | Printed MRN format | node-prefixed `CLN-S1-000123` · reserved number blocks | Reserved blocks (short numbers) |
 | D-5 | First pilot clinics and their modules | — | Pick 2 Booking-only + 1 full clinic |
 | D-6 | Apple developer account + code-signing certificates (Mac, Windows) | — | Needed before phase 0 ends for auto-update |

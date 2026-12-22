@@ -7,13 +7,13 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct Number {
     pub id: String,
-    pub account_id: String,
+    pub whatsapp_business_account_id: String,
     pub phone_number_id: String,
     pub display_phone_number: String,
     pub verified_name: Option<String>,
     pub quality_rating: Option<String>,
     pub status: String,
-    pub active: i64,
+    pub is_active: i64,
     pub onboarding_type: String,
     pub bot_scope: String,
     pub clinic_id: Option<String>,
@@ -33,9 +33,9 @@ impl Number {
     }
 }
 
-const NUM: &str = "SELECT n.id, n.account_id, n.phone_number_id, n.display_phone_number, n.verified_name, n.quality_rating, n.status, n.active, n.onboarding_type, n.bot_scope, n.clinic_id, \
+const NUM: &str = "SELECT n.id, n.whatsapp_business_account_id, n.phone_number_id, n.display_phone_number, n.verified_name, n.quality_rating, n.status, n.is_active, n.onboarding_type, n.bot_scope, n.clinic_id, \
     n.contacts_sync_requested_at, n.history_sync_requested_at, n.contacts_synced_at, n.history_synced_at, n.last_app_echo_at, n.sync_error, n.connected_at, a.waba_id \
-    FROM wa_numbers n JOIN wa_accounts a ON a.id = n.account_id";
+    FROM whatsapp_phone_numbers n JOIN whatsapp_business_accounts a ON a.id = n.whatsapp_business_account_id";
 
 pub async fn numbers(db: &Db) -> Result<Vec<Number>> {
     Ok(sqlx::query_as(&format!("{NUM} WHERE n.deleted_at IS NULL ORDER BY n.connected_at")).fetch_all(db.pool()).await?)
@@ -51,7 +51,7 @@ pub async fn number_by_id(db: &Db, id: &str) -> Result<Number> {
 
 /// The sealed business token of the account a number belongs to.
 pub async fn sealed_token(db: &Db, account_id: &str) -> Result<String> {
-    sqlx::query_scalar(&db.sql("SELECT access_token_sealed FROM wa_accounts WHERE id = ?"))
+    sqlx::query_scalar(&db.sql("SELECT access_token_sealed FROM whatsapp_business_accounts WHERE id = ?"))
         .bind(account_id)
         .fetch_optional(db.pool())
         .await?
@@ -59,7 +59,7 @@ pub async fn sealed_token(db: &Db, account_id: &str) -> Result<String> {
 }
 
 pub async fn active_number_count(db: &Db) -> Result<i64> {
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM wa_numbers WHERE active = 1 AND deleted_at IS NULL").fetch_one(db.pool()).await?)
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM whatsapp_phone_numbers WHERE is_active = 1 AND deleted_at IS NULL").fetch_one(db.pool()).await?)
 }
 
 pub struct ConnectRow<'a> {
@@ -79,10 +79,10 @@ pub struct ConnectRow<'a> {
 pub async fn save_connection(tx: &mut Tx, c: &ConnectRow<'_>) -> Result<String> {
     let now = now_ms();
     let existing: Option<String> =
-        sqlx::query_scalar(&tx.sql("SELECT id FROM wa_accounts WHERE waba_id = ?")).bind(c.waba_id).fetch_optional(&mut *tx.tx).await?;
+        sqlx::query_scalar(&tx.sql("SELECT id FROM whatsapp_business_accounts WHERE waba_id = ?")).bind(c.waba_id).fetch_optional(&mut *tx.tx).await?;
     let account_id = match existing {
         Some(id) => {
-            let q = tx.sql("UPDATE wa_accounts SET business_id = ?, name = ?, access_token_sealed = ?, status = 'connected', connected_via = ?, subscribed_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
+            let q = tx.sql("UPDATE whatsapp_business_accounts SET business_id = ?, name = ?, access_token_sealed = ?, status = 'connected', connected_via = ?, subscribed_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
             let (hlc, dev) = (tx.hlc(), tx.device());
             sqlx::query(&q)
                 .bind(c.business_id)
@@ -99,7 +99,7 @@ pub async fn save_connection(tx: &mut Tx, c: &ConnectRow<'_>) -> Result<String> 
         }
         None => {
             let id = clinicflow_domain::new_id();
-            let q = tx.sql("INSERT INTO wa_accounts (id, waba_id, business_id, name, access_token_sealed, status, connected_via, subscribed_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 'connected', ?, ?, 1, ?, ?)");
+            let q = tx.sql("INSERT INTO whatsapp_business_accounts (id, waba_id, business_id, name, access_token_sealed, provider, status, connected_via, subscribed_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 'meta', 'connected', ?, ?, 1, ?, ?)");
             let (hlc, dev) = (tx.hlc(), tx.device());
             sqlx::query(&q)
                 .bind(&id)
@@ -117,12 +117,14 @@ pub async fn save_connection(tx: &mut Tx, c: &ConnectRow<'_>) -> Result<String> 
         }
     };
     // The token itself is never written to the change log.
-    tx.log("wa_accounts", &account_id, "upsert", &json!({"waba_id": c.waba_id, "via": c.via})).await?;
-    let existing: Option<String> =
-        sqlx::query_scalar(&tx.sql("SELECT id FROM wa_numbers WHERE phone_number_id = ?")).bind(c.phone_number_id).fetch_optional(&mut *tx.tx).await?;
+    tx.log("whatsapp_business_accounts", &account_id, "upsert", &json!({"waba_id": c.waba_id, "via": c.via})).await?;
+    let existing: Option<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM whatsapp_phone_numbers WHERE phone_number_id = ?"))
+        .bind(c.phone_number_id)
+        .fetch_optional(&mut *tx.tx)
+        .await?;
     let number_id = match existing {
         Some(id) => {
-            let q = tx.sql("UPDATE wa_numbers SET account_id = ?, display_phone_number = ?, verified_name = ?, quality_rating = ?, status = 'connected', active = 1, onboarding_type = ?, sync_error = NULL, clinic_id = COALESCE(clinic_id, ?), connected_at = ?, deleted_at = NULL, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
+            let q = tx.sql("UPDATE whatsapp_phone_numbers SET whatsapp_business_account_id = ?, display_phone_number = ?, verified_name = ?, quality_rating = ?, status = 'connected', is_active = 1, onboarding_type = ?, sync_error = NULL, clinic_id = COALESCE(clinic_id, ?), connected_at = ?, deleted_at = NULL, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
             let (hlc, dev) = (tx.hlc(), tx.device());
             sqlx::query(&q)
                 .bind(&account_id)
@@ -141,7 +143,7 @@ pub async fn save_connection(tx: &mut Tx, c: &ConnectRow<'_>) -> Result<String> 
         }
         None => {
             let id = clinicflow_domain::new_id();
-            let q = tx.sql("INSERT INTO wa_numbers (id, account_id, phone_number_id, display_phone_number, verified_name, quality_rating, status, active, onboarding_type, bot_scope, clinic_id, connected_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, 'connected', 1, ?, 'all', ?, ?, 1, ?, ?)");
+            let q = tx.sql("INSERT INTO whatsapp_phone_numbers (id, whatsapp_business_account_id, phone_number_id, display_phone_number, verified_name, quality_rating, status, is_active, onboarding_type, bot_scope, clinic_id, connected_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, 'connected', 1, ?, 'all', ?, ?, 1, ?, ?)");
             let (hlc, dev) = (tx.hlc(), tx.device());
             sqlx::query(&q)
                 .bind(&id)
@@ -161,7 +163,7 @@ pub async fn save_connection(tx: &mut Tx, c: &ConnectRow<'_>) -> Result<String> 
         }
     };
     tx.log(
-        "wa_numbers",
+        "whatsapp_phone_numbers",
         &number_id,
         "upsert",
         &json!({"phone_number_id": c.phone_number_id, "display": c.display_phone_number, "onboarding_type": c.onboarding_type}),
@@ -189,7 +191,7 @@ impl NumberField {
 }
 
 pub async fn set_text(db: &Db, id: &str, field: NumberField, value: Option<&str>) -> Result<()> {
-    let q = db.sql(&format!("UPDATE wa_numbers SET {} = ? WHERE id = ?", field.column()));
+    let q = db.sql(&format!("UPDATE whatsapp_phone_numbers SET {} = ? WHERE id = ?", field.column()));
     sqlx::query(&q).bind(value).bind(id).execute(db.pool()).await?;
     Ok(())
 }
@@ -200,12 +202,12 @@ pub async fn stamp_number(db: &Db, id: &str, column: &str) -> Result<()> {
     if !ALLOWED.contains(&column) {
         return Err(StoreError::Invalid(format!("not a time column: {column}")));
     }
-    sqlx::query(&db.sql(&format!("UPDATE wa_numbers SET {column} = ? WHERE id = ?"))).bind(now_ms()).bind(id).execute(db.pool()).await?;
+    sqlx::query(&db.sql(&format!("UPDATE whatsapp_phone_numbers SET {column} = ? WHERE id = ?"))).bind(now_ms()).bind(id).execute(db.pool()).await?;
     Ok(())
 }
 
 pub async fn disconnect(db: &Db, id: &str) -> Result<()> {
-    sqlx::query(&db.sql("UPDATE wa_numbers SET active = 0, status = 'disconnected' WHERE id = ?")).bind(id).execute(db.pool()).await?;
+    sqlx::query(&db.sql("UPDATE whatsapp_phone_numbers SET is_active = 0, status = 'disconnected' WHERE id = ?")).bind(id).execute(db.pool()).await?;
     Ok(())
 }
 
@@ -272,12 +274,12 @@ pub async fn inbox_fail(db: &Db, row: &InboxRow, err: &str) -> Result<()> {
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct Conversation {
     pub id: String,
-    pub number_id: String,
+    pub whatsapp_phone_number_id: String,
     pub wa_id: String,
     pub contact_name: Option<String>,
     pub patient_id: Option<String>,
     pub state: String,
-    pub assigned_to: Option<String>,
+    pub assigned_user_id: Option<String>,
     pub bot_paused_until: Option<i64>,
     pub last_message_at: Option<i64>,
     pub last_inbound_at: Option<i64>,
@@ -285,21 +287,21 @@ pub struct Conversation {
     pub unread: i64,
 }
 
-const CONV: &str = "SELECT id, number_id, wa_id, contact_name, patient_id, state, assigned_to, bot_paused_until, last_message_at, last_inbound_at, last_message_preview, unread FROM wa_conversations";
+const CONV: &str = "SELECT id, whatsapp_phone_number_id, wa_id, contact_name, patient_id, state, assigned_user_id, bot_paused_until, last_message_at, last_inbound_at, last_message_preview, unread FROM whatsapp_conversations";
 
 /// One conversation per (number, sender); made on first contact with `state`.
 pub async fn conversation(db: &Db, number_id: &str, wa_id: &str, state: &str) -> Result<Conversation> {
-    let find = db.sql(&format!("{CONV} WHERE number_id = ? AND wa_id = ?"));
+    let find = db.sql(&format!("{CONV} WHERE whatsapp_phone_number_id = ? AND wa_id = ?"));
     if let Some(c) = sqlx::query_as(&find).bind(number_id).bind(wa_id).fetch_optional(db.pool()).await? {
         return Ok(c);
     }
     let id = clinicflow_domain::new_id();
     let mut tx = db.begin().await?;
-    let q = tx.sql("INSERT INTO wa_conversations (id, number_id, wa_id, state, unread, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, 0, 1, ?, ?) ON CONFLICT (number_id, wa_id) DO NOTHING");
+    let q = tx.sql("INSERT INTO whatsapp_conversations (id, whatsapp_phone_number_id, wa_id, state, unread, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, 0, 1, ?, ?) ON CONFLICT (whatsapp_phone_number_id, wa_id) DO NOTHING");
     let (hlc, dev) = (tx.hlc(), tx.device());
     let r = sqlx::query(&q).bind(&id).bind(number_id).bind(wa_id).bind(state).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
     if r.rows_affected() == 1 {
-        tx.log("wa_conversations", &id, "insert", &json!({"number_id": number_id, "wa_id": wa_id, "state": state})).await?;
+        tx.log("whatsapp_conversations", &id, "insert", &json!({"whatsapp_phone_number_id": number_id, "wa_id": wa_id, "state": state})).await?;
     }
     tx.commit().await?;
     sqlx::query_as(&find).bind(number_id).bind(wa_id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)
@@ -378,7 +380,7 @@ pub async fn update_conversation(tx: &mut Tx, id: &str, u: &ConvUpdate) -> Resul
         text.push(Some(n.chars().take(160).collect()));
         order.push('t');
     }
-    let q = tx.sql(&format!("UPDATE wa_conversations SET {} WHERE id = ?", sets.join(", ")));
+    let q = tx.sql(&format!("UPDATE whatsapp_conversations SET {} WHERE id = ?", sets.join(", ")));
     let (hlc, dev) = (tx.hlc(), tx.device());
     let mut query = sqlx::query(&q).bind(hlc).bind(dev);
     let (mut ti, mut ni) = (text.into_iter(), nums.into_iter());
@@ -386,17 +388,18 @@ pub async fn update_conversation(tx: &mut Tx, id: &str, u: &ConvUpdate) -> Resul
         query = if k == 't' { query.bind(ti.next().flatten()) } else { query.bind(ni.next().flatten()) };
     }
     query.bind(id).execute(&mut *tx.tx).await?;
-    tx.log("wa_conversations", id, "update", &json!({"state": u.state})).await?;
+    tx.log("whatsapp_conversations", id, "update", &json!({"state": u.state})).await?;
     Ok(())
 }
 
 pub async fn fill_contact_name(db: &Db, number_id: &str, wa_id: &str, name: &str) -> Result<u64> {
-    let r = sqlx::query(&db.sql("UPDATE wa_conversations SET contact_name = ? WHERE number_id = ? AND wa_id = ? AND contact_name IS NULL"))
-        .bind(name)
-        .bind(number_id)
-        .bind(wa_id)
-        .execute(db.pool())
-        .await?;
+    let r =
+        sqlx::query(&db.sql("UPDATE whatsapp_conversations SET contact_name = ? WHERE whatsapp_phone_number_id = ? AND wa_id = ? AND contact_name IS NULL"))
+            .bind(name)
+            .bind(number_id)
+            .bind(wa_id)
+            .execute(db.pool())
+            .await?;
     Ok(r.rows_affected())
 }
 
@@ -405,15 +408,17 @@ pub async fn fill_contact_name(db: &Db, number_id: &str, wa_id: &str, name: &str
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct Message {
     pub id: String,
-    pub conversation_id: String,
+    pub whatsapp_conversation_id: String,
     pub direction: String,
     pub source: String,
     pub wamid: Option<String>,
+    #[sqlx(rename = "type")]
+    #[serde(rename = "type")]
     pub kind: String,
     pub body: Option<String>,
     pub status: String,
     pub error: Option<String>,
-    pub sent_by: Option<String>,
+    pub sent_by_user_id: Option<String>,
     pub created_at: i64,
 }
 
@@ -433,13 +438,13 @@ pub struct NewMessage<'a> {
 /// Store a message. `Ok(None)` when a message with this wamid is already stored.
 pub async fn insert_message(tx: &mut Tx, m: &NewMessage<'_>) -> Result<Option<String>> {
     if let Some(w) = m.wamid {
-        let seen: Option<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM wa_messages WHERE wamid = ?")).bind(w).fetch_optional(&mut *tx.tx).await?;
+        let seen: Option<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM whatsapp_messages WHERE wamid = ?")).bind(w).fetch_optional(&mut *tx.tx).await?;
         if seen.is_some() {
             return Ok(None);
         }
     }
     let id = clinicflow_domain::new_id();
-    let q = tx.sql("INSERT INTO wa_messages (id, conversation_id, direction, source, wamid, kind, body, payload, status, sent_by, created_at, status_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)");
+    let q = tx.sql("INSERT INTO whatsapp_messages (id, whatsapp_conversation_id, direction, source, wamid, type, body, payload, status, sent_by_user_id, created_at, status_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)");
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&q)
         .bind(&id)
@@ -458,12 +463,18 @@ pub async fn insert_message(tx: &mut Tx, m: &NewMessage<'_>) -> Result<Option<St
         .bind(dev)
         .execute(&mut *tx.tx)
         .await?;
-    tx.log("wa_messages", &id, "insert", &json!({"conversation_id": m.conversation_id, "direction": m.direction, "source": m.source, "kind": m.kind})).await?;
+    tx.log(
+        "whatsapp_messages",
+        &id,
+        "insert",
+        &json!({"whatsapp_conversation_id": m.conversation_id, "direction": m.direction, "source": m.source, "kind": m.kind}),
+    )
+    .await?;
     Ok(Some(id))
 }
 
 pub async fn messages(db: &Db, conversation_id: &str, limit: i64) -> Result<Vec<Message>> {
-    let mut v: Vec<Message> = sqlx::query_as(&db.sql("SELECT id, conversation_id, direction, source, wamid, kind, body, status, error, sent_by, created_at FROM wa_messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT ?"))
+    let mut v: Vec<Message> = sqlx::query_as(&db.sql("SELECT id, whatsapp_conversation_id, direction, source, wamid, type, body, status, error, sent_by_user_id, created_at FROM whatsapp_messages WHERE whatsapp_conversation_id = ? ORDER BY created_at DESC LIMIT ?"))
         .bind(conversation_id)
         .bind(limit)
         .fetch_all(db.pool())
@@ -482,12 +493,12 @@ pub async fn set_status(db: &Db, wamid: &str, status: &str, error: Option<&str>)
         "failed" => 9,
         _ => -1,
     };
-    let cur: Option<String> = sqlx::query_scalar(&db.sql("SELECT status FROM wa_messages WHERE wamid = ?")).bind(wamid).fetch_optional(db.pool()).await?;
+    let cur: Option<String> = sqlx::query_scalar(&db.sql("SELECT status FROM whatsapp_messages WHERE wamid = ?")).bind(wamid).fetch_optional(db.pool()).await?;
     let Some(cur) = cur else { return Ok(()) };
     if rank(status) <= rank(&cur) {
         return Ok(());
     }
-    sqlx::query(&db.sql("UPDATE wa_messages SET status = ?, error = ?, status_at = ? WHERE wamid = ?"))
+    sqlx::query(&db.sql("UPDATE whatsapp_messages SET status = ?, error = ?, status_at = ? WHERE wamid = ?"))
         .bind(status)
         .bind(error)
         .bind(now_ms())
@@ -499,7 +510,7 @@ pub async fn set_status(db: &Db, wamid: &str, status: &str, error: Option<&str>)
 
 /// After the worker sends a queued message: its wamid and status.
 pub async fn mark_sent(db: &Db, message_id: &str, wamid: Option<&str>, status: &str, error: Option<&str>) -> Result<()> {
-    sqlx::query(&db.sql("UPDATE wa_messages SET wamid = ?, status = ?, error = ?, status_at = ? WHERE id = ?"))
+    sqlx::query(&db.sql("UPDATE whatsapp_messages SET wamid = ?, status = ?, error = ?, status_at = ? WHERE id = ?"))
         .bind(wamid)
         .bind(status)
         .bind(error)

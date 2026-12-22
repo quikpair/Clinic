@@ -73,7 +73,7 @@ async fn coexistence_signup_and_webhooks() {
     assert!(calls.iter().any(|c| c.starts_with("subscribe_app waba1")));
     assert!(!calls.iter().any(|c| c.starts_with("register")), "coexistence numbers are not registered: {calls:?}");
     // The token is sealed in the database, never stored in plain text.
-    let sealed = wa::sealed_token(&db, &n.account_id).await.unwrap();
+    let sealed = wa::sealed_token(&db, &n.whatsapp_business_account_id).await.unwrap();
     assert!(!sealed.contains("token-for-abc"));
     assert_eq!(w.tenants.sealer().open(&sealed).unwrap(), "token-for-abc");
 
@@ -191,11 +191,15 @@ async fn coexistence_signup_and_webhooks() {
     let last = wa::messages(&db, &conv.id, 20).await.unwrap().pop().unwrap();
     assert_eq!((last.source.as_str(), last.status.as_str()), ("staff", "sent"));
 
-    // Asking for staff hands the chat over and tells reception.
+    // Asking for staff hands the chat over and tells everyone at reception.
+    assert!(clinicflow_store::repo::demo::seed(&db).await.unwrap());
     w.wa.set_state(&db, &conv.id, "bot").await.unwrap();
     post(&w, &text_msg("waba1-app", "wamid.3", "919800000001", "staff")).await;
     w.wa.process_inbox(&db).await.unwrap();
     assert_eq!(wa::conversation_by_id(&db, &conv.id).await.unwrap().state, "human");
+    let (_, reception) = clinicflow_store::repo::auth::login(&db, "reception@demo", clinicflow_store::repo::demo::PASSWORD, "t").await.unwrap();
+    let bell = clinicflow_store::repo::notifications::for_user(&db, &reception.id, 20).await.unwrap();
+    assert!(bell.iter().any(|n| n.kind == "whatsapp.handover"), "{bell:?}");
 }
 
 #[tokio::test]

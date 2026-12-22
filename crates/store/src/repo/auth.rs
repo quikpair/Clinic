@@ -1,4 +1,5 @@
-//! Staff accounts and sign-in sessions. Passwords: Argon2id. Session tokens: random, stored only as a SHA-256 hash.
+//! Staff accounts, roles and sign-in sessions (today's `users`, `roles`, `user_roles`, `user_clinics`).
+//! Passwords: Argon2id. Session tokens: random, stored only as a SHA-256 hash.
 
 use crate::{Db, Result, StoreError, Tx, now_ms};
 use argon2::Argon2;
@@ -11,18 +12,34 @@ use sha2::{Digest, Sha256};
 
 pub const SESSION_MS: i64 = 12 * 3600 * 1000;
 
-#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+#[derive(sqlx::FromRow)]
+struct UserRow {
+    id: String,
+    email: String,
+    name: String,
+}
+
+/// A signed-in staff member with their roles and default clinic.
+#[derive(Debug, Clone, Serialize)]
 pub struct User {
     pub id: String,
     pub email: String,
     pub name: String,
+    /// Main role (the first of `roles` in [`Role::ALL`] order); screens pick their home page from it.
     pub role: String,
+    pub roles: Vec<String>,
     pub clinic_id: Option<String>,
 }
 
 impl User {
+    pub fn role_list(&self) -> Vec<Role> {
+        self.roles.iter().filter_map(|r| Role::parse(r)).collect()
+    }
     pub fn role(&self) -> Role {
         Role::parse(&self.role).unwrap_or(Role::Nurse)
+    }
+    pub fn is_admin(&self) -> bool {
+        self.role_list().iter().any(|r| r.is_admin())
     }
 }
 
@@ -39,36 +56,86 @@ fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
+/// Make sure the role exists (a system role) and return its id.
+pub async fn ensure_role(tx: &mut Tx, role: Role) -> Result<String> {
+    let found: Option<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM roles WHERE key = ?")).bind(role.as_str()).fetch_optional(&mut *tx.tx).await?;
+    if let Some(id) = found {
+        return Ok(id);
+    }
+    let id = clinicflow_domain::new_id();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql("INSERT INTO roles (id, key, name, is_system, version, updated_at, updated_by_device) VALUES (?, ?, ?, 1, 1, ?, ?)"))
+        .bind(&id)
+        .bind(role.as_str())
+        .bind(role.label())
+        .bind(hlc)
+        .bind(dev)
+        .execute(&mut *tx.tx)
+        .await?;
+    tx.log("roles", &id, "insert", &json!({"key": role.as_str()})).await?;
+    Ok(id)
+}
+
+/// Give a user a role, for one clinic or (`None`) the whole organization.
+pub async fn grant(tx: &mut Tx, user_id: &str, role: Role, clinic_id: Option<&str>) -> Result<()> {
+    let role_id = ensure_role(tx, role).await?;
+    let id = clinicflow_domain::new_id();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    let q = tx.sql(
+        "INSERT INTO user_roles (id, user_id, role_id, clinic_id, clinic_key, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, ?, ?) \
+         ON CONFLICT (user_id, role_id, clinic_key) DO NOTHING",
+    );
+    sqlx::query(&q).bind(&id).bind(user_id).bind(&role_id).bind(clinic_id).bind(clinic_id.unwrap_or("")).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+    tx.log("user_roles", &id, "insert", &json!({"user_id": user_id, "role": role.as_str(), "clinic_id": clinic_id})).await
+}
+
 pub async fn create_user(tx: &mut Tx, email: &str, name: &str, role: Role, password: &str, clinic_id: Option<&str>) -> Result<String> {
     if password.len() < 8 {
         return Err(StoreError::Invalid("Password must be at least 8 characters".into()));
     }
     let id = clinicflow_domain::new_id();
     let hash = hash_password(password)?;
-    let q = tx.sql("INSERT INTO users (id, email, name, role, password_hash, clinic_id, active, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)");
+    let q = tx.sql(
+        "INSERT INTO users (id, name, email, password_hash, status, created_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, 'active', ?, 1, ?, ?)",
+    );
     let (hlc, dev) = (tx.hlc(), tx.device());
-    sqlx::query(&q)
-        .bind(&id)
-        .bind(email.to_lowercase())
-        .bind(name)
-        .bind(role.as_str())
-        .bind(hash)
-        .bind(clinic_id)
-        .bind(hlc)
-        .bind(dev)
-        .execute(&mut *tx.tx)
-        .await?;
-    tx.log("users", &id, "insert", &json!({"email": email, "name": name, "role": role.as_str()})).await?;
+    sqlx::query(&q).bind(&id).bind(name).bind(email.to_lowercase()).bind(hash).bind(now_ms()).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+    // The password hash never goes into the change log.
+    tx.log("users", &id, "insert", &json!({"email": email, "name": name})).await?;
+    if let Some(c) = clinic_id {
+        let (hlc, dev) = (tx.hlc(), tx.device());
+        sqlx::query(&tx.sql("INSERT INTO user_clinics (user_id, clinic_id, is_default, version, updated_at, updated_by_device) VALUES (?, ?, 1, 1, ?, ?)"))
+            .bind(&id)
+            .bind(c)
+            .bind(hlc)
+            .bind(dev)
+            .execute(&mut *tx.tx)
+            .await?;
+        tx.log("user_clinics", &id, "insert", &json!({"clinic_id": c})).await?;
+    }
+    grant(tx, &id, role, if role == Role::CompanyAdmin { None } else { clinic_id }).await?;
     Ok(id)
+}
+
+/// Active users holding a role (notifications sent to a role go to each of them).
+pub async fn users_with_role(tx: &mut Tx, role: Role) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(&tx.sql(
+        "SELECT DISTINCT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id \
+         WHERE r.key = ? AND u.status = 'active' AND u.deleted_at IS NULL AND ur.deleted_at IS NULL",
+    ))
+    .bind(role.as_str())
+    .fetch_all(&mut *tx.tx)
+    .await?)
 }
 
 /// Check the password and open a session. Returns the raw token (shown once) and the user.
 /// The same error for a wrong email and a wrong password, so accounts cannot be guessed.
 pub async fn login(db: &Db, email: &str, password: &str, device_id: &str) -> Result<(String, User)> {
-    let row: Option<(String, String)> = sqlx::query_as(&db.sql("SELECT id, password_hash FROM users WHERE email = ? AND active = 1 AND deleted_at IS NULL"))
-        .bind(email.trim().to_lowercase())
-        .fetch_optional(db.pool())
-        .await?;
+    let row: Option<(String, String)> =
+        sqlx::query_as(&db.sql("SELECT id, password_hash FROM users WHERE email = ? AND status = 'active' AND deleted_at IS NULL"))
+            .bind(email.trim().to_lowercase())
+            .fetch_optional(db.pool())
+            .await?;
     let id = match row {
         Some((id, hash)) if verify_password(password, &hash) => id,
         Some(_) => return Err(StoreError::Invalid("Wrong email or password".into())),
@@ -91,25 +158,38 @@ pub async fn login(db: &Db, email: &str, password: &str, device_id: &str) -> Res
         .bind(now + SESSION_MS)
         .execute(db.pool())
         .await?;
+    sqlx::query(&db.sql("UPDATE users SET last_login_at = ? WHERE id = ?")).bind(now).bind(&id).execute(db.pool()).await?;
     let user = user_by_id(db, &id).await?;
     Ok((token, user))
 }
 
 pub async fn user_by_token(db: &Db, token: &str) -> Result<User> {
-    sqlx::query_as(&db.sql("SELECT u.id, u.email, u.name, u.role, u.clinic_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1"))
-        .bind(token_hash(token))
-        .bind(now_ms())
-        .fetch_optional(db.pool())
-        .await?
-        .ok_or(StoreError::NotFound)
+    let id: Option<String> = sqlx::query_scalar(&db.sql(
+        "SELECT u.id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active' AND u.deleted_at IS NULL",
+    ))
+    .bind(token_hash(token))
+    .bind(now_ms())
+    .fetch_optional(db.pool())
+    .await?;
+    user_by_id(db, &id.ok_or(StoreError::NotFound)?).await
 }
 
 pub async fn user_by_id(db: &Db, id: &str) -> Result<User> {
-    sqlx::query_as(&db.sql("SELECT id, email, name, role, clinic_id FROM users WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(db.pool())
-        .await?
-        .ok_or(StoreError::NotFound)
+    let u: UserRow =
+        sqlx::query_as(&db.sql("SELECT id, email, name FROM users WHERE id = ?")).bind(id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)?;
+    let keys: Vec<String> = sqlx::query_scalar(
+        &db.sql("SELECT DISTINCT r.key FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? AND ur.deleted_at IS NULL"),
+    )
+    .bind(id)
+    .fetch_all(db.pool())
+    .await?;
+    let roles: Vec<String> = Role::ALL.iter().map(|r| r.as_str()).filter(|k| keys.iter().any(|x| x == k)).map(String::from).collect();
+    let clinic_id: Option<String> =
+        sqlx::query_scalar(&db.sql("SELECT clinic_id FROM user_clinics WHERE user_id = ? AND deleted_at IS NULL ORDER BY is_default DESC LIMIT 1"))
+            .bind(id)
+            .fetch_optional(db.pool())
+            .await?;
+    Ok(User { id: u.id, email: u.email, name: u.name, role: roles.first().cloned().unwrap_or_default(), roles, clinic_id })
 }
 
 pub async fn logout(db: &Db, token: &str) -> Result<()> {

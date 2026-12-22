@@ -95,29 +95,29 @@ pub fn check_discount(discount_pct: i64, max_pct: i64, is_admin: bool) -> Result
     Ok(())
 }
 
-/// An open bill with money still due.
+/// An open invoice with money still due.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Due {
-    pub bill_id: String,
-    /// Clinic day the bill belongs to, `YYYY-MM-DD`; older bills are paid first.
+    pub invoice_id: String,
+    /// Clinic day the invoice belongs to, `YYYY-MM-DD`; older invoices are paid first.
     pub visit_date: String,
     pub balance: Paise,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Allocation {
-    pub bill_id: String,
+    pub invoice_id: String,
     pub amount: Paise,
 }
 
-/// Spread one payment over open bills, oldest first. No overpayment (there is no wallet).
+/// Spread one payment over open invoices, oldest first. No overpayment (there is no wallet).
 pub fn allocate(amount: Paise, dues: &[Due]) -> Result<Vec<Allocation>, BillError> {
     let due: Paise = dues.iter().map(|d| d.balance).sum();
     if amount > due {
         return Err(BillError::Overpaid { paid: amount, due });
     }
     let mut sorted: Vec<&Due> = dues.iter().filter(|d| d.balance > Paise::ZERO).collect();
-    sorted.sort_by(|a, b| a.visit_date.cmp(&b.visit_date).then(a.bill_id.cmp(&b.bill_id)));
+    sorted.sort_by(|a, b| a.visit_date.cmp(&b.visit_date).then(a.invoice_id.cmp(&b.invoice_id)));
     let mut left = amount;
     let mut out = Vec::new();
     for d in sorted {
@@ -125,7 +125,7 @@ pub fn allocate(amount: Paise, dues: &[Due]) -> Result<Vec<Allocation>, BillErro
             break;
         }
         let take = if d.balance < left { d.balance } else { left };
-        out.push(Allocation { bill_id: d.bill_id.clone(), amount: take });
+        out.push(Allocation { invoice_id: d.invoice_id.clone(), amount: take });
         left -= take;
     }
     Ok(out)
@@ -210,12 +210,12 @@ mod tests {
     #[test]
     fn pays_oldest_first() {
         let dues = vec![
-            Due { bill_id: "b2".into(), visit_date: "2026-12-22".into(), balance: Paise::rupees(550) },
-            Due { bill_id: "b1".into(), visit_date: "2026-12-14".into(), balance: Paise::rupees(1150) },
+            Due { invoice_id: "b2".into(), visit_date: "2026-12-22".into(), balance: Paise::rupees(550) },
+            Due { invoice_id: "b1".into(), visit_date: "2026-12-14".into(), balance: Paise::rupees(1150) },
         ];
         let a = allocate(Paise::rupees(1300), &dues).unwrap();
-        assert_eq!(a[0], Allocation { bill_id: "b1".into(), amount: Paise::rupees(1150) });
-        assert_eq!(a[1], Allocation { bill_id: "b2".into(), amount: Paise::rupees(150) });
+        assert_eq!(a[0], Allocation { invoice_id: "b1".into(), amount: Paise::rupees(1150) });
+        assert_eq!(a[1], Allocation { invoice_id: "b2".into(), amount: Paise::rupees(150) });
         assert!(allocate(Paise::rupees(2000), &dues).is_err());
         assert_eq!(change(Paise::rupees(2000), Paise::rupees(1350)), Some(Paise::rupees(650)));
         assert_eq!(change(Paise::rupees(1000), Paise::rupees(1350)), None);

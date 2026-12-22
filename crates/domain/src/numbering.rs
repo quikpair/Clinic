@@ -1,5 +1,8 @@
-//! Human numbers (MRN, bill no., token) from per-device series, never database sequences, so two offline devices
+//! Human numbers (MRN, invoice no., token) from per-device series, never database sequences, so two offline devices
 //! never hand out the same number (doc 03 §5). Decision D-4: reserved blocks keep printed numbers short.
+//!
+//! Formats are today's ClinicFlow templates (`number_sequences` + `numbering.*` settings): `{SEQ:n}`, `{YYYY}`,
+//! `{YY}`, `{MM}`, `{DD}`, `{ORG}`, `{CLINIC}`.
 
 use serde::{Deserialize, Serialize};
 
@@ -25,18 +28,96 @@ impl Block {
     }
 }
 
-pub fn mrn(n: i64) -> String {
-    format!("CLN-{n:06}")
+/// How often a series starts again at 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reset {
+    Never,
+    Yearly,
+    Monthly,
+    Daily,
 }
 
-/// Bill number like `INV/2612/00418` (year+month, then the series number).
-pub fn bill_no(prefix: &str, yymm: &str, n: i64) -> String {
-    format!("{prefix}/{yymm}/{n:05}")
+impl Reset {
+    /// The `period` key of a series for a day `YYYY-MM-DD`.
+    pub fn period(self, day: &str) -> String {
+        match self {
+            Reset::Never => String::new(),
+            Reset::Yearly => day.get(..4).unwrap_or_default().to_owned(),
+            Reset::Monthly => day.get(..7).unwrap_or_default().to_owned(),
+            Reset::Daily => day.to_owned(),
+        }
+    }
 }
 
-/// Token like `A-15`: a letter per doctor (queue), then the day's number.
-pub fn token(letter: char, n: i64) -> String {
-    format!("{letter}-{n:02}")
+/// One of today's series: its key, default template, whether it counts per clinic, and its reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Series {
+    pub key: &'static str,
+    pub template: &'static str,
+    pub per_clinic: bool,
+    pub reset: Reset,
+}
+
+pub const MRN: Series = Series { key: "mrn", template: "{ORG}-{SEQ:6}", per_clinic: false, reset: Reset::Never };
+pub const ENCOUNTER: Series = Series { key: "encounter", template: "{CLINIC}/V/{YY}{MM}{DD}/{SEQ:3}", per_clinic: true, reset: Reset::Daily };
+pub const PRESCRIPTION: Series = Series { key: "prescription", template: "{CLINIC}/RX/{YY}{MM}/{SEQ:4}", per_clinic: true, reset: Reset::Monthly };
+pub const INVOICE: Series = Series { key: "invoice", template: "{CLINIC}/INV/{YY}{MM}/{SEQ:5}", per_clinic: true, reset: Reset::Monthly };
+pub const RECEIPT: Series = Series { key: "receipt", template: "{CLINIC}/RC/{YY}{MM}/{SEQ:5}", per_clinic: true, reset: Reset::Monthly };
+pub const SALE: Series = Series { key: "sale", template: "{CLINIC}/S/{YY}{MM}{DD}/{SEQ:4}", per_clinic: true, reset: Reset::Daily };
+
+/// Fill a template. `day` is `YYYY-MM-DD` in the clinic's time zone.
+pub fn format(template: &str, seq: i64, day: &str, org: &str, clinic: &str) -> String {
+    let (yyyy, mm, dd) = (day.get(..4).unwrap_or("0000"), day.get(5..7).unwrap_or("00"), day.get(8..10).unwrap_or("00"));
+    let mut out = String::with_capacity(template.len() + 8);
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start..].find('}') else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let tag = &rest[start + 1..start + end];
+        match tag {
+            "YYYY" => out.push_str(yyyy),
+            "YY" => out.push_str(&yyyy[2..]),
+            "MM" => out.push_str(mm),
+            "DD" => out.push_str(dd),
+            "ORG" => out.push_str(org),
+            "CLINIC" => out.push_str(clinic),
+            t if t.starts_with("SEQ") => {
+                let pad: usize = t.strip_prefix("SEQ:").and_then(|p| p.parse().ok()).unwrap_or(1);
+                out.push_str(&format!("{seq:0pad$}"));
+            }
+            other => {
+                out.push('{');
+                out.push_str(other);
+                out.push('}');
+            }
+        }
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Token like `AK-07`: the doctor's prefix (`practitioner_clinics.token_prefix`), then the day's number.
+pub fn token(prefix: &str, n: i64, pad: usize) -> String {
+    format!("{prefix}-{n:0pad$}")
+}
+
+/// Prefix when the doctor has none: their initials (without "Dr."), else `D`.
+pub fn initials(name: &str) -> String {
+    let s: String = name
+        .split_whitespace()
+        .filter(|w| !w.eq_ignore_ascii_case("dr.") && !w.eq_ignore_ascii_case("dr"))
+        .filter_map(|w| w.chars().next())
+        .filter(char::is_ascii_alphabetic)
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    if s.is_empty() { "D".into() } else { s }
 }
 
 #[cfg(test)]
@@ -50,8 +131,18 @@ mod tests {
         assert_eq!(b.take(), Some(10));
         assert_eq!(b.take(), Some(11));
         assert_eq!(b.take(), None);
-        assert_eq!(mrn(415), "CLN-000415");
-        assert_eq!(bill_no("INV", "2612", 418), "INV/2612/00418");
-        assert_eq!(token('A', 5), "A-05");
+    }
+
+    #[test]
+    fn todays_formats() {
+        let d = "2026-12-22";
+        assert_eq!(format(MRN.template, 245, d, "ASC", "PMN"), "ASC-000245");
+        assert_eq!(format(INVOICE.template, 418, d, "ASC", "PMN"), "PMN/INV/2612/00418");
+        assert_eq!(format(ENCOUNTER.template, 7, d, "ASC", "PMN"), "PMN/V/261222/007");
+        assert_eq!(format(SALE.template, 3, d, "ASC", "PMN"), "PMN/S/261222/0003");
+        assert_eq!(Reset::Monthly.period(d), "2026-12");
+        assert_eq!(token("AK", 7, 2), "AK-07");
+        assert_eq!(initials("Dr. Anu Mathew"), "AM");
+        assert_eq!(initials(""), "D");
     }
 }

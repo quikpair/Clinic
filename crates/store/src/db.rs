@@ -157,13 +157,44 @@ impl Tx {
         Ok(())
     }
 
-    /// Next number in a series (MRN, bill no., token). Creates the series at 1 when new.
-    pub async fn next_number(&mut self, series: &str) -> Result<i64> {
-        let ins = self.sql("INSERT INTO number_series (series, next, last) VALUES (?, 1, 9999999) ON CONFLICT (series) DO NOTHING");
-        sqlx::query(&ins).bind(series).execute(&mut *self.tx).await?;
-        let up = self.sql("UPDATE number_series SET next = next + 1 WHERE series = ? AND next <= last RETURNING next - 1");
-        let n: Option<i64> = sqlx::query_scalar(&up).bind(series).fetch_optional(&mut *self.tx).await?;
-        n.ok_or_else(|| crate::StoreError::Conflict(format!("number series {series} is used up")))
+    /// Next number in a series (`number_sequences`, today's key/scope/period). Creates the series at 1 when new.
+    pub async fn next_number(&mut self, key: &str, scope: &str, period: &str) -> Result<i64> {
+        let ins = self.sql("INSERT INTO number_sequences (key, scope, period, next_value, last_value) VALUES (?, ?, ?, 1, 999999999) ON CONFLICT (key, scope, period) DO NOTHING");
+        sqlx::query(&ins).bind(key).bind(scope).bind(period).execute(&mut *self.tx).await?;
+        let up = self.sql("UPDATE number_sequences SET next_value = next_value + 1 WHERE key = ? AND scope = ? AND period = ? AND next_value <= last_value RETURNING next_value - 1");
+        let n: Option<i64> = sqlx::query_scalar(&up).bind(key).bind(scope).bind(period).fetch_optional(&mut *self.tx).await?;
+        n.ok_or_else(|| crate::StoreError::Conflict(format!("number series {key} is used up")))
+    }
+
+    /// A human number from one of today's series, e.g. `PMN/INV/2612/00418`. The template can be overridden in
+    /// `organization_settings` under `numbering.<key>`.
+    pub async fn issue_number(&mut self, series: clinicflow_domain::numbering::Series, clinic_id: &str) -> Result<String> {
+        let day = crate::today();
+        let scope = if series.per_clinic { clinic_id } else { "" };
+        let seq = self.next_number(series.key, scope, &series.reset.period(&day)).await?;
+        let org = self.setting("organization.code").await?.unwrap_or_else(|| "CF".into());
+        let template = self.setting(&format!("numbering.{}", series.key)).await?.unwrap_or_else(|| series.template.into());
+        let clinic: Option<String> =
+            sqlx::query_scalar(&self.sql("SELECT code FROM clinics WHERE id = ?")).bind(clinic_id).fetch_optional(&mut *self.tx).await?;
+        Ok(clinicflow_domain::numbering::format(&template, seq, &day, &org, &clinic.unwrap_or_else(|| "C".into())))
+    }
+
+    /// A text setting (stored as JSON, like today's `organization_settings.value`).
+    pub async fn setting(&mut self, key: &str) -> Result<Option<String>> {
+        let v: Option<String> = sqlx::query_scalar(&self.sql("SELECT value FROM organization_settings WHERE key = ? AND deleted_at IS NULL"))
+            .bind(key)
+            .fetch_optional(&mut *self.tx)
+            .await?;
+        Ok(v.map(|v| serde_json::from_str::<String>(&v).unwrap_or(v)))
+    }
+
+    /// Insert-or-replace a setting (value stored as JSON text), logged for sync.
+    pub async fn set_setting(&mut self, key: &str, value: &str) -> Result<()> {
+        let json = serde_json::Value::String(value.into()).to_string();
+        let (hlc, dev) = (self.hlc(), self.device());
+        let q = self.sql("INSERT INTO organization_settings (key, value, version, updated_at, updated_by_device) VALUES (?, ?, 1, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, version = organization_settings.version + 1, updated_at = excluded.updated_at, updated_by_device = excluded.updated_by_device");
+        sqlx::query(&q).bind(key).bind(&json).bind(hlc).bind(dev).execute(&mut *self.tx).await?;
+        self.log("organization_settings", key, "upsert", &serde_json::json!({"value": value})).await
     }
 
     pub async fn commit(self) -> Result<()> {

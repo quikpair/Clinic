@@ -28,3 +28,12 @@ pub fn clock(ms: i64) -> String {
     let mins = (d.get_utc_hours() * 60 + d.get_utc_minutes() + 330) % 1440;
     format!("{:02}:{:02}", mins / 60, mins % 60)
 }
+
+/// "Tuesday 22 December", for the top bar.
+pub fn today_text() -> String {
+    let opts = js_sys::Object::new();
+    for (k, v) in [("weekday", "long"), ("day", "numeric"), ("month", "long")] {
+        let _ = js_sys::Reflect::set(&opts, &k.into(), &v.into());
+    }
+    js_sys::Date::new_0().to_locale_date_string("en-IN", &opts).into()
+}

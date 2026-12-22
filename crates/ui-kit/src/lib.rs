@@ -29,6 +29,58 @@ pub fn parse_rupees(s: &str) -> Option<i64> {
     (whole >= 0).then_some(whole * 100 + frac)
 }
 
+/// "Fathima Beevi" → "FB", "Dr. Anu Thomas" → "AT"; for the round avatar.
+pub fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter(|w| !w.trim_end_matches('.').eq_ignore_ascii_case("dr"))
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+/// A line icon (24 px grid, drawn with the text colour). Always decorative: the button carries the name.
+#[component]
+pub fn Icon(name: &'static str) -> impl IntoView {
+    let d = match name {
+        "today" => "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+        "billing" => "M7 4h10M7 8.5h10M7 4h3.5a4.5 4.5 0 0 1 0 9H7l7.5 7",
+        "pharmacy" => "m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7ZM8.5 8.5l7 7",
+        "whatsapp" => "M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.6-5.1A8.5 8.5 0 1 1 21 11.5Z",
+        "bell" => "M6 8.5a6 6 0 0 1 12 0c0 6.5 2.5 7.5 2.5 7.5h-17S6 15 6 8.5ZM10 19.5a2 2 0 0 0 4 0",
+        "logout" => "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
+        "close" => "M18 6 6 18M6 6l12 12",
+        "back" => "m15 18-6-6 6-6",
+        "plus" => "M12 5v14M5 12h14",
+        "minus" => "M5 12h14",
+        "check" => "M20 6 9 17l-5-5",
+        "send" => "M22 2 11 13M22 2l-7 20-4-9-9-4Z",
+        _ => "",
+    };
+    view! { <svg class="ico" attr:viewBox="0 0 24 24" aria-hidden="true"><path attr:d=d/></svg> }
+}
+
+/// Quantity with − and + (big enough to tap) and a box to type in.
+#[component]
+pub fn Stepper(value: i64, #[prop(default = 0)] min: i64, #[prop(into)] label: String, on_change: Callback<i64>) -> impl IntoView {
+    view! {
+        <div class="stepper">
+            <button type="button" aria-label="One less" disabled=value <= min on:click=move |_| on_change.run((value - 1).max(min))>
+                <Icon name="minus"/>
+            </button>
+            <input
+                inputmode="numeric"
+                aria-label=label
+                prop:value=value.to_string()
+                on:change=move |ev| on_change.run(event_target_value(&ev).trim().parse().unwrap_or(value).max(min))
+            />
+            <button type="button" aria-label="One more" on:click=move |_| on_change.run(value + 1)>
+                <Icon name="plus"/>
+            </button>
+        </div>
+    }
+}
+
 #[component]
 pub fn Badge(#[prop(into)] tone: String, children: Children) -> impl IntoView {
     view! { <span class=format!("badge {tone}")>{children()}</span> }
@@ -90,5 +142,11 @@ mod tests {
         assert_eq!(parse_rupees("abc"), None);
         assert_eq!(parse_rupees("1.234"), None);
         assert_eq!(rs(123_456_700), "₹12,34,567.00");
+    }
+    #[test]
+    fn avatar_initials() {
+        assert_eq!(initials("Fathima Beevi"), "FB");
+        assert_eq!(initials("Dr. Anu Thomas"), "AT");
+        assert_eq!(initials("hari"), "H");
     }
 }

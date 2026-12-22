@@ -127,7 +127,7 @@ fn Settings() -> impl IntoView {
         })}
         <div class="panel list" style="margin-bottom:1rem">
             {move || {
-                let list: Vec<WaNumber> = numbers.get().into_iter().filter(|n| n.active == 1).collect();
+                let list: Vec<WaNumber> = numbers.get().into_iter().filter(|n| n.is_active == 1).collect();
                 if list.is_empty() {
                     return view! { <Empty title="No WhatsApp number connected" hint="Connect the number patients already message, or a new number for ClinicFlow."/> }.into_any();
                 }

@@ -42,36 +42,49 @@ pub fn Login() -> impl IntoView {
 
     view! {
         <div class="signin">
-            <form on:submit=submit>
-                <div class="brand">"ClinicFlow"</div>
-                <h1 style="margin-bottom:1rem">"Sign in"</h1>
-                <div class="field">
-                    <label for="clinic">"Clinic account"</label>
-                    <input id="clinic" class="input" autocomplete="organization" required prop:value=move || clinic.get() on:input=move |ev| clinic.set(event_target_value(&ev))/>
+            <div class="signin-art">
+                <div class="brand"><span class="mark" aria-hidden="true">"CF"</span>"ClinicFlow"</div>
+                <div>
+                    <h2>"The whole clinic day at one desk."</h2>
+                    <p>"Check in, call next, bill and pay. Everyone sees the same queue."</p>
                 </div>
-                <div class="field">
-                    <label for="email">"Email"</label>
-                    <input id="email" class="input" type="email" autocomplete="username" required prop:value=move || email.get() on:input=move |ev| email.set(event_target_value(&ev))/>
+                <div class="slips" aria-hidden="true">
+                    <div class="slip"><span class="token big">"A-12"</span><strong>"With doctor"</strong><span>"Room 2"</span></div>
+                    <div class="slip"><span class="token">"A-13"</span><strong>"Waiting"</strong><span>"next"</span></div>
+                    <div class="slip"><span class="token">"A-14"</span><strong>"Waiting"</strong><span>"8 min"</span></div>
                 </div>
-                <div class="field">
-                    <label for="password">"Password"</label>
-                    <input id="password" class="input" type="password" autocomplete="current-password" required prop:value=move || password.get() on:input=move |ev| password.set(event_target_value(&ev))/>
-                </div>
-                <Show when=move || more.get()>
+            </div>
+            <div class="signin-form">
+                <form on:submit=submit>
+                    <h1>"Sign in"</h1>
                     <div class="field">
-                        <label for="server">"Server"</label>
-                        <input id="server" class="input" placeholder="http://192.168.1.20:7420" prop:value=move || server.get() on:input=move |ev| server.set(event_target_value(&ev))/>
-                        <span class="muted" style="font-size:.85rem">"The clinic hub on your network, or leave empty for ClinicFlow cloud."</span>
+                        <label for="clinic">"Clinic account"</label>
+                        <input id="clinic" class="input" autocomplete="organization" required prop:value=move || clinic.get() on:input=move |ev| clinic.set(event_target_value(&ev))/>
                     </div>
-                </Show>
-                <ErrorNote error=error/>
-                <button class="btn primary" style="width:100%" type="submit" disabled=move || busy.get()>
-                    {move || if busy.get() { "Signing in…" } else { "Sign in" }}
-                </button>
-                <button class="btn ghost small" type="button" style="margin-top:.6rem" on:click=move |_| more.update(|m| *m = !*m)>
-                    {move || if more.get() { "Hide server" } else { "Change server" }}
-                </button>
-            </form>
+                    <div class="field">
+                        <label for="email">"Email"</label>
+                        <input id="email" class="input" type="email" autocomplete="username" required prop:value=move || email.get() on:input=move |ev| email.set(event_target_value(&ev))/>
+                    </div>
+                    <div class="field">
+                        <label for="password">"Password"</label>
+                        <input id="password" class="input" type="password" autocomplete="current-password" required prop:value=move || password.get() on:input=move |ev| password.set(event_target_value(&ev))/>
+                    </div>
+                    <Show when=move || more.get()>
+                        <div class="field">
+                            <label for="server">"Server"</label>
+                            <input id="server" class="input" placeholder="http://192.168.1.20:7420" prop:value=move || server.get() on:input=move |ev| server.set(event_target_value(&ev))/>
+                            <span class="hint">"The clinic hub on your network, or leave empty for ClinicFlow cloud."</span>
+                        </div>
+                    </Show>
+                    <ErrorNote error=error/>
+                    <button class="btn primary wide" type="submit" disabled=move || busy.get()>
+                        {move || if busy.get() { "Signing in…" } else { "Sign in" }}
+                    </button>
+                    <button class="btn ghost small" type="button" on:click=move |_| more.update(|m| *m = !*m)>
+                        {move || if more.get() { "Hide server" } else { "Change server" }}
+                    </button>
+                </form>
+            </div>
         </div>
     }
 }

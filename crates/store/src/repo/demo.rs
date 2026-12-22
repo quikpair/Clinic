@@ -1,11 +1,32 @@
 //! Demo data for local use and screenshots (`--demo`). Runs only on an empty database.
 
-use super::{auth, patients, visits};
-use crate::{Db, Result};
+use super::{auth, billing, encounters, patients};
+use crate::{Db, Result, Tx, now_ms};
 use clinicflow_domain::roles::Role;
 use serde_json::json;
+use std::collections::HashMap;
 
 pub const PASSWORD: &str = "demo1234";
+
+/// Insert a synced row: `cols` without the sync columns, `vals` bound in order; sync columns are added here.
+async fn put(tx: &mut Tx, table: &str, cols: &str, vals: Vec<serde_json::Value>) -> Result<()> {
+    let marks = vec!["?"; vals.len()].join(", ");
+    let q = tx.sql(&format!("INSERT INTO {table} ({cols}, version, updated_at, updated_by_device) VALUES ({marks}, 1, ?, ?)"));
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    let mut query = sqlx::query(&q);
+    for v in &vals {
+        query = match v {
+            serde_json::Value::Null => query.bind(None::<String>),
+            serde_json::Value::Bool(b) => query.bind(*b as i64),
+            serde_json::Value::Number(n) => query.bind(n.as_i64().unwrap_or(0)),
+            serde_json::Value::String(s) => query.bind(s.clone()),
+            other => query.bind(other.to_string()),
+        };
+    }
+    query.bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+    let id = vals.first().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+    tx.log(table, &id, "insert", &json!({"demo": true})).await
+}
 
 pub async fn seed(db: &Db) -> Result<bool> {
     let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(db.pool()).await?;
@@ -13,127 +34,185 @@ pub async fn seed(db: &Db) -> Result<bool> {
         return Ok(false);
     }
     let mut tx = db.begin().await?;
+    let now = now_ms();
+    tx.set_setting("organization.code", "ASC").await?;
+    tx.set_setting("organization.name", "Al Shifa Clinics").await?;
     let clinic = clinicflow_domain::new_id();
-    let (hlc, dev) = (tx.hlc(), tx.device());
-    sqlx::query(&tx.sql("INSERT INTO clinics (id, name, town, status, version, updated_at, updated_by_device) VALUES (?, 'Al Shifa Clinic', 'Perinthalmanna', 'active', 1, ?, ?)")).bind(&clinic).bind(hlc).bind(&dev).execute(&mut *tx.tx).await?;
+    put(
+        &mut tx,
+        "clinics",
+        "id, code, name, address, phone_e164, timezone, token_settings, status, created_at",
+        vec![
+            json!(clinic),
+            json!("PMN"),
+            json!("Al Shifa Clinic"),
+            json!(r#"{"city":"Perinthalmanna","state":"Kerala"}"#),
+            json!("+914933000000"),
+            json!("Asia/Kolkata"),
+            json!(r#"{"pad":2,"call_order":"booked"}"#),
+            json!("active"),
+            json!(now),
+        ],
+    )
+    .await?;
 
+    let mut user_ids = HashMap::new();
     for (email, name, role) in [
-        ("admin@demo", "Clinic admin", Role::Admin),
-        ("reception@demo", "Anu", Role::Reception),
+        ("admin@demo", "Clinic admin", Role::ClinicAdmin),
+        ("reception@demo", "Anu", Role::Receptionist),
         ("pharmacy@demo", "Shibu", Role::Pharmacist),
         ("doctor@demo", "Dr. Anu Mathew", Role::Doctor),
         ("nurse@demo", "Nisha", Role::Nurse),
     ] {
-        auth::create_user(&mut tx, email, name, role, PASSWORD, Some(&clinic)).await?;
+        user_ids.insert(email, auth::create_user(&mut tx, email, name, role, PASSWORD, Some(&clinic)).await?);
     }
 
     let mut docs = Vec::new();
-    for (name, spec, letter) in
-        [("Dr. Anu Mathew", "General medicine", "A"), ("Dr. Hari Krishnan", "Paediatrics", "B"), ("Dr. Sana Ibrahim", "Gynaecology", "C")]
-    {
+    for (name, spec, fee, user) in [
+        ("Dr. Anu Mathew", "General medicine", 30_000, Some(user_ids["doctor@demo"].clone())),
+        ("Dr. Hari Krishnan", "Paediatrics", 30_000, None),
+        ("Dr. Sana Ibrahim", "Gynaecology", 40_000, None),
+    ] {
         let id = clinicflow_domain::new_id();
-        let (hlc, dev) = (tx.hlc(), tx.device());
-        sqlx::query(&tx.sql("INSERT INTO doctors (id, name, speciality, token_letter, clinic_id, active, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)"))
-            .bind(&id)
-            .bind(name)
-            .bind(spec)
-            .bind(letter)
-            .bind(&clinic)
-            .bind(hlc)
-            .bind(dev)
-            .execute(&mut *tx.tx)
-            .await?;
+        put(&mut tx, "practitioners", "id, user_id, name, speciality, status", vec![json!(id), json!(user), json!(name), json!(spec), json!("active")]).await?;
+        put(
+            &mut tx,
+            "practitioner_clinics",
+            "id, practitioner_id, clinic_id, consultation_fee, follow_up_fee, follow_up_days, is_bookable_online, booking_window_days, is_active",
+            vec![json!(clinicflow_domain::new_id()), json!(id), json!(clinic), json!(fee), json!(15_000), json!(7), json!(1), json!(30), json!(1)],
+        )
+        .await?;
         docs.push(id);
     }
 
-    let mut svc = std::collections::HashMap::new();
-    for (name, cat, rupees, gst, share) in [
-        ("Consultation", "Consultation", 300, 0, 1),
-        ("Consultation, follow-up", "Consultation", 150, 0, 1),
-        ("Consultation, specialist", "Consultation", 400, 0, 1),
-        ("ECG", "Procedures", 250, 0, 1),
-        ("Dressing", "Procedures", 150, 0, 0),
-        ("Injection", "Procedures", 100, 0, 0),
-        ("Nebulisation", "Procedures", 200, 0, 0),
-        ("HbA1c", "Lab", 450, 0, 0),
-        ("Lipid profile", "Lab", 600, 0, 0),
-        ("CBC", "Lab", 300, 0, 0),
-        ("Kidney function", "Lab", 550, 0, 0),
-        ("Fasting sugar", "Lab", 80, 0, 0),
-        ("Chest X-ray", "Scans", 600, 0, 0),
-        ("Ultrasound abdomen", "Scans", 1200, 0, 0),
-        ("Health check, basic", "Packages", 1999, 0, 0),
-        ("Medical certificate", "Other", 200, 18, 1),
-        ("Report copy", "Other", 50, 18, 0),
+    let mut svc = HashMap::new();
+    for (code, name, cat, module, rupees, gst, fee) in [
+        ("CONS", "Consultation", "Consultation", "doctor", 300, 0, 1),
+        ("CONS-FU", "Consultation, follow-up", "Consultation", "doctor", 150, 0, 1),
+        ("CONS-SP", "Consultation, specialist", "Consultation", "doctor", 400, 0, 1),
+        ("ECG", "ECG", "Procedures", "doctor", 250, 0, 1),
+        ("DRESS", "Dressing", "Procedures", "reception", 150, 0, 0),
+        ("INJ", "Injection", "Procedures", "reception", 100, 0, 0),
+        ("NEB", "Nebulisation", "Procedures", "reception", 200, 0, 0),
+        ("HBA1C", "HbA1c", "Lab", "laboratory", 450, 0, 0),
+        ("LIPID", "Lipid profile", "Lab", "laboratory", 600, 0, 0),
+        ("CBC", "CBC", "Lab", "laboratory", 300, 0, 0),
+        ("KFT", "Kidney function", "Lab", "laboratory", 550, 0, 0),
+        ("FBS", "Fasting sugar", "Lab", "laboratory", 80, 0, 0),
+        ("XR-CH", "Chest X-ray", "Scans", "radiology", 600, 0, 0),
+        ("US-AB", "Ultrasound abdomen", "Scans", "radiology", 1200, 0, 0),
+        ("PKG-B", "Health check, basic", "Packages", "billing", 1999, 0, 0),
+        ("CERT", "Medical certificate", "Other", "doctor", 200, 18, 1),
+        ("COPY", "Report copy", "Other", "billing", 50, 18, 0),
     ] {
         let id = clinicflow_domain::new_id();
-        let (hlc, dev) = (tx.hlc(), tx.device());
-        sqlx::query(&tx.sql("INSERT INTO services (id, name, category, price, gst_pct, doctor_share, active, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)"))
-            .bind(&id)
-            .bind(name)
-            .bind(cat)
-            .bind(rupees * 100)
-            .bind(gst)
-            .bind(share)
-            .bind(hlc)
-            .bind(dev)
-            .execute(&mut *tx.tx)
-            .await?;
+        put(
+            &mut tx,
+            "services",
+            "id, code, name, category, module, default_price, tax_rate, is_practitioner_fee, is_active",
+            vec![json!(id), json!(code), json!(name), json!(cat), json!(module), json!(rupees * 100), json!(gst), json!(fee), json!(1)],
+        )
+        .await?;
         svc.insert(name, id);
     }
-    for (name, kind) in [("Star Health insurance", "insurance"), ("KSEB staff scheme", "corporate")] {
-        let (hlc, dev) = (tx.hlc(), tx.device());
-        sqlx::query(&tx.sql("INSERT INTO credit_accounts (id, name, kind, credit_days, credit_limit, version, updated_at, updated_by_device) VALUES (?, ?, ?, 30, 5000000, 1, ?, ?)"))
-            .bind(clinicflow_domain::new_id())
-            .bind(name)
-            .bind(kind)
-            .bind(hlc)
-            .bind(dev)
-            .execute(&mut *tx.tx)
-            .await?;
+    for (code, name, kind) in [("STAR", "Star Health insurance", "insurance"), ("KSEB", "KSEB staff scheme", "corporate")] {
+        put(
+            &mut tx,
+            "credit_accounts",
+            "id, code, name, type, credit_limit, credit_days, is_active",
+            vec![json!(clinicflow_domain::new_id()), json!(code), json!(name), json!(kind), json!(5_000_000), json!(30), json!(1)],
+        )
+        .await?;
     }
 
-    let mut med = std::collections::HashMap::new();
-    for (name, generic, cat, pack, unit, mrp, sched, batch, exp, stock) in [
-        ("Telmisartan 40 mg", "Telmisartan", "BP", 10, "tab", 985, "h", "TL2408", "2027-08-31", 46),
-        ("Amlodipine 5 mg", "Amlodipine", "BP", 10, "tab", 310, "h", "AM2402", "2027-02-28", 120),
-        ("Metformin 500 mg", "Metformin", "Sugar", 10, "tab", 224, "h", "MF2311", "2027-03-31", 180),
-        ("Metformin 1000 mg SR", "Metformin", "Sugar", 10, "tab", 412, "h", "MS2405", "2028-01-31", 60),
-        ("Glimepiride 1 mg", "Glimepiride", "Sugar", 10, "tab", 420, "h", "GL2312", "2027-01-31", 40),
-        ("Atorvastatin 10 mg", "Atorvastatin", "Heart", 10, "tab", 760, "h", "AT2406", "2027-06-30", 90),
-        ("Paracetamol 650 mg (Dolo)", "Paracetamol", "Fever", 15, "tab", 206, "otc", "DL2409", "2027-09-30", 300),
-        ("Cetirizine 10 mg", "Cetirizine", "Allergy", 10, "tab", 180, "otc", "CT2407", "2027-07-31", 200),
-        ("Pantoprazole 40 mg", "Pantoprazole", "Stomach", 15, "tab", 950, "h", "PN2403", "2027-03-31", 75),
-        ("Azithromycin 500 mg", "Azithromycin", "Antibiotic", 3, "tab", 2350, "h1", "AZ2405", "2027-05-31", 30),
-        ("ORS sachet", "Oral rehydration salts", "Fever", 1, "sachet", 2100, "otc", "OR2401", "2027-01-31", 50),
+    // The clinic's pharmacy store and its sellable shelf.
+    let wh = clinicflow_domain::new_id();
+    put(
+        &mut tx,
+        "warehouses",
+        "id, clinic_id, code, name, type, is_active",
+        vec![json!(wh), json!(clinic), json!("PMN-PH"), json!("Pharmacy"), json!("clinic_store"), json!(1)],
+    )
+    .await?;
+    let loc = clinicflow_domain::new_id();
+    put(
+        &mut tx,
+        "inventory_locations",
+        "id, warehouse_id, code, name, is_sellable, is_default, is_active",
+        vec![json!(loc), json!(wh), json!("SHELF"), json!("Counter shelf"), json!(1), json!(1), json!(1)],
+    )
+    .await?;
+
+    let mut med = HashMap::new();
+    for (code, name, generic, form, pack, unit, mrp, sched, batch, exp, stock) in [
+        ("TEL40", "Telmisartan 40 mg", "Telmisartan", "tablet", 10, "tab", 985, "h", "TL2408", "2027-08-31", 46),
+        ("AML5", "Amlodipine 5 mg", "Amlodipine", "tablet", 10, "tab", 310, "h", "AM2402", "2027-02-28", 120),
+        ("MET500", "Metformin 500 mg", "Metformin", "tablet", 10, "tab", 224, "h", "MF2311", "2027-03-31", 180),
+        ("MET1000SR", "Metformin 1000 mg SR", "Metformin", "tablet", 10, "tab", 412, "h", "MS2405", "2028-01-31", 60),
+        ("GLM1", "Glimepiride 1 mg", "Glimepiride", "tablet", 10, "tab", 420, "h", "GL2312", "2027-01-31", 40),
+        ("ATV10", "Atorvastatin 10 mg", "Atorvastatin", "tablet", 10, "tab", 760, "h", "AT2406", "2027-06-30", 90),
+        ("DOLO650", "Paracetamol 650 mg (Dolo)", "Paracetamol", "tablet", 15, "tab", 206, "otc", "DL2409", "2027-09-30", 300),
+        ("CTZ10", "Cetirizine 10 mg", "Cetirizine", "tablet", 10, "tab", 180, "otc", "CT2407", "2027-07-31", 200),
+        ("PAN40", "Pantoprazole 40 mg", "Pantoprazole", "tablet", 15, "tab", 950, "h", "PN2403", "2027-03-31", 75),
+        ("AZI500", "Azithromycin 500 mg", "Azithromycin", "tablet", 3, "tab", 2350, "h1", "AZ2405", "2027-05-31", 30),
+        ("ORS", "ORS sachet", "Oral rehydration salts", "sachet", 1, "sachet", 2100, "otc", "OR2401", "2027-01-31", 50),
     ] {
         let id = clinicflow_domain::new_id();
-        let (hlc, dev) = (tx.hlc(), tx.device());
-        sqlx::query(&tx.sql("INSERT INTO medicines (id, name, generic, category, pack_size, unit, mrp_per_unit, gst_pct, schedule, active, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, ?, 12, ?, 1, 1, ?, ?)"))
-            .bind(&id)
-            .bind(name)
-            .bind(generic)
-            .bind(cat)
-            .bind(pack)
-            .bind(unit)
-            .bind(mrp)
-            .bind(sched)
-            .bind(hlc)
-            .bind(&dev)
-            .execute(&mut *tx.tx)
-            .await?;
-        let (hlc, dev) = (tx.hlc(), tx.device());
-        sqlx::query(
-            &tx.sql("INSERT INTO batches (id, medicine_id, batch_no, expiry, on_hand, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, ?, ?)"),
+        put(
+            &mut tx,
+            "medicines",
+            "id, code, name, generic_name, form, pack_size, unit, tax_rate, schedule, requires_prescription, storage, reorder_level, reorder_quantity, default_mrp, is_active",
+            vec![
+                json!(id),
+                json!(code),
+                json!(name),
+                json!(generic),
+                json!(form),
+                json!(pack),
+                json!(unit),
+                json!(12),
+                json!(sched),
+                json!(sched != "otc"),
+                json!("normal"),
+                json!(pack * 2),
+                json!(pack * 10),
+                json!(mrp),
+                json!(1),
+            ],
         )
-        .bind(clinicflow_domain::new_id())
-        .bind(&id)
-        .bind(batch)
-        .bind(exp)
-        .bind(stock)
-        .bind(hlc)
-        .bind(dev)
-        .execute(&mut *tx.tx)
+        .await?;
+        let b = clinicflow_domain::new_id();
+        put(
+            &mut tx,
+            "stock_batches",
+            "id, medicine_id, batch_no, expiry_date, mrp, purchase_price, status",
+            vec![json!(b), json!(id), json!(batch), json!(exp), json!(mrp), json!(mrp * 7 / 10), json!("active")],
+        )
+        .await?;
+        put(
+            &mut tx,
+            "stock",
+            "id, location_id, batch_id, medicine_id, qty_available, qty_reserved, qty_damaged, qty_quarantine, qty_in_transit",
+            vec![json!(clinicflow_domain::new_id()), json!(loc), json!(b), json!(id), json!(stock), json!(0), json!(0), json!(0), json!(0)],
+        )
+        .await?;
+        put(
+            &mut tx,
+            "stock_movements",
+            "id, location_id, batch_id, medicine_id, type, bucket, quantity, balance_after, reason, created_at",
+            vec![
+                json!(clinicflow_domain::new_id()),
+                json!(loc),
+                json!(b),
+                json!(id),
+                json!("opening_stock"),
+                json!("available"),
+                json!(stock),
+                json!(stock),
+                json!("Demo"),
+                json!(now),
+            ],
+        )
         .await?;
         med.insert(name, id);
     }
@@ -152,93 +231,58 @@ pub async fn seed(db: &Db) -> Result<bool> {
                 name: name.into(),
                 phone: Some(phone.into()),
                 age: Some(age),
-                sex: Some(sex.into()),
+                gender: Some(sex.into()),
                 flags: flags.into_iter().map(String::from).collect(),
+                ..Default::default()
             },
+            Some(&clinic),
+            None,
         )
         .await?;
         pids.push(p.id);
     }
-    let ch = |n: &str| visits::ChargeIn { service_id: svc[n].clone(), qty: 1 };
-    let v1 = visits::check_in(
-        &mut tx,
-        &visits::CheckIn {
-            patient_id: pids[0].clone(),
-            doctor_id: docs[0].clone(),
-            reason: "Sugar review".into(),
-            pay_first: false,
-            charges: vec![ch("Consultation")],
-        },
-    )
-    .await?;
-    visits::finish(
+    let reception = user_ids["reception@demo"].clone();
+    let doctor = user_ids["doctor@demo"].clone();
+    let ch = |n: &str| encounters::ChargeIn { service_id: svc[n].clone(), qty: 1 };
+    let check_in = |patient: usize, doc: usize, reason: &str, pay_first: bool, charges: Vec<encounters::ChargeIn>| encounters::CheckIn {
+        patient_id: pids[patient].clone(),
+        practitioner_id: docs[doc].clone(),
+        clinic_id: None,
+        reason: reason.into(),
+        pay_first,
+        charges,
+    };
+    let med_in = |id: Option<&str>, name: &str, m: i64, n: i64, d: i64, days: i64, note: &str| encounters::MedicineIn {
+        medicine_id: id.map(|k| med[k].clone()),
+        medicine_name: name.into(),
+        morning: m,
+        noon: n,
+        night: d,
+        duration_days: days,
+        instructions: note.into(),
+    };
+    let v1 = encounters::check_in(&mut tx, &check_in(0, 0, "Sugar review", false, vec![ch("Consultation")]), Some(&reception)).await?;
+    encounters::finish(
         &mut tx,
         &v1.id,
-        &visits::Finish {
+        &encounters::Finish {
             charges: vec![ch("HbA1c"), ch("Lipid profile")],
             medicines: vec![
-                visits::MedicineIn {
-                    medicine_id: Some(med["Telmisartan 40 mg"].clone()),
-                    written_as: "Telmisartan 40 mg".into(),
-                    morning: 1,
-                    noon: 0,
-                    night: 0,
-                    days: 30,
-                    instructions: "After food".into(),
-                },
-                visits::MedicineIn {
-                    medicine_id: Some(med["Metformin 500 mg"].clone()),
-                    written_as: "Metformin 500 mg".into(),
-                    morning: 1,
-                    noon: 0,
-                    night: 1,
-                    days: 30,
-                    instructions: "After food".into(),
-                },
-                visits::MedicineIn {
-                    medicine_id: None,
-                    written_as: "Dolo 650".into(),
-                    morning: 1,
-                    noon: 0,
-                    night: 1,
-                    days: 5,
-                    instructions: "When fever".into(),
-                },
+                med_in(Some("Telmisartan 40 mg"), "Telmisartan 40 mg", 1, 0, 0, 30, "After food"),
+                med_in(Some("Metformin 500 mg"), "Metformin 500 mg", 1, 0, 1, 30, "After food"),
+                med_in(None, "Dolo 650", 1, 0, 1, 5, "When fever"),
             ],
         },
+        Some(&doctor),
     )
     .await?;
-    let v2 = visits::check_in(
-        &mut tx,
-        &visits::CheckIn { patient_id: pids[1].clone(), doctor_id: docs[0].clone(), reason: "BP".into(), pay_first: false, charges: vec![ch("Consultation")] },
-    )
-    .await?;
-    visits::finish(&mut tx, &v2.id, &visits::Finish { charges: vec![ch("ECG")], medicines: vec![] }).await?;
-    visits::check_in(
-        &mut tx,
-        &visits::CheckIn {
-            patient_id: pids[2].clone(),
-            doctor_id: docs[2].clone(),
-            reason: "Booked online".into(),
-            pay_first: true,
-            charges: vec![ch("Consultation, specialist")],
-        },
-    )
-    .await?;
-    visits::check_in(
-        &mut tx,
-        &visits::CheckIn {
-            patient_id: pids[3].clone(),
-            doctor_id: docs[1].clone(),
-            reason: "Stomach pain".into(),
-            pay_first: false,
-            charges: vec![ch("Ultrasound abdomen"), ch("Kidney function")],
-        },
-    )
-    .await?;
+    let v2 = encounters::check_in(&mut tx, &check_in(1, 0, "BP", false, vec![ch("Consultation")]), Some(&reception)).await?;
+    encounters::finish(&mut tx, &v2.id, &encounters::Finish { charges: vec![ch("ECG")], medicines: vec![] }, Some(&doctor)).await?;
+    encounters::check_in(&mut tx, &check_in(2, 2, "Booked online", true, vec![ch("Consultation, specialist")]), Some(&reception)).await?;
+    encounters::check_in(&mut tx, &check_in(3, 1, "Stomach pain", false, vec![ch("Ultrasound abdomen"), ch("Kidney function")]), Some(&reception)).await?;
 
-    // An earlier bill still due for Abdul Salam (₹1,150).
-    let lines = vec![super::billing::LineIn {
+    // An earlier invoice still due for Abdul Salam (₹1,150), from the lab on 14 Dec.
+    let lines = vec![billing::LineIn {
         line: clinicflow_domain::billing::Line {
             name: "Lipid profile + HbA1c + Fasting sugar".into(),
             unit_price: clinicflow_domain::Paise(115_000),
@@ -249,10 +293,19 @@ pub async fn seed(db: &Db) -> Result<bool> {
         service_id: None,
         medicine_id: None,
         batch_id: None,
-        doctor_id: None,
+        practitioner_id: None,
     }];
-    let (bill, _, _) = super::billing::insert_bill(&mut tx, "lab", Some(&pids[1]), None, None, 0, &lines, "demo").await?;
-    sqlx::query(&tx.sql("UPDATE bills SET visit_date = '2026-12-14' WHERE id = ?")).bind(&bill).execute(&mut *tx.tx).await?;
+    let header = billing::Header {
+        source_module: "laboratory",
+        clinic_id: &clinic,
+        patient_id: Some(&pids[1]),
+        encounter_id: None,
+        credit_account_id: None,
+        discount_pct: 0,
+        user_id: &reception,
+    };
+    let (inv, _, _) = billing::issue_invoice(&mut tx, None, &header, &lines).await?;
+    sqlx::query(&tx.sql("UPDATE invoices SET visit_date = '2026-12-14' WHERE id = ?")).bind(&inv).execute(&mut *tx.tx).await?;
     tx.log("demo", "seed", "insert", &json!({"clinic": clinic})).await?;
     tx.commit().await?;
     Ok(true)

@@ -1,8 +1,8 @@
 use crate::api;
 use crate::model::{Notification, Session};
 use crate::pages;
-use crate::util::ago;
-use clinicflow_ui_kit::CSS;
+use crate::util::{ago, today_text};
+use clinicflow_ui_kit::{CSS, Empty, Icon, initials};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -27,10 +27,10 @@ impl Page {
     }
     fn icon(self) -> &'static str {
         match self {
-            Page::Today => "☰",
-            Page::Billing => "₹",
-            Page::Pharmacy => "✚",
-            Page::WhatsApp => "✆",
+            Page::Today => "today",
+            Page::Billing => "billing",
+            Page::Pharmacy => "pharmacy",
+            Page::WhatsApp => "whatsapp",
         }
     }
 }
@@ -38,19 +38,24 @@ impl Page {
 /// Pages this person may open (role and the clinic's plan).
 pub fn pages_for(s: &Session) -> Vec<Page> {
     let mut v = Vec::new();
-    if s.is(&["admin", "reception", "nurse", "doctor"]) {
+    if s.is(&["receptionist", "booking_operator", "nurse", "doctor"]) {
         v.push(Page::Today);
     }
-    if s.has("billing") && s.is(&["admin", "reception"]) {
+    if s.has("billing") && s.is(&["receptionist", "billing_staff", "accountant"]) {
         v.push(Page::Billing);
     }
-    if s.has("pharmacy") && s.is(&["admin", "pharmacist"]) {
+    if s.has("pharmacy") && s.is(&["pharmacist", "pharmacy_manager"]) {
         v.push(Page::Pharmacy);
     }
-    if s.has("whatsapp") && s.is(&["admin", "reception"]) {
+    if s.has("whatsapp") && s.is(&["receptionist", "booking_operator"]) {
         v.push(Page::WhatsApp);
     }
     v
+}
+
+/// The name staff see for a role key.
+fn role_label(key: &str) -> &'static str {
+    clinicflow_domain::roles::Role::parse(key).map(|r| r.label()).unwrap_or("Staff")
 }
 
 /// Signed-in state shared by every page.
@@ -128,15 +133,29 @@ fn Shell(session: Session) -> impl IntoView {
         })
     };
 
+    // The browser tells us when the network drops; staff see it before a save fails.
+    let now_online = || {
+        let nav = js_sys::Reflect::get(&js_sys::global(), &"navigator".into()).ok();
+        nav.and_then(|n| js_sys::Reflect::get(&n, &"onLine".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(true)
+    };
+    let online = RwSignal::new(now_online());
+    let on = window_event_listener(leptos::ev::online, move |_| online.set(true));
+    let off = window_event_listener(leptos::ev::offline, move |_| online.set(false));
+    on_cleanup(move || {
+        on.remove();
+        off.remove();
+    });
+    let conn = move || if online.get() { "Online" } else { "No connection" };
+
     let nav = {
         let allowed = allowed.clone();
-        move |extra: &'static str| {
+        move || {
             allowed
                 .iter()
                 .map(|&p| {
                     view! {
-                        <button class=format!("nav {extra}") class:on=move || page.get() == p on:click=move |_| page.set(p) aria-current=move || (page.get() == p).then_some("page")>
-                            <span aria-hidden="true">{p.icon()}</span>
+                        <button class="nav" class:on=move || page.get() == p on:click=move |_| page.set(p) aria-current=move || (page.get() == p).then_some("page")>
+                            <Icon name=p.icon()/>
                             <span>{p.label()}</span>
                         </button>
                     }
@@ -145,69 +164,82 @@ fn Shell(session: Session) -> impl IntoView {
         }
     };
 
-    let who = format!("{} · {}", session.user.name, session.user.role);
+    let who = format!("{} ({})", session.user.name, role_label(&session.user.role));
+    let short = initials(&session.user.name);
     let clinic = session.clinic.name.clone();
-    let clinic2 = clinic.clone();
-    let is_admin = session.user.role == "admin";
+    let is_admin = session.is_admin();
     view! {
         <div class="shell">
-            <nav class="side" aria-label="Main">
-                <div class="brand">"ClinicFlow"</div>
-                {nav("")}
-                <div class="who">{clinic.clone()}<br/>{who.clone()}</div>
+            <nav class="rail" aria-label="Main">
+                <div class="mark" aria-hidden="true">"CF"</div>
+                {nav()}
+                <div class="rail-end">
+                    <span class="avatar" title=who.clone()>{short}</span>
+                    <button class="nav" on:click=sign_out>
+                        <Icon name="logout"/>
+                        <span>"Sign out"</span>
+                    </button>
+                </div>
             </nav>
-            <div class="main">
-                <div class="tabs-top" role="navigation" aria-label="Main">{nav("")}</div>
-                <header class="top">
+            <header class="top">
+                <div class="top-title">
                     <h1>{move || page.get().label()}</h1>
-                    <span class="muted">{clinic2}</span>
-                    <div class="bell">
-                        <button class="btn ghost" aria-label=move || format!("Notifications, {} unread", unread.get()) on:click=move |_| bell_open.update(|o| *o = !*o)>
-                            "🔔"
-                        </button>
-                        {move || (unread.get() > 0).then(|| view! { <span class="dot">{unread.get()}</span> })}
-                        <Show when=move || bell_open.get()>
-                            <div class="drop" role="dialog" aria-label="Notifications">
-                                {move || {
-                                    let list = notes.get();
-                                    if list.is_empty() {
-                                        view! { <clinicflow_ui_kit::Empty title="No notifications" hint="Hand-overs from the doctor, pharmacy and WhatsApp show here."/> }.into_any()
-                                    } else {
-                                        list.into_iter()
-                                            .map(|n| {
-                                                let id = n.id.clone();
-                                                view! {
-                                                    <button class="item" class:unread=n.read_at.is_none() on:click=move |_| {
-                                                        let id = id.clone();
-                                                        spawn_local(async move {
-                                                            let _ = api::post::<serde_json::Value>(&format!("/notifications/{id}/read"), json!({})).await;
-                                                            load_notes();
-                                                        });
-                                                    }>
-                                                        <div class="spread"><strong>{n.title.clone()}</strong><span class="muted">{ago(n.created_at)}</span></div>
-                                                        <div class="muted">{n.body.clone()}</div>
-                                                    </button>
-                                                }
-                                            })
-                                            .collect_view()
-                                            .into_any()
-                                    }
-                                }}
-                            </div>
-                        </Show>
-                    </div>
-                    <button class="btn small" on:click=sign_out>"Sign out"</button>
-                </header>
-                <main class="content">
-                    {move || match page.get() {
-                        Page::Today => view! { <pages::today::Today/> }.into_any(),
-                        Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
-                        Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
-                        Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),
-                    }}
-                </main>
-            </div>
-            <nav class="tabs-bottom" aria-label="Main">{nav("")}</nav>
+                    <div class="top-sub"><span class="clip">{clinic}</span><span>{today_text()}</span></div>
+                </div>
+                <span class="conn" class:off=move || !online.get() role="status">{conn}</span>
+                <div class="bell">
+                    <button class="btn icon" aria-label=move || format!("Notifications, {} unread", unread.get()) aria-expanded=move || bell_open.get().to_string() on:click=move |_| bell_open.update(|o| *o = !*o)>
+                        <Icon name="bell"/>
+                    </button>
+                    {move || (unread.get() > 0).then(|| view! { <span class="dot">{unread.get()}</span> })}
+                    <Show when=move || bell_open.get()>
+                        <button class="scrim" aria-label="Close notifications" on:click=move |_| bell_open.set(false)></button>
+                        <div class="drop" role="dialog" aria-label="Notifications">
+                            <div class="drop-head">"Notifications"</div>
+                            {move || {
+                                let list = notes.get();
+                                if list.is_empty() {
+                                    view! { <Empty title="No notifications" hint="Hand-overs from the doctor, pharmacy and WhatsApp show here."/> }.into_any()
+                                } else {
+                                    list.into_iter()
+                                        .map(|n| {
+                                            let id = n.id.clone();
+                                            view! {
+                                                <button class="item" class:unread=n.read_at.is_none() on:click=move |_| {
+                                                    let id = id.clone();
+                                                    spawn_local(async move {
+                                                        let _ = api::post::<serde_json::Value>(&format!("/notifications/{id}/read"), json!({})).await;
+                                                        load_notes();
+                                                    });
+                                                }>
+                                                    <div class="spread"><strong>{n.title.clone()}</strong><span class="muted small">{ago(n.created_at)}</span></div>
+                                                    <div class="muted">{n.body.clone()}</div>
+                                                </button>
+                                            }
+                                        })
+                                        .collect_view()
+                                        .into_any()
+                                }
+                            }}
+                        </div>
+                    </Show>
+                </div>
+                <button class="btn icon signout" aria-label="Sign out" on:click=sign_out><Icon name="logout"/></button>
+            </header>
+            <main class="content">
+                {move || match page.get() {
+                    Page::Today => view! { <pages::today::Today/> }.into_any(),
+                    Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
+                    Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
+                    Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),
+                }}
+            </main>
+            <footer class="status">
+                <span class="conn" class:off=move || !online.get()>{conn}</span>
+                <span>{who}</span>
+                <span class="end">"ClinicFlow"</span>
+            </footer>
+            <nav class="tabs-bottom" aria-label="Main">{nav()}</nav>
         </div>
     }
 }

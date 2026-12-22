@@ -4,8 +4,9 @@
 
 use crate::config::Config;
 use crate::graph::{Graph, GraphError};
+use clinicflow_domain::roles::Role;
 use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
-use clinicflow_store::repo::notifications::{self, New};
+use clinicflow_store::repo::notifications::{self, New, To};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
@@ -218,7 +219,7 @@ impl WhatsApp {
 
     async fn handle(&self, db: &Db, ev: Event) -> Result<()> {
         let Some(number) = wa::number_by_pn(db, ev.phone_number_id()).await? else { return Ok(()) };
-        if number.active == 0 {
+        if number.is_active == 0 {
             return Ok(());
         }
         match ev {
@@ -292,12 +293,15 @@ impl WhatsApp {
             notifications::notify(
                 &mut tx,
                 New {
-                    user_id: conv.assigned_to.as_deref(),
-                    role: conv.assigned_to.is_none().then_some("reception"),
+                    to: match conv.assigned_user_id.as_deref() {
+                        Some(u) => To::User(u),
+                        None => To::Role(Role::Receptionist),
+                    },
+                    clinic_id: number.clinic_id.as_deref(),
                     kind: "whatsapp.message",
                     title: format!("WhatsApp: {}", profile_name.or(conv.contact_name.clone()).unwrap_or_else(|| from.to_owned())),
                     body: content.text.clone().unwrap_or_default(),
-                    link: Some(format!("/whatsapp/{}", conv.id)),
+                    action_url: Some(format!("/whatsapp/{}", conv.id)),
                     urgent: false,
                 },
             )
@@ -332,12 +336,12 @@ impl WhatsApp {
             notifications::notify(
                 &mut tx,
                 New {
-                    user_id: None,
-                    role: Some("reception"),
+                    to: To::Role(Role::Receptionist),
+                    clinic_id: number.clinic_id.as_deref(),
                     kind: "whatsapp.handover",
                     title: "WhatsApp chat needs a reply".into(),
                     body: content.text.clone().unwrap_or_default(),
-                    link: Some(format!("/whatsapp/{conv_id}")),
+                    action_url: Some(format!("/whatsapp/{conv_id}")),
                     urgent: false,
                 },
             )
@@ -461,8 +465,8 @@ impl WhatsApp {
         if !rules::can_send_free_text(conv.last_inbound_at, now_ms()) {
             return Err(WaError::Conflict("More than 24 hours since the patient's last message. WhatsApp allows only an approved template now.".into()));
         }
-        let number = wa::number_by_id(db, &conv.number_id).await?;
-        if number.active == 0 {
+        let number = wa::number_by_id(db, &conv.whatsapp_phone_number_id).await?;
+        if number.is_active == 0 {
             return Err(WaError::Conflict("This WhatsApp number is disconnected".into()));
         }
         self.queue_text(db, &number, &conv.id, &conv.wa_id, text, "staff", Some(user_id)).await?;
@@ -564,7 +568,7 @@ impl WhatsApp {
     }
 
     async fn token(&self, db: &Db, number: &Number) -> Result<String> {
-        Ok(self.tenants.sealer().open(&wa::sealed_token(db, &number.account_id).await?)?)
+        Ok(self.tenants.sealer().open(&wa::sealed_token(db, &number.whatsapp_business_account_id).await?)?)
     }
 
     async fn job_send(&self, db: &Db, p: &Value) -> Result<()> {
@@ -572,7 +576,7 @@ impl WhatsApp {
             return Err(WaError::Invalid("bad send job".into()));
         };
         let number = wa::number_by_id(db, nid).await?;
-        if number.active == 0 {
+        if number.is_active == 0 {
             return Err(WaError::Conflict("number disconnected".into()));
         }
         let token = self.token(db, &number).await?;
@@ -583,7 +587,7 @@ impl WhatsApp {
 
     /// Business messages (receipts, reminders) as approved templates: `{to, event, vars: [name, detail, clinic]}`.
     async fn job_template(&self, db: &Db, p: &Value) -> Result<()> {
-        let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.active == 1) else {
+        let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1) else {
             return Ok(()); // no WhatsApp connected: nothing to send
         };
         let (Some(to), Some(event)) = (p["to"].as_str(), p["event"].as_str()) else { return Err(WaError::Invalid("bad template job".into())) };
@@ -623,7 +627,7 @@ impl WhatsApp {
         let number = wa::number_by_id(db, nid).await?;
         let column = if kind == "history" { "history_sync_requested_at" } else { "contacts_sync_requested_at" };
         let already = if kind == "history" { number.history_sync_requested_at } else { number.contacts_sync_requested_at };
-        if number.active == 0 || !number.is_coexistence() || already.is_some() {
+        if number.is_active == 0 || !number.is_coexistence() || already.is_some() {
             return Ok(());
         }
         if !rules::sync_window_open(number.connected_at, now_ms()) {
@@ -674,5 +678,5 @@ pub fn template_name(event: &str) -> Option<&'static str> {
 }
 
 async fn sqlx_clinics(db: &Db) -> Result<Vec<String>> {
-    Ok(clinicflow_store::repo::visits::clinic_ids(db).await?)
+    Ok(clinicflow_store::repo::encounters::clinic_ids(db).await?)
 }

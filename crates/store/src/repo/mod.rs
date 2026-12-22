@@ -3,10 +3,10 @@
 pub mod auth;
 pub mod billing;
 pub mod demo;
+pub mod encounters;
 pub mod notifications;
 pub mod patients;
 pub mod pharmacy;
-pub mod visits;
 pub mod whatsapp;
 
 /// Booleans are stored as 0/1 BIGINT so the same SQL runs everywhere.

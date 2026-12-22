@@ -1,111 +1,257 @@
-//! Patients registry.
+//! Patient master (today's `patients`, `patient_identifiers`, `patient_clinics`; FHIR Patient).
+//! The MRN comes from the organization-wide `mrn` series; phone is optional and not unique.
 
-use crate::{Db, Result, StoreError, Tx, now_ms};
+use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::numbering;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: String,
+    mrn: String,
+    given_name: Option<String>,
+    family_name: Option<String>,
+    full_name: String,
+    gender: Option<String>,
+    birth_date: Option<String>,
+    phone_e164: Option<String>,
+    flags: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Patient {
     pub id: String,
     pub mrn: String,
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
+    /// `full_name`, the name staff see.
     pub name: String,
-    pub phone: Option<String>,
+    /// FHIR: male | female | other | unknown.
+    pub gender: Option<String>,
+    pub birth_date: Option<String>,
+    /// Whole years on today's date, from `birth_date`.
     pub age: Option<i64>,
-    pub sex: Option<String>,
+    /// E.164, e.g. `+919800000001`.
+    pub phone: Option<String>,
     /// JSON array: `["Diabetic"]`
     pub flags: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+impl From<Row> for Patient {
+    fn from(r: Row) -> Self {
+        let age = r.birth_date.as_deref().and_then(|b| age_on(b, &today()));
+        Patient {
+            id: r.id,
+            mrn: r.mrn,
+            given_name: r.given_name,
+            family_name: r.family_name,
+            name: r.full_name,
+            gender: r.gender,
+            birth_date: r.birth_date,
+            age,
+            phone: r.phone_e164,
+            flags: r.flags,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct NewPatient {
+    /// Full name as typed at the desk; used when given/family are not sent separately.
+    #[serde(default)]
     pub name: String,
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
     pub phone: Option<String>,
+    /// `YYYY-MM-DD`; or `age` in years, which stores an estimated birth date.
+    pub birth_date: Option<String>,
     pub age: Option<i64>,
-    pub sex: Option<String>,
+    /// M / F / male / female / other.
+    #[serde(alias = "sex")]
+    pub gender: Option<String>,
     #[serde(default)]
     pub flags: Vec<String>,
 }
 
-const COLS: &str = "id, mrn, name, phone, age, sex, flags";
+const COLS: &str = "id, mrn, given_name, family_name, full_name, gender, birth_date, phone_e164, flags";
 
-/// Digits only, with India's 91 in front for 10-digit numbers (how WhatsApp sends them).
+/// E.164 for India by default: `98000 00001` → `+919800000001`. WhatsApp's `wa_id` (`919800000001`) also works.
 pub fn normalize_phone(p: &str) -> String {
     let d: String = p.chars().filter(char::is_ascii_digit).collect();
-    if d.len() == 10 { format!("91{d}") } else { d }
+    match d.len() {
+        0 => String::new(),
+        10 => format!("+91{d}"),
+        11 if d.starts_with('0') => format!("+91{}", &d[1..]),
+        _ => format!("+{d}"),
+    }
 }
 
-pub async fn create(tx: &mut Tx, p: &NewPatient) -> Result<Patient> {
-    let name = p.name.trim();
-    if name.is_empty() {
+/// FHIR gender from what the desk typed.
+pub fn gender(g: &str) -> Option<&'static str> {
+    match g.trim().to_lowercase().as_str() {
+        "m" | "male" => Some("male"),
+        "f" | "female" => Some("female"),
+        "o" | "other" => Some("other"),
+        "u" | "unknown" => Some("unknown"),
+        _ => None,
+    }
+}
+
+/// Whole years between `birth` and `on`, both `YYYY-MM-DD`.
+pub fn age_on(birth: &str, on: &str) -> Option<i64> {
+    let p = |s: &str| -> Option<(i64, i64, i64)> { Some((s.get(..4)?.parse().ok()?, s.get(5..7)?.parse().ok()?, s.get(8..10)?.parse().ok()?)) };
+    let (by, bm, bd) = p(birth)?;
+    let (y, m, d) = p(on)?;
+    let mut a = y - by;
+    if (m, d) < (bm, bd) {
+        a -= 1;
+    }
+    (a >= 0).then_some(a)
+}
+
+pub async fn create(tx: &mut Tx, p: &NewPatient, clinic_id: Option<&str>, user_id: Option<&str>) -> Result<Patient> {
+    let trim = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let (given, family) = match (trim(&p.given_name), trim(&p.family_name)) {
+        (None, None) => (Some(p.name.trim().to_owned()).filter(|s| !s.is_empty()), None),
+        gf => gf,
+    };
+    let full = [given.as_deref(), family.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    if full.is_empty() {
         return Err(StoreError::Invalid("Name is needed".into()));
     }
+    let (birth_date, estimated) = match (&p.birth_date, p.age) {
+        (Some(b), _) if age_on(b, &today()).is_some() => (Some(b.clone()), false),
+        (_, Some(a)) if (0..=130).contains(&a) => {
+            let t = today();
+            (Some(format!("{:04}{}", t[..4].parse::<i64>().unwrap_or(2000) - a, &t[4..])), true)
+        }
+        _ => (None, false),
+    };
+    let gender = p.gender.as_deref().and_then(gender);
     let id = clinicflow_domain::new_id();
-    let mrn = numbering::mrn(tx.next_number("mrn").await?);
-    let phone = p.phone.as_deref().map(normalize_phone).filter(|s| !s.is_empty());
+    let mrn = tx.issue_number(numbering::MRN, clinic_id.unwrap_or("")).await?;
+    let raw_phone = trim(&p.phone);
+    let phone = raw_phone.as_deref().map(normalize_phone).filter(|s| !s.is_empty());
     let flags = serde_json::to_string(&p.flags).unwrap_or_else(|_| "[]".into());
-    let q = tx.sql("INSERT INTO patients (id, mrn, name, phone, age, sex, flags, created_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)");
+    let q = tx.sql(
+        "INSERT INTO patients (id, mrn, given_name, family_name, full_name, name_status, gender, birth_date, birth_date_estimated, phone, phone_e164, preferred_language, flags, status, registered_clinic_id, created_by, created_at, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, 'known', ?, ?, ?, ?, ?, 'en', ?, 'active', ?, ?, ?, 1, ?, ?)",
+    );
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&q)
         .bind(&id)
         .bind(&mrn)
-        .bind(name)
+        .bind(&given)
+        .bind(&family)
+        .bind(&full)
+        .bind(gender)
+        .bind(&birth_date)
+        .bind(super::flag(estimated))
+        .bind(&raw_phone)
         .bind(&phone)
-        .bind(p.age)
-        .bind(&p.sex)
         .bind(&flags)
+        .bind(clinic_id)
+        .bind(user_id)
         .bind(now_ms())
         .bind(hlc)
         .bind(dev)
         .execute(&mut *tx.tx)
         .await?;
-    tx.log("patients", &id, "insert", &json!({"mrn": mrn, "name": name, "phone": phone, "age": p.age, "sex": p.sex, "flags": p.flags})).await?;
-    Ok(Patient { id, mrn, name: name.into(), phone, age: p.age, sex: p.sex.clone(), flags })
+    tx.log(
+        "patients",
+        &id,
+        "insert",
+        &json!({"mrn": mrn, "full_name": full, "gender": gender, "birth_date": birth_date, "phone_e164": phone, "flags": p.flags}),
+    )
+    .await?;
+    let iid = clinicflow_domain::new_id();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "INSERT INTO patient_identifiers (id, patient_id, system, value, is_primary, version, updated_at, updated_by_device) VALUES (?, ?, 'mrn', ?, 1, 1, ?, ?)",
+    ))
+    .bind(&iid)
+    .bind(&id)
+    .bind(&mrn)
+    .bind(hlc)
+    .bind(dev)
+    .execute(&mut *tx.tx)
+    .await?;
+    tx.log("patient_identifiers", &iid, "insert", &json!({"patient_id": id, "system": "mrn", "value": mrn})).await?;
+    if let Some(c) = clinic_id {
+        link_clinic(tx, &id, c).await?;
+    }
+    let row = Row { id, mrn, given_name: given, family_name: family, full_name: full, gender: gender.map(String::from), birth_date, phone_e164: phone, flags };
+    Ok(row.into())
+}
+
+/// Record that the patient visits this clinic (first and last visit).
+pub async fn link_clinic(tx: &mut Tx, patient_id: &str, clinic_id: &str) -> Result<()> {
+    let now = now_ms();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    let q = tx.sql(
+        "INSERT INTO patient_clinics (id, patient_id, clinic_id, first_visit_at, last_visit_at, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, ?, 1, ?, ?) \
+         ON CONFLICT (patient_id, clinic_id) DO UPDATE SET last_visit_at = excluded.last_visit_at, version = patient_clinics.version + 1, updated_at = excluded.updated_at, updated_by_device = excluded.updated_by_device",
+    );
+    let id = clinicflow_domain::new_id();
+    sqlx::query(&q).bind(&id).bind(patient_id).bind(clinic_id).bind(now).bind(now).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+    tx.log("patient_clinics", &format!("{patient_id}:{clinic_id}"), "upsert", &json!({"last_visit_at": now})).await
 }
 
 pub async fn get(db: &Db, id: &str) -> Result<Patient> {
-    sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE id = ? AND deleted_at IS NULL")))
+    let r: Row = sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE id = ? AND deleted_at IS NULL")))
         .bind(id)
         .fetch_optional(db.pool())
         .await?
-        .ok_or(StoreError::NotFound)
+        .ok_or(StoreError::NotFound)?;
+    Ok(r.into())
 }
 
 /// By name, phone (any part) or MRN. Newest first.
 pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Patient>> {
     let t = q.trim();
-    if t.is_empty() {
-        return Ok(sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ?")))
+    let rows: Vec<Row> = if t.is_empty() {
+        sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE deleted_at IS NULL AND status = 'active' ORDER BY id DESC LIMIT ?")))
             .bind(limit)
             .fetch_all(db.pool())
-            .await?);
-    }
-    let like = format!("%{}%", t.to_lowercase());
-    let digits: String = t.chars().filter(char::is_ascii_digit).collect();
-    let phone_like = if digits.len() >= 4 { format!("%{digits}%") } else { "~".into() };
-    Ok(sqlx::query_as(&db.sql(&format!(
-        "SELECT {COLS} FROM patients WHERE deleted_at IS NULL AND (LOWER(name) LIKE ? OR LOWER(mrn) LIKE ? OR phone LIKE ?) ORDER BY id DESC LIMIT ?"
-    )))
-    .bind(&like)
-    .bind(&like)
-    .bind(phone_like)
-    .bind(limit)
-    .fetch_all(db.pool())
-    .await?)
+            .await?
+    } else {
+        let like = format!("%{}%", t.to_lowercase());
+        let digits: String = t.chars().filter(char::is_ascii_digit).collect();
+        let phone_like = if digits.len() >= 4 { format!("%{digits}%") } else { "~".into() };
+        sqlx::query_as(&db.sql(&format!(
+            "SELECT {COLS} FROM patients WHERE deleted_at IS NULL AND status = 'active' AND (LOWER(full_name) LIKE ? OR LOWER(mrn) LIKE ? OR phone_e164 LIKE ?) ORDER BY id DESC LIMIT ?"
+        )))
+        .bind(&like)
+        .bind(&like)
+        .bind(phone_like)
+        .bind(limit)
+        .fetch_all(db.pool())
+        .await?
+    };
+    Ok(rows.into_iter().map(Patient::from).collect())
 }
 
+/// Patients sharing a phone (a family can share one).
 pub async fn by_phone(db: &Db, phone: &str) -> Result<Vec<Patient>> {
-    Ok(sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE phone = ? AND deleted_at IS NULL")))
+    let rows: Vec<Row> = sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE phone_e164 = ? AND deleted_at IS NULL AND status = 'active'")))
         .bind(normalize_phone(phone))
         .fetch_all(db.pool())
-        .await?)
+        .await?;
+    Ok(rows.into_iter().map(Patient::from).collect())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn phones() {
-        assert_eq!(super::normalize_phone("98000 00001"), "919800000001");
-        assert_eq!(super::normalize_phone("+91 98000-00001"), "919800000001");
+    fn phones_gender_age() {
+        assert_eq!(normalize_phone("98000 00001"), "+919800000001");
+        assert_eq!(normalize_phone("+91 98000-00001"), "+919800000001");
+        assert_eq!(normalize_phone("919800000001"), "+919800000001");
+        assert_eq!(gender("F"), Some("female"));
+        assert_eq!(age_on("1985-12-23", "2026-12-22"), Some(40));
+        assert_eq!(age_on("1985-12-22", "2026-12-22"), Some(41));
     }
 }

@@ -1,4 +1,4 @@
-//! Patients, check-in, today's list, the doctor's Finish, notifications.
+//! Practitioners, patients, check-in (encounters), today's list, the doctor's Finish, notifications.
 
 use crate::error::ApiResult;
 use crate::{AppState, Auth};
@@ -6,24 +6,25 @@ use axum::extract::{Path, Query};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_store::repo::{billing, notifications, patients, visits};
+use clinicflow_store::repo::{billing, encounters, notifications, patients};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/doctors", get(doctors))
+        .route("/practitioners", get(practitioners))
         .route("/patients", get(search).post(create))
         .route("/patients/{id}", get(patient))
-        .route("/visits", post(check_in))
-        .route("/visits/today", get(today))
-        .route("/visits/{id}/finish", post(finish))
+        .route("/encounters", post(check_in))
+        .route("/encounters/today", get(today))
+        .route("/encounters/{id}", get(encounter))
+        .route("/encounters/{id}/finish", post(finish))
         .route("/notifications", get(my_notifications))
         .route("/notifications/{id}/read", post(read))
 }
 
-async fn doctors(a: Auth) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"data": visits::doctors(&a.db).await?})))
+async fn practitioners(a: Auth) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": encounters::practitioners(&a.db, a.user.clinic_id.as_deref()).await?})))
 }
 
 #[derive(Deserialize)]
@@ -40,7 +41,7 @@ async fn search(a: Auth, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
 async fn create(a: Auth, Json(p): Json<patients::NewPatient>) -> ApiResult<Json<Value>> {
     a.require(Permission::PatientsEdit)?;
     let mut tx = a.db.begin().await?;
-    let p = patients::create(&mut tx, &p).await?;
+    let p = patients::create(&mut tx, &p, a.user.clinic_id.as_deref(), Some(&a.user.id)).await?;
     tx.commit().await?;
     Ok(Json(json!({"data": p})))
 }
@@ -52,39 +53,45 @@ async fn patient(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"data": p, "due": due})))
 }
 
-async fn check_in(a: Auth, Json(c): Json<visits::CheckIn>) -> ApiResult<Json<Value>> {
-    a.require(Permission::VisitsCheckIn)?;
+async fn check_in(a: Auth, Json(c): Json<encounters::CheckIn>) -> ApiResult<Json<Value>> {
+    a.require(Permission::EncountersCheckIn)?;
     let mut tx = a.db.begin().await?;
-    let v = visits::check_in(&mut tx, &c).await?;
+    let v = encounters::check_in(&mut tx, &c, Some(&a.user.id)).await?;
     tx.commit().await?;
     Ok(Json(json!({"data": v})))
 }
 
 #[derive(Deserialize)]
 struct Today {
-    doctor_id: Option<String>,
+    #[serde(alias = "doctor_id")]
+    practitioner_id: Option<String>,
 }
 
 async fn today(a: Auth, Query(t): Query<Today>) -> ApiResult<Json<Value>> {
     a.require(Permission::PatientsView)?;
-    Ok(Json(json!({"data": visits::today_list(&a.db, t.doctor_id.as_deref().filter(|d| !d.is_empty())).await?})))
+    Ok(Json(json!({"data": encounters::today_list(&a.db, t.practitioner_id.as_deref().filter(|d| !d.is_empty())).await?})))
 }
 
-async fn finish(a: Auth, Path(id): Path<String>, Json(f): Json<visits::Finish>) -> ApiResult<Json<Value>> {
-    a.require(Permission::VisitsFinish)?;
+async fn encounter(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    a.require(Permission::PatientsView)?;
+    Ok(Json(json!({"data": encounters::get(&a.db, &id).await?})))
+}
+
+async fn finish(a: Auth, Path(id): Path<String>, Json(f): Json<encounters::Finish>) -> ApiResult<Json<Value>> {
+    a.require(Permission::EncountersFinish)?;
     let mut tx = a.db.begin().await?;
-    visits::finish(&mut tx, &id, &f).await?;
+    encounters::finish(&mut tx, &id, &f, Some(&a.user.id)).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn my_notifications(a: Auth) -> ApiResult<Json<Value>> {
-    let list = notifications::for_user(&a.db, &a.user.id, &a.user.role, 50).await?;
+    let list = notifications::for_user(&a.db, &a.user.id, 50).await?;
     let unread = list.iter().filter(|n| n.read_at.is_none()).count();
     Ok(Json(json!({"data": list, "unread": unread})))
 }
 
 async fn read(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    notifications::mark_read(&a.db, &id).await?;
+    notifications::mark_read(&a.db, &a.user.id, &id).await?;
     Ok(Json(json!({"ok": true})))
 }

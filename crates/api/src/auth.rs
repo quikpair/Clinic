@@ -15,13 +15,17 @@ pub struct Auth {
 
 impl Auth {
     pub fn require(&self, p: Permission) -> Result<(), ApiError> {
-        if self.user.role().can(p) { Ok(()) } else { Err(ApiError::forbidden("You do not have access to this")) }
+        if clinicflow_domain::roles::any_can(&self.user.role_list(), p) { Ok(()) } else { Err(ApiError::forbidden("You do not have access to this")) }
     }
     pub fn module(&self, m: &str) -> Result<(), ApiError> {
         if self.tenant.has_module(m) { Ok(()) } else { Err(ApiError::forbidden(format!("{m} is not in this clinic's plan"))) }
     }
+    /// Any of the user's roles allows it (no error).
+    pub fn can(&self, p: Permission) -> bool {
+        clinicflow_domain::roles::any_can(&self.user.role_list(), p)
+    }
     pub fn is_admin(&self) -> bool {
-        self.user.role == "admin"
+        self.user.is_admin()
     }
 }
 
