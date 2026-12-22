@@ -1,0 +1,185 @@
+use crate::{Result, migrate};
+use clinicflow_domain::hlc::Clock;
+use serde_json::Value;
+use sqlx::any::{AnyPoolOptions, install_default_drivers};
+use sqlx::{Any, AnyPool, Executor};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Postgres,
+    Sqlite,
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Today's clinic day `YYYY-MM-DD` (India time; clinics are in IST).
+pub fn today() -> String {
+    day_of(now_ms())
+}
+
+pub fn day_of(ms: i64) -> String {
+    let ist = time::OffsetDateTime::from_unix_timestamp(ms / 1000 + 19_800).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    format!("{:04}-{:02}-{:02}", ist.year(), ist.month() as u8, ist.day())
+}
+
+/// A connection pool to one database plus this device's identity and clock.
+#[derive(Clone)]
+pub struct Db {
+    pool: AnyPool,
+    backend: Backend,
+    device_id: Arc<str>,
+    clock: Arc<Mutex<Clock>>,
+}
+
+impl Db {
+    /// `postgres://…` or `sqlite://path/file.db`. The SQLite file is created when missing.
+    pub async fn connect(url: &str, device_id: &str) -> Result<Db> {
+        install_default_drivers();
+        let backend = if url.starts_with("postgres") { Backend::Postgres } else { Backend::Sqlite };
+        let url = if backend == Backend::Sqlite && !url.contains("mode=") {
+            format!("{url}{}mode=rwc", if url.contains('?') { '&' } else { '?' })
+        } else {
+            url.to_owned()
+        };
+        let pool = AnyPoolOptions::new()
+            .max_connections(if backend == Backend::Sqlite { 4 } else { 10 })
+            .after_connect(move |conn, _| {
+                Box::pin(async move {
+                    if backend == Backend::Sqlite {
+                        conn.execute("PRAGMA journal_mode = WAL").await?;
+                        conn.execute("PRAGMA busy_timeout = 5000").await?;
+                        conn.execute("PRAGMA synchronous = NORMAL").await?;
+                    }
+                    Ok(())
+                })
+            })
+            .connect(&url)
+            .await?;
+        Ok(Db { pool, backend, device_id: device_id.into(), clock: Arc::new(Mutex::new(Clock::default())) })
+    }
+
+    pub async fn migrate_tenant(&self) -> Result<()> {
+        migrate::run(self, migrate::TENANT).await
+    }
+
+    pub async fn migrate_control(&self) -> Result<()> {
+        migrate::run(self, migrate::CONTROL).await
+    }
+
+    pub fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    pub fn pool(&self) -> &AnyPool {
+        &self.pool
+    }
+
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+
+    /// Rewrite `?` placeholders for the backend.
+    pub fn sql(&self, q: &str) -> String {
+        rewrite(self.backend, q)
+    }
+
+    pub fn hlc(&self) -> i64 {
+        self.clock.lock().map(|mut c| c.tick(now_ms()).0).unwrap_or_else(|_| now_ms() << 16)
+    }
+
+    pub async fn begin(&self) -> Result<Tx> {
+        Ok(Tx { tx: self.pool.begin().await?, db: self.clone() })
+    }
+}
+
+pub(crate) fn rewrite(backend: Backend, q: &str) -> String {
+    if backend == Backend::Sqlite {
+        return q.to_owned();
+    }
+    let mut out = String::with_capacity(q.len() + 16);
+    let mut n = 0;
+    for ch in q.chars() {
+        if ch == '?' {
+            n += 1;
+            out.push('$');
+            out.push_str(&n.to_string());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// A transaction. Use [`Tx::log`] after each write to a synced table.
+pub struct Tx {
+    pub tx: sqlx::Transaction<'static, Any>,
+    db: Db,
+}
+
+impl Tx {
+    pub fn sql(&self, q: &str) -> String {
+        self.db.sql(q)
+    }
+
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    pub fn device(&self) -> String {
+        self.db.device_id.to_string()
+    }
+
+    pub fn hlc(&self) -> i64 {
+        self.db.hlc()
+    }
+
+    pub fn conn(&mut self) -> &mut sqlx::AnyConnection {
+        &mut self.tx
+    }
+
+    /// Append a change to the change log (same transaction), so sync can replay it on other devices.
+    pub async fn log(&mut self, table: &str, row_id: &str, op: &str, data: &Value) -> Result<()> {
+        let q = self.sql("INSERT INTO change_log (id, hlc, device_id, table_name, row_id, op, data) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        sqlx::query(&q)
+            .bind(clinicflow_domain::new_id())
+            .bind(self.hlc())
+            .bind(self.device())
+            .bind(table)
+            .bind(row_id)
+            .bind(op)
+            .bind(data.to_string())
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
+    /// Next number in a series (MRN, bill no., token). Creates the series at 1 when new.
+    pub async fn next_number(&mut self, series: &str) -> Result<i64> {
+        let ins = self.sql("INSERT INTO number_series (series, next, last) VALUES (?, 1, 9999999) ON CONFLICT (series) DO NOTHING");
+        sqlx::query(&ins).bind(series).execute(&mut *self.tx).await?;
+        let up = self.sql("UPDATE number_series SET next = next + 1 WHERE series = ? AND next <= last RETURNING next - 1");
+        let n: Option<i64> = sqlx::query_scalar(&up).bind(series).fetch_optional(&mut *self.tx).await?;
+        n.ok_or_else(|| crate::StoreError::Conflict(format!("number series {series} is used up")))
+    }
+
+    pub async fn commit(self) -> Result<()> {
+        self.tx.commit().await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholders() {
+        assert_eq!(rewrite(Backend::Postgres, "a = ? AND b = ?"), "a = $1 AND b = $2");
+        assert_eq!(rewrite(Backend::Sqlite, "a = ?"), "a = ?");
+        assert_eq!(day_of(1_766_400_000_000), "2025-12-22");
+    }
+}

@@ -1,0 +1,43 @@
+//! ClinicFlow storage. One code path for Postgres (cloud) and SQLite (clinic hub and devices):
+//! portable SQL with `?` placeholders (rewritten to `$1…` for Postgres), TEXT ids, BIGINT numbers.
+//! Every write to a synced table goes through [`Tx`], which stamps version / HLC / device and appends to the
+//! change log in the same transaction (doc 03).
+
+mod db;
+mod migrate;
+pub mod outbox;
+pub mod repo;
+mod seal;
+pub mod tenants;
+
+pub use db::{Backend, Db, Tx, now_ms, today};
+pub use seal::Sealer;
+pub use tenants::{Tenant, Tenants};
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("database: {0}")]
+    Db(#[from] sqlx::Error),
+    #[error("not found")]
+    NotFound,
+    #[error("{0}")]
+    Conflict(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("secret: {0}")]
+    Seal(String),
+}
+
+impl StoreError {
+    /// A unique index refused the row (the same thing arrived twice).
+    pub fn is_unique_violation(&self) -> bool {
+        match self {
+            StoreError::Db(sqlx::Error::Database(e)) => e.is_unique_violation(),
+            _ => false,
+        }
+    }
+}
+
+pub type Result<T, E = StoreError> = std::result::Result<T, E>;

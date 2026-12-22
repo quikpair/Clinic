@@ -1,0 +1,45 @@
+//! A small migration runner: the same SQL files run on Postgres and SQLite.
+
+use crate::{Db, Result, now_ms};
+
+pub(crate) const CONTROL: &[(&str, &str)] = &[("control_0001", include_str!("../migrations/control_0001.sql"))];
+
+pub(crate) const TENANT: &[(&str, &str)] = &[
+    ("tenant_0001_core", include_str!("../migrations/tenant_0001_core.sql")),
+    ("tenant_0002_clinic", include_str!("../migrations/tenant_0002_clinic.sql")),
+    ("tenant_0003_whatsapp", include_str!("../migrations/tenant_0003_whatsapp.sql")),
+];
+
+pub(crate) async fn run(db: &Db, set: &[(&str, &str)]) -> Result<()> {
+    sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)").execute(db.pool()).await?;
+    for (version, sql) in set {
+        let done: Option<String> = sqlx::query_scalar(&db.sql("SELECT version FROM schema_migrations WHERE version = ?")).bind(*version).fetch_optional(db.pool()).await?;
+        if done.is_some() {
+            continue;
+        }
+        let mut tx = db.pool().begin().await?;
+        for stmt in statements(sql) {
+            sqlx::query(&stmt).execute(&mut *tx).await?;
+        }
+        sqlx::query(&db.sql("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)")).bind(*version).bind(now_ms()).execute(&mut *tx).await?;
+        tx.commit().await?;
+        tracing::info!(version, "migration applied");
+    }
+    Ok(())
+}
+
+/// Split a file into statements, dropping `--` comments.
+fn statements(sql: &str) -> Vec<String> {
+    let cleaned: String = sql.lines().map(|l| l.split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    cleaned.split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn splits() {
+        let s = super::statements("-- hi\nCREATE TABLE a (x TEXT); -- c\nCREATE INDEX i ON a (x);\n");
+        assert_eq!(s.len(), 2);
+        assert!(s[0].starts_with("CREATE TABLE a"));
+    }
+}

@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = ["crates/domain", "crates/store"]
+# The Tauri shell is built on its own (desktop/mobile toolchains), see apps/clinic/README.md.
+exclude = ["apps/clinic/src-tauri"]
+
+[workspace.package]
+version = "2.0.0-alpha.1"
+edition = "2024"
+license = "UNLICENSED"
+
+[workspace.dependencies]
+clinicflow-domain = { path = "crates/domain" }
+clinicflow-store = { path = "crates/store" }
+clinicflow-notify = { path = "crates/notify" }
+clinicflow-api = { path = "crates/api" }
+clinicflow-ui-kit = { path = "crates/ui-kit" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v7", "serde"] }
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "net"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "any", "sqlite", "postgres", "derive"] }
+chacha20poly1305 = "0.10"
+axum = { version = "0.8", features = ["macros"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+argon2 = "0.5"
+rand = "0.8"
+async-trait = "0.1"
+base64 = "0.22"
+leptos = { version = "0.8", features = ["csr"] }
+
+[profile.dev]
+# Small target folder: no debug info for dependencies, no incremental cache.
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+panic = "abort"

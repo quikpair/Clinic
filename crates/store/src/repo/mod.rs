@@ -1,0 +1,15 @@
+//! Repositories, one per module. Each write goes through a [`crate::Tx`] and the change log.
+
+pub mod auth;
+pub mod billing;
+pub mod demo;
+pub mod notifications;
+pub mod patients;
+pub mod pharmacy;
+pub mod visits;
+pub mod whatsapp;
+
+/// Booleans are stored as 0/1 BIGINT so the same SQL runs everywhere.
+pub fn flag(b: bool) -> i64 {
+    b as i64
+}
