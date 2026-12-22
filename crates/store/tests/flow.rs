@@ -115,7 +115,7 @@ async fn reception_bills_with_earlier_due() {
         collect_dues: false,
     };
     assert!(billing::counter_bill(&mut tx, &bill, "user", None, false, 20).await.is_err());
-    drop(tx);
+    tx.rollback().await.unwrap();
 
     // Lakshmi pays before check-in: after paying by UPI she is checked in (waiting).
     let lak = ready.iter().find(|r| r.patient_name == "Lakshmi Devi").unwrap();
@@ -132,7 +132,7 @@ async fn reception_bills_with_earlier_due() {
         collect_dues: false,
     };
     assert!(billing::counter_bill(&mut tx, &no_ref, "user", None, false, 20).await.is_err(), "UPI needs a reference");
-    drop(tx);
+    tx.rollback().await.unwrap();
     let mut tx = db.begin().await.unwrap();
     let with_ref = billing::CounterBill {
         payment: Some(billing::PaymentIn { method: Method::Upi, amount: None, tendered: None, reference: Some("UTR123".into()) }),
@@ -188,7 +188,7 @@ async fn pharmacy_sells_from_prescription() {
     // Selling the same prescription twice is refused; Schedule H without a prescription too.
     let mut tx = db.begin().await.unwrap();
     assert!(pharmacy::sell(&mut tx, &sale, "user", &clinic, false, 20).await.is_err());
-    drop(tx);
+    tx.rollback().await.unwrap();
     let mut tx = db.begin().await.unwrap();
     let no_rx = pharmacy::Sale {
         patient_id: None,
@@ -198,7 +198,7 @@ async fn pharmacy_sells_from_prescription() {
         payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
     };
     assert!(pharmacy::sell(&mut tx, &no_rx, "user", &clinic, false, 20).await.is_err());
-    drop(tx);
+    tx.rollback().await.unwrap();
     // More than in stock is refused.
     let mut tx = db.begin().await.unwrap();
     let too_many = pharmacy::Sale {

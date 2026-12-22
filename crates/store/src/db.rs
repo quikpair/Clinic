@@ -91,8 +91,15 @@ impl Db {
         self.clock.lock().map(|mut c| c.tick(now_ms()).0).unwrap_or_else(|_| now_ms() << 16)
     }
 
+    /// One write transaction. On SQLite it takes the write lock up front (`BEGIN IMMEDIATE`): a transaction that reads
+    /// first and writes later would otherwise fail at once with "database is locked" when another write landed in
+    /// between (busy_timeout does not help there). Writers then simply wait their turn.
     pub async fn begin(&self) -> Result<Tx> {
-        Ok(Tx { tx: self.pool.begin().await?, db: self.clone() })
+        let tx = match self.backend {
+            Backend::Sqlite => self.pool.begin_with("BEGIN IMMEDIATE").await?,
+            Backend::Postgres => self.pool.begin().await?,
+        };
+        Ok(Tx { tx, db: self.clone() })
     }
 }
 
@@ -199,6 +206,11 @@ impl Tx {
 
     pub async fn commit(self) -> Result<()> {
         self.tx.commit().await?;
+        Ok(())
+    }
+    /// Undo everything now (dropping a Tx also rolls back, but later, in the background).
+    pub async fn rollback(self) -> Result<()> {
+        self.tx.rollback().await?;
         Ok(())
     }
 }
