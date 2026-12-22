@@ -78,7 +78,8 @@ Turning a module **off** hides it and blocks writes; data stays. Turning it back
 
 ## 5. Users, roles, permissions (inside the tenant DB)
 
-- Roles: Owner, Admin, Receptionist, Doctor, Nurse, Billing, Pharmacist, Lab tech, Radiology tech, Viewer — editable.
+- Roles: Owner, Clinic admin, Receptionist, Nurse, Doctor, Lab tech, Lab in-charge, Scan room technician, Radiologist,
+  Pharmacist, Billing, Viewer — editable. Each role gets its own dashboard and sidebar (doc 10).
 - Permissions are `module.action` keys (`booking.create`, `billing.refund` …) registered in `domain::permissions`
   and seeded by migrations. A permission of a disabled module is ignored.
 - A user can work in several clinics of the tenant with a different role in each.

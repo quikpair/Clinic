@@ -60,6 +60,8 @@ What is *not* identical everywhere, and why:
 | [07-security-and-compliance.md](07-security-and-compliance.md) | Health-data protection, encryption, audit, DPDP |
 | [08-roadmap.md](08-roadmap.md) | Phases, milestones, extra ideas |
 | [09-decisions.md](09-decisions.md) | Decisions taken and open questions |
+| [10-roles-and-screens.md](10-roles-and-screens.md) | Sign-in and each role's dashboard: reception, nurse, doctor, lab, scan room, radiologist, clinic admin |
+| [mockups/roles.html](mockups/roles.html) | Mock-up of sign-in and every role's dashboard (desktop, tablet, phone) |
 | [mockups/desktop.html](mockups/desktop.html) | Clickable mock-up of the desktop main window and Super admin |
 
 ## Relation to today's ClinicFlow
