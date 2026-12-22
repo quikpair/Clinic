@@ -67,6 +67,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .search{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:0 12px;height:46px;margin-bottom:14px;color:var(--muted)}
 .search svg{width:18px;height:18px;flex:none}
 .search input{border:0;outline:0;flex:1;min-width:0;background:transparent}
+.search:focus-within{outline:2px solid var(--blue);outline-offset:2px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
 .pc{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;text-align:left}
 .pc:hover{border-color:var(--blue)}
@@ -119,6 +120,7 @@ textarea{min-height:84px;resize:vertical}
 .vit .f input{border:0;outline:0;font:600 24px var(--mono);width:100%;padding:2px 0;background:transparent}
 .vit .f small{font-size:12px;font-weight:700}
 .vit .f.hi{border-color:var(--bad);background:#FFF8F6}
+.vit .f:focus-within{outline:2px solid var(--blue);outline-offset:2px}
 .vit .f.hi small{color:var(--bad)}
 .vit .f small.okk{color:var(--ok)}
 .med{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center}
@@ -185,6 +187,10 @@ details .in p{margin:6px 0}
   .pmain{grid-column:1;grid-row:2;padding:16px}
   .actionbar{grid-column:1;grid-row:3}
   .histbtn{display:inline-flex}
+  .dose button{min-height:44px;padding:10px 14px}
+  .days button{width:44px;height:44px}
+  .med .x{min-height:44px;padding:0 8px}
+  .phist .close{min-height:44px}
   .phist{grid-row:auto;position:absolute;left:0;right:0;bottom:0;height:72%;z-index:12;border-left:0;border-radius:18px 18px 0 0;
     box-shadow:0 -20px 40px -10px rgba(20,35,40,.35);transform:translateY(105%);transition:transform .22s;background:#fff;padding-top:6px}
   .phist.open{transform:none}
@@ -246,7 +252,7 @@ details .in p{margin:6px 0}
       <section class="listview" id="listview">
         <div class="lhead"><h1 id="lh">My patients today<small>Dr. Anu Mathew, Room 2. 5 waiting, 14 seen</small></h1>
           <button class="btn addp">New patient</button><button class="btn primary" id="nextPt">Next patient</button></div>
-        <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input placeholder="Search by name, phone or number"></label>
+        <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input aria-label="Search patients" placeholder="Search by name, phone or number"></label>
         <div class="sect">In room now</div>
         <div class="cards">
           <button class="pc now" data-open><span class="tok">A-15</span><b>Sreejith P., 41</b><span class="why">Headache 2 days. BP 150/96</span><span class="st pill in">In room</span></button>
@@ -293,12 +299,12 @@ details .in p{margin:6px 0}
           <div class="pane" data-step="check">
             <h3>Pressure, sugar, weight</h3><p class="hint">Fill what you measured. Leave the rest empty.</p>
             <div class="vit">
-              <div class="f hi"><label>BP</label><input value="150/96"><small>High</small></div>
-              <div class="f"><label>Pulse</label><input value="84"><small class="okk">Normal</small></div>
-              <div class="f"><label>Temperature °F</label><input value="98.6"><small class="okk">Normal</small></div>
-              <div class="f"><label>SpO₂ %</label><input value="98"><small class="okk">Normal</small></div>
-              <div class="f"><label>Weight kg</label><input value="82"><small></small></div>
-              <div class="f hi"><label>Sugar mg/dL</label><input value="212"><small>High</small></div>
+              <div class="f hi"><label for="v-bp">BP</label><input id="v-bp" inputmode="decimal" value="150/96"><small>High</small></div>
+              <div class="f"><label for="v-pulse">Pulse</label><input id="v-pulse" inputmode="decimal" value="84"><small class="okk">Normal</small></div>
+              <div class="f"><label for="v-temp">Temperature °F</label><input id="v-temp" inputmode="decimal" value="98.6"><small class="okk">Normal</small></div>
+              <div class="f"><label for="v-spo2">SpO₂ %</label><input id="v-spo2" inputmode="decimal" value="98"><small class="okk">Normal</small></div>
+              <div class="f"><label for="v-wt">Weight kg</label><input id="v-wt" inputmode="decimal" value="82"><small></small></div>
+              <div class="f hi"><label for="v-sugar">Sugar mg/dL</label><input id="v-sugar" inputmode="decimal" value="212"><small>High</small></div>
             </div>
           </div>
           <div class="pane" data-step="diagnosis">
@@ -311,13 +317,13 @@ details .in p{margin:6px 0}
             <div class="chips"><button class="c" aria-pressed="false">Same as last visit</button><button class="c" aria-pressed="false">BP set</button><button class="c" aria-pressed="false">Sugar set</button><button class="c" aria-pressed="false">Fever set</button></div>
             <div class="med"><b>Telmisartan 40 mg</b><button class="x">Remove</button>
               <div class="dose"><button aria-pressed="true">Morning</button><button aria-pressed="false">Noon</button><button aria-pressed="false">Night</button><button aria-pressed="true">After food</button>
-                <span class="days"><button>−</button><span>30 days</span><button>+</button></span></div></div>
+                <span class="days"><button aria-label="Fewer days">−</button><span>30 days</span><button aria-label="More days">+</button></span></div></div>
             <div class="med"><b>Metformin 500 mg</b><button class="x">Remove</button>
               <div class="dose"><button aria-pressed="true">Morning</button><button aria-pressed="false">Noon</button><button aria-pressed="true">Night</button><button aria-pressed="true">After food</button>
-                <span class="days"><button>−</button><span>30 days</span><button>+</button></span></div></div>
+                <span class="days"><button aria-label="Fewer days">−</button><span>30 days</span><button aria-label="More days">+</button></span></div></div>
             <div class="med"><b>Paracetamol 650 mg</b><button class="x">Remove</button>
               <div class="dose"><button aria-pressed="false">Morning</button><button aria-pressed="false">Noon</button><button aria-pressed="false">Night</button><button aria-pressed="true">When needed</button>
-                <span class="days"><button>−</button><span>3 days</span><button>+</button></span></div></div>
+                <span class="days"><button aria-label="Fewer days">−</button><span>3 days</span><button aria-label="More days">+</button></span></div></div>
             <input class="inp" placeholder="Type to add a medicine">
           </div>
           <div class="pane" data-step="tests">
@@ -358,7 +364,7 @@ details .in p{margin:6px 0}
 
       <!-- new patient -->
       <div class="npsheet" id="npsheet" hidden>
-        <div class="np" role="dialog" aria-label="New patient">
+        <div class="np" role="dialog" aria-modal="true" aria-label="New patient">
           <h3>New patient</h3>
           <span class="label">Phone first, so we don't make the same patient twice</span>
           <input class="inp" value="+91 98470 31122">

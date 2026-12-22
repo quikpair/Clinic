@@ -9,6 +9,7 @@ Order chosen so that a **Booking-only** clinic can go live early, while the offl
 | **2. Booking** | Doctors, schedules, slot engine with holds, desk calendar, booking link, widget, public Booking API + webhooks, reminders | A clinic takes bookings from link, widget and desk |
 | **3. WhatsApp** | Meta / Quikpair providers, booking bot, reminders, manage-by-reply, inbox | Patient books and cancels on WhatsApp |
 | **4. Reception & queue** | Patients registry, walk-ins, check-in, tokens, queue, TV display, kiosk, printing | Full front desk runs on the desktop app |
+| **4b. Notifications** | Bell + pop-ups + desktop push for every hand-over (doc 15); mobile push and WhatsApp alerts follow with phases 8 and 3 | A report ready reaches the ordering doctor within seconds |
 | **5. Offline & hub** | Local SQLite on devices, sync push/pull, conflicts screen, hub mode + LAN discovery, node-code numbering, offline login | Pull the internet cable for a day: nothing stops, all syncs back |
 | **6. Storage router + backups** | Storage accounts with priority/caps/fallback/replica, backups to Drive/S3/local, schedules, test restore, health board | R2 #1 fills → R2 #2 takes over with no one noticing |
 | **7. Billing** | Services, bills, payments, day close, packages | Booking + Billing tenants live |

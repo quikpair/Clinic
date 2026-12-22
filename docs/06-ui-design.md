@@ -56,6 +56,18 @@ Mock-up: [mockups/patient.html](mockups/patient.html) (Doctor / Receptionist, De
   (BP/sugar/weight trend, past visits that open on tap, reports, medicines taken now). Close by tapping outside.
 - Medicines as cards with Morning / Noon / Night and After food buttons and a days counter — no typing "1-0-1".
 
+## 2c. Rules every screen must pass (from the design check, 2026-12-22)
+
+- Visible focus ring on every control, including inputs inside styled boxes (use `:focus-within` on the box; never
+  `outline:0` without a replacement).
+- Touch targets at least 44 × 44 px on tablet and phone (dose buttons, − / + counters, close buttons).
+- Every input has a real label (`<label for>`), number fields open the number keyboard (`inputmode`).
+- Icon-only buttons have a name (`aria-label`). Dialogs are `aria-modal` and keep focus inside.
+- Lists that open a record are buttons or links, reachable with Tab and Enter (not clickable `<li>`).
+- Status uses colour **and** words (High, Normal, Urgent); text contrast at least 4.5 : 1.
+- Motion only to show what changed (sheet opens, step moves); none when the system asks for reduced motion.
+- Bell with count in the top bar on every screen (doc 15).
+
 ## 2. Design system
 
 - **Built with:** Leptos components from `crates/ui-kit`, plain CSS tokens.
