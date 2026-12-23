@@ -1,6 +1,7 @@
 mod billing;
 mod clinic;
 mod pharmacy;
+pub mod platform;
 mod whatsapp;
 
 use crate::error::ApiResult;
@@ -23,7 +24,8 @@ pub fn router(state: AppState) -> Router {
         .merge(clinic::routes())
         .merge(billing::routes())
         .merge(pharmacy::routes())
-        .merge(whatsapp::routes());
+        .merge(whatsapp::routes())
+        .merge(platform::routes());
 
     let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes());
     if let Some(dir) = &state.ui_dir {
@@ -46,6 +48,7 @@ struct Login {
 async fn login(State(s): State<AppState>, Json(b): Json<Login>) -> ApiResult<Json<Value>> {
     let wrong = || ApiError::invalid("Wrong clinic, email or password");
     let tenant = s.tenants.by_slug(b.clinic.trim().to_lowercase().as_str()).await.map_err(|_| wrong())?;
+    crate::auth::open_for_staff(&tenant)?;
     let db = s.tenants.db(&tenant).await?;
     let device = b.device_id.unwrap_or_else(|| "web".into());
     let (token, user) = auth::login(&db, &b.email, &b.password, &device).await.map_err(|_| wrong())?;

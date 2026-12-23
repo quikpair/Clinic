@@ -4,10 +4,17 @@ mod api;
 mod app;
 mod model;
 mod pages;
+mod platform;
 mod signup;
 mod util;
 
 fn main() {
     console_error_panic_hook::set_once();
-    leptos::mount::mount_to_body(app::App);
+    // Super admin has its own app and navigation (doc 18).
+    let path = web_sys::window().and_then(|w| w.location().pathname().ok()).unwrap_or_default();
+    if path == "/platform" || path.starts_with("/platform/") {
+        leptos::mount::mount_to_body(platform::PlatformApp);
+    } else {
+        leptos::mount::mount_to_body(app::App);
+    }
 }

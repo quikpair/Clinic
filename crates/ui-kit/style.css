@@ -269,6 +269,26 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 .number .grow{display:grid;gap:6px}
 
 /* ---------- tablet: same rail, bigger touch targets, money under the bill ---------- */
+/* ---------- super admin (doc 18) ---------- */
+.shell.pf .rail .mark{background:var(--haldi);color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.kpi{background:var(--paper);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:flex;flex-direction:column-reverse;gap:2px}
+.kpi dd{margin:0;font:700 28px/1.1 var(--mono)}
+.kpi dt{color:var(--muted)}
+.facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 18px;margin:0}
+.facts dt{color:var(--muted)}
+.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.form2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.places{display:grid;gap:8px}
+.place{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-s);background:var(--paper);cursor:pointer;text-align:left;font:inherit;color:inherit}
+.place:hover{border-color:var(--edge)}
+.place.on{border-color:var(--blue);background:var(--blue-soft);box-shadow:inset 3px 0 0 var(--blue)}
+.place[disabled]{opacity:.55;cursor:not-allowed}
+.place .ico{margin-top:2px;flex:none}
+.place span{display:block}
+.mods{display:flex;flex-wrap:wrap;gap:4px 18px}
+.btn.danger{border-color:var(--bad);color:var(--bad-d)}
+.btn.danger:hover{background:var(--bad-soft)}
 @container app (max-width:1099px){
   .shell,.signin{--fs:16px;--fs-s:14px;--ctl:44px;--row:60px;--pad:16px}
   .chip,.btn.small{min-height:var(--ctl)}
@@ -290,6 +310,10 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 }
 /* ---------- phone: bottom tabs, one pane at a time ---------- */
 @container app (max-width:699px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .form2{grid-template-columns:minmax(0,1fr)}
+  .facts{grid-template-columns:minmax(0,1fr)}
+  .facts dd{margin-bottom:6px}
   .shell{grid-template:"top" auto "main" minmax(0,1fr) "tabs" auto/minmax(0,1fr)}
   .rail{display:none}
   .top .signout{display:inline-flex}

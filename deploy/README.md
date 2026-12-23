@@ -23,7 +23,7 @@ to the previous one by itself.
 | Live release | `/var/www/clinicflow2/current` (link) |
 | Databases: Postgres 18 on this server (`clinicflow2_control`, one `clinicflow_t_<clinic>` per clinic), user `clinicflow2` signing in over the local socket (no password) | `sudo -u clinicflow2 psql -h /var/run/postgresql -d clinicflow2_control` |
 | Sealing key, kept between releases | `/var/www/clinicflow2/data/` |
-| Settings, not in git (`CONTROL_DATABASE_URL`, `TENANT_DATABASE_SERVER`, `CLINICFLOW_ARGS`, …) | `/var/www/clinicflow2/shared/clinicflow2.env` |
+| Settings, not in git (`CONTROL_DATABASE_URL`, `SHARED_DATABASE_URL`, `TENANT_DATABASE_SERVER`, `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD`, `CLINICFLOW_ARGS`, …) | `/var/www/clinicflow2/shared/clinicflow2.env` |
 | Service (user `clinicflow2`, port 127.0.0.1:7430) | `systemctl status clinicflow2`, `journalctl -u clinicflow2 -f` |
 | nginx site | `/etc/nginx/sites-available/clinic-dev` |
 
@@ -39,3 +39,10 @@ Remove `--demo` in the settings file and restart when real clinics move in.
 2. **Cloudflare DNS** for quikpair.com: type `A`, name `clinic-dev`, IPv4 the VPS address, proxied (orange cloud), like
    `clinic-portal`.
 3. **HTTPS**, once DNS answers, on the VPS: `certbot --nginx -d clinic-dev.quikpair.com` (as for clinic-portal).
+
+## Super admin and the common database (doc 18)
+- Super admin: `https://clinic-dev.quikpair.com/platform`. The first login comes from `SUPER_ADMIN_EMAIL` and
+  `SUPER_ADMIN_PASSWORD` in the env file (used once, when no super admin exists). Read it on the server:
+  `sudo grep SUPER_ADMIN /var/www/clinicflow2/shared/clinicflow2.env`.
+- Common company database: `clinicflow2_shared` (owner `clinicflow2`), one schema `t_<account>` per company.
+- Own databases on this server: `clinicflow_t_<account>`, created by super admin.

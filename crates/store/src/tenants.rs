@@ -17,7 +17,30 @@ pub struct Tenant {
     pub database_url_sealed: String,
     pub modules: String,
     pub whatsapp_numbers_limit: i64,
+    /// active · paused · setting_up · moving
     pub status: String,
+    /// shared (a schema in the common database) · own (its own database)
+    pub database_kind: String,
+    pub schema_name: Option<String>,
+    /// Where the data lives, for people: host and database, never the password.
+    pub database_label: Option<String>,
+    /// After a move: the copy still in the common database.
+    pub old_schema_name: Option<String>,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+    pub moved_at: Option<i64>,
+}
+
+pub(crate) const TENANT_COLS: &str = "id, slug, name, database_url_sealed, modules, whatsapp_numbers_limit, status, database_kind, schema_name, \
+    database_label, old_schema_name, last_error, created_at, moved_at";
+
+/// Where company data can be placed (doc 18): the common database, and a Postgres server for own databases.
+#[derive(Clone, Default)]
+pub struct Places {
+    /// `SHARED_DATABASE_URL`: the common company database (each company in its own schema).
+    pub shared: Option<String>,
+    /// `TENANT_DATABASE_SERVER`: our Postgres server, where "own database" is created.
+    pub server: Option<String>,
 }
 
 impl Tenant {
@@ -33,12 +56,23 @@ pub struct Tenants {
     sealer: Sealer,
     device_id: Arc<str>,
     pools: Arc<RwLock<HashMap<String, Db>>>,
+    places: Arc<Places>,
 }
 
 impl Tenants {
     pub fn new(control: Db, sealer: Sealer) -> Tenants {
         let device_id = control.device_id().into();
-        Tenants { control, sealer, device_id, pools: Default::default() }
+        Tenants { control, sealer, device_id, pools: Default::default(), places: Default::default() }
+    }
+
+    /// Where new company data can go (the common database, our Postgres server).
+    pub fn with_places(mut self, places: Places) -> Tenants {
+        self.places = Arc::new(places);
+        self
+    }
+
+    pub fn places(&self) -> &Places {
+        &self.places
     }
 
     pub fn sealer(&self) -> &Sealer {
@@ -52,23 +86,27 @@ impl Tenants {
     pub async fn create(&self, slug: &str, name: &str, database_url: &str, modules: &str, wa_limit: i64) -> Result<Tenant> {
         let id = clinicflow_domain::new_id();
         let sealed = self.sealer.seal(database_url)?;
-        sqlx::query(&self.control.sql("INSERT INTO tenants (id, slug, name, database_url_sealed, modules, whatsapp_numbers_limit, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?)"))
-            .bind(&id)
-            .bind(slug)
-            .bind(name)
-            .bind(sealed)
-            .bind(modules)
-            .bind(wa_limit)
-            .bind(now_ms())
-            .execute(self.control.pool())
-            .await?;
+        sqlx::query(&self.control.sql(
+            "INSERT INTO tenants (id, slug, name, database_url_sealed, modules, whatsapp_numbers_limit, status, database_kind, database_label, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, 'active', 'own', ?, ?)",
+        ))
+        .bind(&id)
+        .bind(slug)
+        .bind(name)
+        .bind(sealed)
+        .bind(modules)
+        .bind(wa_limit)
+        .bind(crate::platform::label_of(database_url))
+        .bind(now_ms())
+        .execute(self.control.pool())
+        .await?;
         let t = self.by_id(&id).await?;
         self.db(&t).await?; // create and migrate the tenant database now
         Ok(t)
     }
 
     pub async fn by_slug(&self, slug: &str) -> Result<Tenant> {
-        sqlx::query_as(&self.control.sql("SELECT id, slug, name, database_url_sealed, modules, whatsapp_numbers_limit, status FROM tenants WHERE slug = ?"))
+        sqlx::query_as(&self.control.sql(&format!("SELECT {TENANT_COLS} FROM tenants WHERE slug = ?")))
             .bind(slug)
             .fetch_optional(self.control.pool())
             .await?
@@ -76,7 +114,7 @@ impl Tenants {
     }
 
     pub async fn by_id(&self, id: &str) -> Result<Tenant> {
-        sqlx::query_as(&self.control.sql("SELECT id, slug, name, database_url_sealed, modules, whatsapp_numbers_limit, status FROM tenants WHERE id = ?"))
+        sqlx::query_as(&self.control.sql(&format!("SELECT {TENANT_COLS} FROM tenants WHERE id = ?")))
             .bind(id)
             .fetch_optional(self.control.pool())
             .await?
@@ -84,13 +122,32 @@ impl Tenants {
     }
 
     pub async fn all_active(&self) -> Result<Vec<Tenant>> {
-        Ok(sqlx::query_as("SELECT id, slug, name, database_url_sealed, modules, whatsapp_numbers_limit, status FROM tenants WHERE status = 'active'")
-            .fetch_all(self.control.pool())
-            .await?)
+        Ok(sqlx::query_as(&format!("SELECT {TENANT_COLS} FROM tenants WHERE status = 'active'")).fetch_all(self.control.pool()).await?)
+    }
+
+    /// A fresh connection to where the company's data lives (no pool cache, no migrations).
+    pub(crate) async fn open(&self, t: &Tenant) -> Result<Db> {
+        if t.database_kind == "shared" {
+            let shared = self.places.shared.as_deref().ok_or_else(|| StoreError::Invalid("The common database is not set up (SHARED_DATABASE_URL)".into()))?;
+            let schema = t.schema_name.as_deref().ok_or_else(|| StoreError::Invalid("Company has no schema".into()))?;
+            return Db::connect_in_schema(shared, schema, &self.device_id).await;
+        }
+        let url = self.sealer.open(&t.database_url_sealed)?;
+        Db::connect(&url, &self.device_id).await
+    }
+
+    /// Close and forget the company's pool (before a move, or after its database changed).
+    pub async fn forget(&self, tenant_id: &str) {
+        if let Some(db) = self.pools.write().await.remove(tenant_id) {
+            db.close().await;
+        }
     }
 
     /// The tenant's database, connected and migrated on first use.
     pub async fn db(&self, t: &Tenant) -> Result<Db> {
+        if t.status == "moving" {
+            return Err(StoreError::Conflict("This clinic's data is being moved. Try again in a minute.".into()));
+        }
         if let Some(db) = self.pools.read().await.get(&t.id) {
             return Ok(db.clone());
         }
@@ -98,8 +155,7 @@ impl Tenants {
         if let Some(db) = pools.get(&t.id) {
             return Ok(db.clone());
         }
-        let url = self.sealer.open(&t.database_url_sealed)?;
-        let db = Db::connect(&url, &self.device_id).await?;
+        let db = self.open(t).await?;
         db.migrate_tenant().await?;
         pools.insert(t.id.clone(), db.clone());
         Ok(db)

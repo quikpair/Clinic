@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Super admin (doc 18). Same look as the staff app; its own navigation: Overview, Companies, Activity. -->
+<html lang="en"><head><meta charset="utf-8"><title>ClinicFlow super admin — mock-up</title>
+<style>
+body{margin:0;font:14px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;color:#1B2430;background:#F4F6F5}
+.shell{display:grid;grid-template-columns:76px 1fr;min-height:100vh}.rail{background:#1B2430;color:#AFC0C8;display:flex;flex-direction:column;align-items:center;gap:14px;padding:14px 0;font-size:12px}
+.mark{background:#E3A21A;color:#1B2430;font-weight:700;border-radius:9px;padding:8px}.top{background:#fff;border-bottom:1px solid #DCE2E0;padding:14px 20px}
+main{padding:20px;display:grid;gap:16px;max-width:1100px}.panel{background:#fff;border:1px solid #DCE2E0;border-radius:10px}.sec{padding:14px 16px;border-bottom:1px solid #DCE2E0}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.kpi{background:#fff;border:1px solid #DCE2E0;border-radius:10px;padding:14px}.kpi b{font-size:26px;display:block}
+.li{display:flex;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #DCE2E0}.badge{border-radius:99px;padding:2px 9px;font-weight:700;font-size:12px;background:#E4EEF7;color:#134F80}.ok{background:#E2F1E8;color:#246546}
+.place{border:1px solid #DCE2E0;border-radius:7px;padding:12px;margin:6px 0}.place.on{border-color:#1767A8;background:#E4EEF7}
+</style></head><body>
+<div class="shell"><nav class="rail"><span class="mark">SA</span><span>Overview</span><span>Companies</span><span>Activity</span></nav>
+<div><div class="top"><h1 style="margin:0;font-size:20px">Companies</h1><span style="color:#5D6B74">Super admin</span></div>
+<main>
+<div class="kpis"><div class="kpi"><b>12</b>Companies</div><div class="kpi"><b>9</b>In the common database</div><div class="kpi"><b>3</b>Own database</div><div class="kpi"><b>1</b>Paused</div></div>
+<div class="panel"><div class="sec" style="display:flex;justify-content:space-between"><strong>Companies</strong><button>New company</button></div>
+<div class="li"><span><strong>Al Shifa Clinics</strong><br><small>alshifa · common database · t_alshifa</small></span><span><span class="badge">Common</span> <span class="badge ok">Active</span></span></div>
+<div class="li"><span><strong>Care Hospital</strong><br><small>care · db.abc.supabase.co:5432/postgres</small></span><span><span class="badge">Own</span> <span class="badge ok">Active</span></span></div></div>
+<div class="panel"><div class="sec"><strong>New company › Where its data lives</strong>
+<div class="place on"><b>Common database</b> — with other companies, in a schema of its own. Can be moved later.</div>
+<div class="place"><b>Own database on our server</b> — a database just for this company.</div>
+<div class="place"><b>Own database (Postgres or Supabase)</b> — paste the connection address, then Check.</div></div></div>
+<div class="panel"><div class="sec"><strong>Company › Data</strong><p>Common database · t_alshifa</p><button>Move to its own database</button> <button>Pause</button></div></div>
+</main></div></div></body></html>

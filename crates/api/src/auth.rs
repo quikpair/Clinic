@@ -37,11 +37,20 @@ impl FromRequestParts<AppState> for Auth {
         let bearer = header.strip_prefix("Bearer ").ok_or_else(ApiError::unauthorized)?;
         let (slug, token) = bearer.split_once('.').ok_or_else(ApiError::unauthorized)?;
         let tenant = state.tenants.by_slug(slug).await.map_err(|_| ApiError::unauthorized())?;
-        if tenant.status != "active" {
-            return Err(ApiError::forbidden("This clinic's account is paused"));
-        }
+        open_for_staff(&tenant)?;
         let db = state.tenants.db(&tenant).await?;
         let user = auth::user_by_token(&db, token).await.map_err(|_| ApiError::unauthorized())?;
         Ok(Auth { tenant, db, user, token: token.to_owned() })
+    }
+}
+
+/// Staff may use a company only while it is active (not paused, being set up or being moved).
+pub(crate) fn open_for_staff(tenant: &Tenant) -> Result<(), ApiError> {
+    let wait = |code, msg: &str| Err(ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, code, msg));
+    match tenant.status.as_str() {
+        "active" => Ok(()),
+        "moving" => wait("moving", "Your clinic's data is being moved. Try again in a minute."),
+        "setting_up" => wait("setting_up", "This clinic is still being set up. Try again in a minute."),
+        _ => Err(ApiError::forbidden("This clinic's account is paused")),
     }
 }

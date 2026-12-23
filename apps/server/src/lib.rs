@@ -51,13 +51,25 @@ fn device_id(data: &std::path::Path) -> String {
 
 /// Databases: `CONTROL_DATABASE_URL` (default: SQLite in the data folder). New tenant databases go on the Postgres
 /// server `TENANT_DATABASE_SERVER` when set (e.g. `postgres://clinicflow2@127.0.0.1/postgres`), else SQLite files.
+/// `SHARED_DATABASE_URL` is the common company database (one schema per company). Super admin: `/platform`.
 pub async fn run(a: Options) -> std::io::Result<()> {
     std::fs::create_dir_all(&a.data).expect("create data folder");
     let device = device_id(&a.data);
     let control_url = std::env::var("CONTROL_DATABASE_URL").unwrap_or_else(|_| format!("sqlite://{}/control.db", a.data.display()));
     let control = Db::connect(&control_url, &device).await.expect("connect control database");
     control.migrate_control().await.expect("migrate control database");
-    let tenants = Tenants::new(control, sealer(&a.data));
+    let env = |k: &str| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
+    let places = clinicflow_store::Places { shared: env("SHARED_DATABASE_URL"), server: env("TENANT_DATABASE_SERVER") };
+    let tenants = Tenants::new(control.clone(), sealer(&a.data)).with_places(places);
+
+    // The first super admin, only from the environment: there is no default password (doc 18).
+    if let (Some(email), Some(password)) = (env("SUPER_ADMIN_EMAIL"), env("SUPER_ADMIN_PASSWORD")) {
+        match clinicflow_store::platform::ensure_first_admin(&control, &email, "Super admin", &password).await {
+            Ok(true) => tracing::info!("super admin created from SUPER_ADMIN_EMAIL"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, "could not create the super admin"),
+        }
+    }
 
     if a.demo {
         let t = match tenants.by_slug("demo").await {

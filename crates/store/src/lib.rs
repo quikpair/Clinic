@@ -6,14 +6,15 @@
 mod db;
 mod migrate;
 pub mod outbox;
+pub mod platform;
 pub mod repo;
 mod seal;
 pub mod tenants;
 pub mod testing;
 
-pub use db::{Backend, Db, Tx, now_ms, today};
+pub use db::{Backend, Db, Tx, now_ms, today, valid_schema};
 pub use seal::Sealer;
-pub use tenants::{Tenant, Tenants};
+pub use tenants::{Places, Tenant, Tenants};
 
 use thiserror::Error;
 

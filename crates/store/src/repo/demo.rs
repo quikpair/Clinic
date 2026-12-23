@@ -9,7 +9,7 @@ use std::collections::HashMap;
 pub const PASSWORD: &str = "demo1234";
 
 /// Insert a synced row: `cols` without the sync columns, `vals` bound in order; sync columns are added here.
-async fn put(tx: &mut Tx, table: &str, cols: &str, vals: Vec<serde_json::Value>) -> Result<()> {
+pub(crate) async fn put(tx: &mut Tx, table: &str, cols: &str, vals: Vec<serde_json::Value>) -> Result<()> {
     let marks = vec!["?"; vals.len()].join(", ");
     let q = tx.sql(&format!("INSERT INTO {table} ({cols}, version, updated_at, updated_by_device) VALUES ({marks}, 1, ?, ?)"));
     let (hlc, dev) = (tx.hlc(), tx.device());

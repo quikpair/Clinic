@@ -38,6 +38,19 @@ pub struct Db {
 impl Db {
     /// `postgres://…` or `sqlite://path/file.db`. The SQLite file is created when missing.
     pub async fn connect(url: &str, device_id: &str) -> Result<Db> {
+        Db::open(url, device_id, None).await
+    }
+
+    /// A company's schema inside the common Postgres database: every connection works in that schema only
+    /// (`search_path`), so the same unqualified SQL reads and writes that company's tables (doc 18).
+    pub async fn connect_in_schema(url: &str, schema: &str, device_id: &str) -> Result<Db> {
+        if !valid_schema(schema) || !url.starts_with("postgres") {
+            return Err(crate::StoreError::Invalid(format!("schema {schema:?} needs a Postgres database and a-z, 0-9, _")));
+        }
+        Db::open(url, device_id, Some(schema.to_owned())).await
+    }
+
+    async fn open(url: &str, device_id: &str, schema: Option<String>) -> Result<Db> {
         install_default_drivers();
         let backend = if url.starts_with("postgres") { Backend::Postgres } else { Backend::Sqlite };
         let url = if backend == Backend::Sqlite && !url.contains("mode=") {
@@ -45,10 +58,21 @@ impl Db {
         } else {
             url.to_owned()
         };
+        // Companies in the common database share its server: fewer connections each, and idle ones are closed.
+        let max = match (backend, &schema) {
+            (Backend::Sqlite, _) => 4,
+            (Backend::Postgres, Some(_)) => 4,
+            (Backend::Postgres, None) => 10,
+        };
         let pool = AnyPoolOptions::new()
-            .max_connections(if backend == Backend::Sqlite { 4 } else { 10 })
+            .max_connections(max)
+            .idle_timeout(std::time::Duration::from_secs(300))
             .after_connect(move |conn, _| {
+                let schema = schema.clone();
                 Box::pin(async move {
+                    if let Some(schema) = schema {
+                        conn.execute(format!("SET search_path TO \"{schema}\"").as_str()).await?;
+                    }
                     if backend == Backend::Sqlite {
                         conn.execute("PRAGMA journal_mode = WAL").await?;
                         conn.execute("PRAGMA busy_timeout = 5000").await?;
@@ -68,6 +92,11 @@ impl Db {
 
     pub async fn migrate_control(&self) -> Result<()> {
         migrate::run(self, migrate::CONTROL).await
+    }
+
+    /// Close every connection (before a company is moved, or a database dropped).
+    pub async fn close(&self) {
+        self.pool.close().await;
     }
 
     pub fn backend(&self) -> Backend {
@@ -101,6 +130,11 @@ impl Db {
         };
         Ok(Tx { tx, db: self.clone() })
     }
+}
+
+/// A Postgres schema or database name we create: starts with a letter; a-z, 0-9 and `_`; at most 63 characters.
+pub fn valid_schema(name: &str) -> bool {
+    name.len() <= 63 && name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 pub(crate) fn rewrite(backend: Backend, q: &str) -> String {

@@ -55,6 +55,10 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "minus" => "M5 12h14",
         "check" => "M20 6 9 17l-5-5",
         "send" => "M22 2 11 13M22 2l-7 20-4-9-9-4Z",
+        "overview" => "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
+        "companies" => "M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M3 21h18M8 8h3M8 12h3M8 16h3",
+        "activity" => "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+        "database" => "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3ZM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
         _ => "",
     };
     view! { <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d=d/></svg> }
