@@ -55,6 +55,7 @@ pub enum Permission {
     PharmacySell,
     PharmacyStock,
     PharmacySuppliers,
+    PharmacyApproveOrders,
     WhatsAppManage,
     WhatsAppReply,
 }
@@ -165,7 +166,7 @@ impl Role {
             Role::Nurse => matches!(p, PatientsView | EncountersCheckIn | VitalsRecord | ClinicalDocuments),
             Role::Doctor => matches!(p, PatientsView | PatientsEdit | VitalsRecord | EncountersFinish | ClinicalDocuments),
             Role::Pharmacist => matches!(p, PatientsView | PharmacySell | PaymentsCollect | PharmacyStock),
-            Role::PharmacyManager => matches!(p, PatientsView | PharmacySell | PaymentsCollect | PharmacyStock | PharmacySuppliers),
+            Role::PharmacyManager => matches!(p, PatientsView | PharmacySell | PaymentsCollect | PharmacyStock | PharmacySuppliers | PharmacyApproveOrders),
             Role::LabTechnician => matches!(p, PatientsView | ClinicalDocuments | LabWork),
             Role::LabManager => matches!(p, PatientsView | ClinicalDocuments | LabWork | LabVerify | PaymentsCollect),
             Role::RadiologyTechnician => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform),
@@ -179,7 +180,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 28] = [
+    pub const ALL: [Permission; 29] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -206,6 +207,7 @@ impl Permission {
         Permission::PharmacySell,
         Permission::PharmacyStock,
         Permission::PharmacySuppliers,
+        Permission::PharmacyApproveOrders,
         Permission::WhatsAppReply,
         Permission::WhatsAppManage,
     ];
@@ -238,6 +240,7 @@ impl Permission {
             Permission::PharmacySell => "pharmacy.sell",
             Permission::PharmacyStock => "pharmacy.stock",
             Permission::PharmacySuppliers => "pharmacy.suppliers",
+            Permission::PharmacyApproveOrders => "pharmacy.approve_orders",
             Permission::WhatsAppReply => "whatsapp.reply",
             Permission::WhatsAppManage => "whatsapp.manage",
         }
@@ -276,6 +279,7 @@ impl Permission {
             Permission::PharmacySell => "Sell at the pharmacy counter",
             Permission::PharmacyStock => "Pharmacy: receive goods and correct stock",
             Permission::PharmacySuppliers => "Pharmacy: pay suppliers and return goods",
+            Permission::PharmacyApproveOrders => "Pharmacy: approve large purchase orders",
             Permission::WhatsAppReply => "Reply to patients on WhatsApp",
             Permission::WhatsAppManage => "Connect and manage the WhatsApp number",
         }
@@ -297,7 +301,7 @@ impl Permission {
             | Permission::BillingApproveRefunds => "Billing",
             Permission::LabWork | Permission::LabVerify => "Laboratory",
             Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport => "Radiology",
-            Permission::PharmacySell | Permission::PharmacyStock | Permission::PharmacySuppliers => "Pharmacy",
+            Permission::PharmacySell | Permission::PharmacyStock | Permission::PharmacySuppliers | Permission::PharmacyApproveOrders => "Pharmacy",
             Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",
         }
     }

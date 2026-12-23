@@ -245,6 +245,11 @@ pub struct Refunded {
 
 /// Give money back on a paid bill, from its newest payments first. A bill with everything given back is Refunded.
 pub async fn refund(tx: &mut Tx, id: &str, r: &RefundIn, user_id: &str) -> Result<Refunded> {
+    refund_bill(tx, id, r, user_id, false).await
+}
+
+/// `returning_goods`: a pharmacy sale return gives money back on a pharmacy bill.
+pub(crate) async fn refund_bill(tx: &mut Tx, id: &str, r: &RefundIn, user_id: &str, returning_goods: bool) -> Result<Refunded> {
     let reason = r.reason.trim();
     if reason.is_empty() {
         return Err(StoreError::Invalid("Say why the money is given back".into()));
@@ -259,7 +264,7 @@ pub async fn refund(tx: &mut Tx, id: &str, r: &RefundIn, user_id: &str) -> Resul
     .fetch_optional(&mut *tx.tx)
     .await?
     .ok_or(StoreError::NotFound)?;
-    if module == "pharmacy" {
+    if module == "pharmacy" && !returning_goods {
         return Err(StoreError::Invalid("Pharmacy bills are refunded by returning the medicines at the pharmacy".into()));
     }
     if r.amount <= 0 {

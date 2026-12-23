@@ -13,29 +13,29 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Row {
-    id: String,
-    name: String,
+pub(crate) struct Row {
+    pub(crate) id: String,
+    pub(crate) name: String,
     #[serde(default)]
-    generic_name: Option<String>,
-    form: String,
-    pack_size: i64,
-    unit: String,
-    schedule: String,
-    tax_rate: i64,
-    reorder_level: i64,
-    on_shelf: i64,
-    set_aside: i64,
-    mrp: i64,
+    pub(crate) generic_name: Option<String>,
+    pub(crate) form: String,
+    pub(crate) pack_size: i64,
+    pub(crate) unit: String,
+    pub(crate) schedule: String,
+    pub(crate) tax_rate: i64,
+    pub(crate) reorder_level: i64,
+    pub(crate) on_shelf: i64,
+    pub(crate) set_aside: i64,
+    pub(crate) mrp: i64,
     #[serde(default)]
-    next_batch: Option<String>,
+    pub(crate) next_batch: Option<String>,
     #[serde(default)]
-    next_expiry: Option<String>,
+    pub(crate) next_expiry: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Shelf {
-    rows: Vec<Row>,
+pub(crate) struct Shelf {
+    pub(crate) rows: Vec<Row>,
     medicines: i64,
     low: i64,
     expiring: i64,
@@ -86,14 +86,14 @@ struct MedicineStock {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Supplier {
-    id: String,
-    name: String,
+pub(crate) struct Supplier {
+    pub(crate) id: String,
+    pub(crate) name: String,
     #[serde(default)]
-    gstin: Option<String>,
+    pub(crate) gstin: Option<String>,
     #[serde(default)]
-    phone: Option<String>,
-    owed: i64,
+    pub(crate) phone: Option<String>,
+    pub(crate) owed: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -132,7 +132,7 @@ struct Receipt {
     created_at: i64,
 }
 
-fn role(roles: &[&str]) -> bool {
+pub(crate) fn role(roles: &[&str]) -> bool {
     expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.is(roles)))
 }
 
@@ -202,6 +202,7 @@ pub fn Stock() -> impl IntoView {
             ("all", "On the shelf".to_string()),
             ("low", format!("Low{}", n(|s| s.low))),
             ("expiring", format!("Expiring{}", n(|s| s.expiring))),
+            ("orders", "Orders".into()),
             ("suppliers", "Suppliers".into()),
             ("received", "Received".into()),
         ]
@@ -224,6 +225,7 @@ pub fn Stock() -> impl IntoView {
             </div>
             {move || match tab.get().as_str() {
                 "suppliers" => view! { <Suppliers/> }.into_any(),
+                "orders" => view! { <super::orders::Orders/> }.into_any(),
                 "received" => view! { <Received/> }.into_any(),
                 _ => view! {
                     <div class="lab-split" class:has-open=move || open.get().is_some()>
@@ -284,7 +286,7 @@ pub fn Stock() -> impl IntoView {
     }
 }
 
-fn pack_word(form: &str) -> &'static str {
+pub(crate) fn pack_word(form: &str) -> &'static str {
     match form {
         "tablet" | "capsule" => "strip",
         "syrup" | "suspension" | "drops" => "bottle",
@@ -520,8 +522,9 @@ fn cell(sig: RwSignal<String>, label: &'static str, kind: &'static str, mode: &'
     view! { <input class="input" type=kind inputmode=mode aria-label=label autocomplete="off" prop:value=move || sig.get() on:input=move |ev| sig.set(event_target_value(&ev))/> }
 }
 
+/// `order`: goods that came against an approved purchase order — its supplier and what is still to come are filled in.
 #[component]
-fn ReceiveSheet(on_close: Callback<bool>) -> impl IntoView {
+pub(crate) fn ReceiveSheet(on_close: Callback<bool>, #[prop(optional)] order: Option<String>) -> impl IntoView {
     let suppliers = RwSignal::new(None::<Vec<Supplier>>);
     let error = RwSignal::new(None::<String>);
     get("/pharmacy/suppliers".into(), suppliers, error);
@@ -568,6 +571,44 @@ fn ReceiveSheet(on_close: Callback<bool>) -> impl IntoView {
         find.set(String::new());
         found.set(vec![]);
     };
+    let order_no = RwSignal::new(None::<String>);
+    if let Some(id) = order.clone() {
+        spawn_local(async move {
+            let (Ok(o), Ok(shelf)) = (api::get::<Data<Value>>(&format!("/pharmacy/orders/{id}")).await, api::get::<Data<Shelf>>("/pharmacy/stock").await)
+            else {
+                error.set(Some("Could not load the order".into()));
+                return;
+            };
+            let o = o.data;
+            order_no.set(o["order_no"].as_str().map(str::to_owned));
+            supplier.set(o["supplier_id"].as_str().unwrap_or_default().to_owned());
+            for it in o["items"].as_array().cloned().unwrap_or_default() {
+                let left = it["packs"].as_i64().unwrap_or(0) - it["received_packs"].as_i64().unwrap_or(0);
+                let Some(m) = shelf.data.rows.iter().find(|r| Some(r.id.as_str()) == it["medicine_id"].as_str()).cloned() else { continue };
+                if left <= 0 {
+                    continue;
+                }
+                let mrp = rs(m.mrp * m.pack_size).replace('₹', "");
+                let cost = rs(it["cost_per_pack"].as_i64().unwrap_or(0)).replace('₹', "");
+                let key = js_sys::Date::now() as u64 + lines.with_untracked(Vec::len) as u64;
+                let line = owner.with_value(|o| o.clone()).with(|| {
+                    let e = || RwSignal::new(String::new());
+                    Line {
+                        key,
+                        medicine: m,
+                        batch: e(),
+                        expiry: e(),
+                        packs: RwSignal::new(left.to_string()),
+                        free: e(),
+                        cost: RwSignal::new(cost),
+                        mrp: RwSignal::new(mrp),
+                    }
+                });
+                lines.update(|l| l.push(line));
+            }
+        });
+    }
+    let order_id = StoredValue::new(order);
     let subtotal = move || lines.with(|l| l.iter().map(Line::net).sum::<i64>());
     let gst = move || lines.with(|l| l.iter().map(|x| x.net() * x.medicine.tax_rate / 100).sum::<i64>());
     let receive = move |_| {
@@ -582,7 +623,7 @@ fn ReceiveSheet(on_close: Callback<bool>) -> impl IntoView {
             })
             .collect();
         let post = move |supplier_id: String| {
-            let body = json!({"supplier_id": supplier_id, "bill_no": bill_no.get_untracked(), "bill_date": bill_date.get_untracked(), "lines": body_lines});
+            let body = json!({"supplier_id": supplier_id, "bill_no": bill_no.get_untracked(), "bill_date": bill_date.get_untracked(), "lines": body_lines, "purchase_order_id": order_id.get_value()});
             save("/pharmacy/receipts".into(), body, busy, error, move |v| done.set(Some(v)));
         };
         if supplier.get_untracked() == "new" {
@@ -612,6 +653,7 @@ fn ReceiveSheet(on_close: Callback<bool>) -> impl IntoView {
                 None => view! {
                     <div class="sheet-body wide">
                         <ErrorNote error=error/>
+                        {move || order_no.get().map(|n| view! { <p class="muted">{format!("Against order {n}: what is still to come is filled in. Change the packs to what came.")}</p> })}
                         <div class="fields">
                             <div class="field"><label for="gr-sup">"Supplier"</label>
                                 <select id="gr-sup" class="input" on:change=move |ev| supplier.set(event_target_value(&ev))>

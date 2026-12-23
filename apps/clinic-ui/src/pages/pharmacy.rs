@@ -27,6 +27,7 @@ pub fn Pharmacy() -> impl IntoView {
     // None: nothing open; Some(None): walk-in sale; Some(Some(card)): prescription.
     let open = RwSignal::new(None::<Option<RxCard>>);
     let done = RwSignal::new(None::<InvoiceOut>);
+    let returns = RwSignal::new(false);
 
     let load = move || {
         spawn_local(async move {
@@ -42,12 +43,16 @@ pub fn Pharmacy() -> impl IntoView {
     load();
 
     view! {
+        <Show when=move || !returns.get() fallback=move || view! { <super::sale_returns::Returns on_back=Callback::new(move |_| { returns.set(false); load(); })/> }>
         <div class="counter" class:picked=move || open.get().is_some() || done.get().is_some()>
             <section class="pane-list" aria-label="Prescriptions">
                 <div class="pane-head">
                     <div class="spread">
                         <h2>"Prescriptions"</h2>
-                        <button class="btn small" on:click=move |_| { done.set(None); open.set(Some(None)); }><Icon name="plus"/>"Walk-in sale"</button>
+                        <div class="row">
+                            <button class="btn small" on:click=move |_| { done.set(None); open.set(None); returns.set(true); }>"Returns"</button>
+                            <button class="btn small" on:click=move |_| { done.set(None); open.set(Some(None)); }><Icon name="plus"/>"Walk-in sale"</button>
+                        </div>
                     </div>
                     <ErrorNote error=error/>
                 </div>
@@ -96,6 +101,7 @@ pub fn Pharmacy() -> impl IntoView {
                 }}
             </section>
         </div>
+        </Show>
     }
 }
 

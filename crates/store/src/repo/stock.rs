@@ -626,6 +626,9 @@ pub struct Receive {
     pub bill_no: String,
     pub bill_date: String,
     pub lines: Vec<ReceiveLine>,
+    /// Goods that came against an approved purchase order (port step 7e).
+    #[serde(default)]
+    pub purchase_order_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -659,6 +662,9 @@ pub async fn receive(tx: &mut Tx, clinic_id: &str, r: &Receive, user_id: &str) -
             .await?;
     if dup > 0 {
         return Err(StoreError::Conflict(format!("Bill {bill_no} from this supplier is already received")));
+    }
+    if let Some(po) = &r.purchase_order_id {
+        super::purchasing::check_receivable(tx, po, &r.supplier_id).await?;
     }
     let loc = counter_location(tx, clinic_id).await?;
     let id = new_id();
@@ -747,9 +753,14 @@ pub async fn receive(tx: &mut Tx, clinic_id: &str, r: &Receive, user_id: &str) -
             ("total", V::N(Some(total))),
             ("received_by", V::T(Some(user_id))),
             ("created_at", V::N(Some(now_ms()))),
+            ("purchase_order_id", V::T(r.purchase_order_id.as_deref())),
         ],
     )
     .await?;
+    if let Some(po) = &r.purchase_order_id {
+        let got: Vec<(String, i64)> = r.lines.iter().map(|l| (l.medicine_id.clone(), l.packs)).collect();
+        super::purchasing::received(tx, po, &got).await?;
+    }
     for (l, batch_id, units, tax, line_total) in items {
         insert(
             tx,

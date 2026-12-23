@@ -60,6 +60,7 @@ async fn receive_correct_return_and_pay() {
         bill_no: "KPD/2456".into(),
         bill_date: clinicflow_store::today(),
         lines: vec![line(&pcm, "pcm2512", &next_year, 20, 2, 1_850, 3_150)],
+        purchase_order_id: None,
     };
     let mut tx = db.begin().await.unwrap();
     let r = stock::receive(&mut tx, &main, &bill, &owner).await.unwrap();

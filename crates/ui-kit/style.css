@@ -652,3 +652,8 @@ tr.muted td{color:var(--muted)}
 /* Packages and refund approvals (port step 7d) */
 .li.approval{align-items:flex-start}
 .reject-row{margin:8px 0 0}
+/* Port step 7e: purchase orders, pharmacy returns */
+.order-head{gap:12px;margin:0 0 8px;flex-wrap:wrap}.order-head p{margin:0}
+.li .right{display:grid;justify-items:end;gap:4px}
+.section.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+

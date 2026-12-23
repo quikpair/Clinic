@@ -12,6 +12,7 @@ pub(crate) mod patients;
 pub(crate) mod payouts;
 mod pharmacy;
 pub mod platform;
+pub(crate) mod purchasing;
 pub(crate) mod queue;
 pub(crate) mod radiology;
 mod setup;
@@ -52,6 +53,7 @@ pub fn router(state: AppState) -> Router {
         .merge(lab::routes())
         .merge(radiology::routes())
         .merge(stock::routes())
+        .merge(purchasing::routes())
         .merge(bills::routes())
         .merge(cash::routes())
         .merge(payouts::routes());
