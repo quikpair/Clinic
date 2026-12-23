@@ -194,9 +194,14 @@ async fn decline(a: Auth, Path(id): Path<String>, Json(r): Json<Reason>) -> ApiR
 // ---------------------------------------------------------------- online booking (no sign-in)
 
 async fn company(s: &AppState, slug: &str) -> Result<(Tenant, Db), ApiError> {
-    let missing = || ApiError::new(StatusCode::NOT_FOUND, "not_found", "This booking page does not exist");
+    company_any(s, slug, "booking").await
+}
+
+/// An active company with this module (no sign-in: online booking, TVs, kiosks).
+pub(crate) async fn company_any(s: &AppState, slug: &str, module: &str) -> Result<(Tenant, Db), ApiError> {
+    let missing = || ApiError::new(StatusCode::NOT_FOUND, "not_found", "This page does not exist");
     let t = s.tenants.by_slug(slug.trim().to_lowercase().as_str()).await.map_err(|_| missing())?;
-    if t.status != "active" || !t.has_module("booking") {
+    if t.status != "active" || !t.has_module(module) {
         return Err(missing());
     }
     let db = s.tenants.db(&t).await?;
@@ -237,7 +242,7 @@ async fn public_otp(State(s): State<AppState>, Path(slug): Path<String>, Json(p)
 }
 
 #[derive(Deserialize)]
-struct Verify {
+pub(crate) struct Verify {
     phone: String,
     code: String,
 }
@@ -248,17 +253,23 @@ fn tickets(s: &AppState) -> Result<std::sync::MutexGuard<'_, std::collections::H
 
 async fn public_verify(State(s): State<AppState>, Path(slug): Path<String>, Json(v): Json<Verify>) -> ApiResult<Json<Value>> {
     let (t, db) = company(&s, &slug).await?;
-    let phone = bk::otp_verify(&db, &v.phone, &v.code).await?;
+    let (ticket, phone) = verify_phone(&s, &t, &db, &v).await?;
     let people: Vec<Value> = patients::by_phone(&db, &phone).await?.into_iter().map(|p| json!({"id": p.id, "name": p.name})).collect();
-    let ticket = hex::encode(rand::random::<[u8; 24]>());
-    let now = clinicflow_store::now_ms();
-    let mut all = tickets(&s)?;
-    all.retain(|_, t| t.expires_at > now);
-    all.insert(ticket.clone(), Ticket { tenant: t.slug.clone(), phone, expires_at: now + TICKET_SECONDS * 1000 });
     Ok(Json(json!({"ticket": ticket, "patients": people})))
 }
 
-fn ticket_phone(s: &AppState, tenant: &str, ticket: &str) -> Result<String, ApiError> {
+/// Check the phone's code; the phone may then act for 30 minutes with the ticket returned.
+pub(crate) async fn verify_phone(s: &AppState, t: &Tenant, db: &Db, v: &Verify) -> Result<(String, String), ApiError> {
+    let phone = bk::otp_verify(db, &v.phone, &v.code).await?;
+    let ticket = hex::encode(rand::random::<[u8; 24]>());
+    let now = clinicflow_store::now_ms();
+    let mut all = tickets(s)?;
+    all.retain(|_, t| t.expires_at > now);
+    all.insert(ticket.clone(), Ticket { tenant: t.slug.clone(), phone: phone.clone(), expires_at: now + TICKET_SECONDS * 1000 });
+    Ok((ticket, phone))
+}
+
+pub(crate) fn ticket_phone(s: &AppState, tenant: &str, ticket: &str) -> Result<String, ApiError> {
     let now = clinicflow_store::now_ms();
     tickets(s)?
         .get(ticket)

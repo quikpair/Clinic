@@ -41,7 +41,7 @@ gloo-net = { version = "0.6", default-features = false, features = ["http", "jso
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlHeadElement", "HtmlScriptElement", "Node", "EventTarget", "Event", "MessageEvent", "Location", "Storage", "File", "FileList", "Blob", "HtmlInputElement"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlHeadElement", "HtmlScriptElement", "Node", "EventTarget", "Event", "MessageEvent", "Location", "Storage", "File", "FileList", "Blob", "HtmlInputElement", "AudioContext", "BaseAudioContext", "OscillatorNode", "GainNode", "AudioParam", "AudioNode", "AudioDestinationNode", "AudioScheduledSourceNode"] }
 console_error_panic_hook = "0.1"
 
 [profile.dev]

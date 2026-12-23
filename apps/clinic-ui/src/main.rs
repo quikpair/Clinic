@@ -6,6 +6,7 @@ mod model;
 mod pages;
 mod platform;
 mod public_booking;
+mod screens;
 mod signup;
 mod util;
 
@@ -16,6 +17,10 @@ fn main() {
     if path.starts_with("/book/") {
         // Patients' online booking: no sign-in.
         leptos::mount::mount_to_body(public_booking::PublicBooking);
+    } else if path == "/tv" || path == "/kiosk" {
+        // A paired waiting-room TV or check-in kiosk: no staff sign-in.
+        let kind = if path == "/tv" { screens::Kind::Tv } else { screens::Kind::Kiosk };
+        leptos::mount::mount_to_body(move || leptos::view! { <screens::Screen kind=kind/> });
     } else if path == "/platform" || path.starts_with("/platform/") {
         leptos::mount::mount_to_body(platform::PlatformApp);
     } else {

@@ -11,6 +11,7 @@ use serde_json::json;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Today,
+    Queue,
     Bookings,
     Patients,
     Billing,
@@ -24,6 +25,7 @@ impl Page {
     fn label(self) -> &'static str {
         match self {
             Page::Today => "Today",
+            Page::Queue => "Queue",
             Page::Bookings => "Bookings",
             Page::Patients => "Patients",
             Page::TimeOff => "Time off",
@@ -36,6 +38,7 @@ impl Page {
     fn icon(self) -> &'static str {
         match self {
             Page::Today => "today",
+            Page::Queue => "queue",
             Page::Bookings => "calendar",
             Page::Patients => "patients",
             Page::TimeOff => "calendar",
@@ -52,6 +55,9 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     let mut v = Vec::new();
     if s.is(&["receptionist", "booking_operator", "nurse", "doctor"]) {
         v.push(Page::Today);
+    }
+    if s.has("reception") && s.is(&["receptionist", "nurse", "doctor", "tv_manager"]) {
+        v.push(Page::Queue);
     }
     if s.has("booking") && (s.is(&["receptionist", "booking_operator"]) || s.is_admin()) {
         v.push(Page::Bookings);
@@ -203,6 +209,10 @@ fn Shell(session: Session) -> impl IntoView {
     let short = initials(&session.user.name);
     let clinic = session.clinic.name.clone();
     let is_admin = session.is_admin();
+    // Doctors (not also at the desk) see their own queue with Start consultation.
+    let doctor_view = session.user.roles.iter().chain(std::iter::once(&session.user.role)).any(|r| r == "doctor")
+        && !session.is_admin()
+        && !session.is(&["receptionist", "nurse"]);
     let company_admin = session.user.roles.iter().chain(std::iter::once(&session.user.role)).any(|r| r == "company_admin");
     view! {
         <div class="shell">
@@ -275,6 +285,7 @@ fn Shell(session: Session) -> impl IntoView {
             <main class="content">
                 {move || match page.get() {
                     Page::Today => view! { <pages::today::Today/> }.into_any(),
+                    Page::Queue => view! { <pages::queue::Queue doctor_view=doctor_view/> }.into_any(),
                     Page::Bookings => view! { <pages::bookings::Bookings/> }.into_any(),
                     Page::Patients => view! { <pages::patients::Patients/> }.into_any(),
                     Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),

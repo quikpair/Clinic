@@ -10,6 +10,8 @@ thread_local! {
 }
 
 pub const SIGNED_OUT: &str = "Please sign in again";
+/// A phone code (online booking, kiosk) older than 30 minutes.
+pub const CODE_EXPIRED: &str = "Please enter your mobile number again";
 
 pub fn set_token(t: Option<String>) {
     TOKEN.with(|c| *c.borrow_mut() = t);
@@ -76,13 +78,52 @@ pub fn save_server(url: &str) {
 }
 
 async fn send<T: DeserializeOwned>(method: &str, path: &str, body: Option<Value>) -> Result<T, String> {
+    send_as(method, path, body, false).await
+}
+
+/// One key per kind of screen (`/tv`, `/kiosk`), so opening the wrong one never forgets the other.
+fn device_slot() -> String {
+    let path = web_sys::window().and_then(|w| w.location().pathname().ok()).unwrap_or_default();
+    format!("clinicflow.device.{}", path.trim_matches('/'))
+}
+
+/// A paired TV or kiosk keeps its key (`<company>.<secret>`) in this browser; Remove in Settings › Devices stops it.
+pub fn device_key() -> Option<String> {
+    web_sys::window().and_then(|w| w.local_storage().ok().flatten()).and_then(|s| s.get_item(&device_slot()).ok().flatten()).filter(|k| !k.is_empty())
+}
+
+pub fn set_device_key(k: Option<&str>) {
+    if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = match k {
+            Some(k) => s.set_item(&device_slot(), k),
+            None => s.remove_item(&device_slot()),
+        };
+    }
+}
+
+pub async fn device_get<T: DeserializeOwned>(path: &str) -> Result<T, String> {
+    send_as("GET", path, None, true).await
+}
+
+pub async fn device_post<T: DeserializeOwned>(path: &str, body: Value) -> Result<T, String> {
+    send_as("POST", path, Some(body), true).await
+}
+
+/// The device lost its pairing (removed or re-coded in Settings › Devices).
+pub const UNPAIRED: &str = "This screen is not paired. Pair it again in Settings › Devices.";
+
+async fn send_as<T: DeserializeOwned>(method: &str, path: &str, body: Option<Value>, device: bool) -> Result<T, String> {
     let url = format!("{}/api{path}", base());
     let mut rb = match method {
         "POST" => Request::post(&url),
         "DELETE" => Request::delete(&url),
         _ => Request::get(&url),
     };
-    if let Some(t) = TOKEN.with(|c| c.borrow().clone()) {
+    if device {
+        if let Some(k) = device_key() {
+            rb = rb.header("X-Device-Key", &k);
+        }
+    } else if let Some(t) = TOKEN.with(|c| c.borrow().clone()) {
         rb = rb.header("Authorization", &format!("Bearer {t}"));
     }
     let res = match body {
@@ -92,6 +133,12 @@ async fn send<T: DeserializeOwned>(method: &str, path: &str, body: Option<Value>
     .map_err(|_| "Cannot reach ClinicFlow. Check the internet or the clinic hub, then try again.".to_string())?;
     let status = res.status();
     let v: Value = res.json().await.unwrap_or(Value::Null);
+    if status == 401 && device {
+        return Err(UNPAIRED.into());
+    }
+    if status == 401 && v["error"]["code"] == "code_expired" {
+        return Err(CODE_EXPIRED.into());
+    }
     if status == 401 {
         return Err(SIGNED_OUT.into());
     }

@@ -1,0 +1,220 @@
+//! Settings › Devices (mock-up docs/mockups/queue-tv-kiosk.html, notes under screen 3): add a TV or a kiosk, get a
+//! 6-digit code (10 minutes) to type on it once at `/tv` or `/kiosk`, make a new code, remove it.
+
+use super::settings::{Sheet, get_str, loading, select, text};
+use crate::api::{self, Data};
+use crate::model::Practitioner;
+use crate::util::ago_text;
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Device {
+    id: String,
+    clinic_id: String,
+    clinic_name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    name: String,
+    status: String,
+    #[serde(default)]
+    last_seen_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Clinic {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct WithCode {
+    data: Device,
+    code: String,
+    company: String,
+}
+
+/// Where a device opens ClinicFlow: this server's address.
+fn screen_link(kind: &str) -> String {
+    let b = api::base();
+    let origin = if b.is_empty() { web_sys::window().and_then(|w| w.location().origin().ok()).unwrap_or_default() } else { b };
+    format!("{origin}/{kind}")
+}
+
+#[component]
+pub fn DevicesPart() -> impl IntoView {
+    let list = RwSignal::new(None::<Vec<Device>>);
+    let clinics = RwSignal::new(Vec::<Clinic>::new());
+    let doctors = RwSignal::new(Vec::<Practitioner>::new());
+    let error = RwSignal::new(None::<String>);
+    let adding = RwSignal::new(None::<&'static str>);
+    let code = RwSignal::new(None::<WithCode>);
+    let reload = move || {
+        spawn_local(async move {
+            match api::get::<Data<Vec<Device>>>("/devices").await {
+                Ok(d) => list.set(Some(d.data)),
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+    reload();
+    spawn_local(async move {
+        if let Ok(c) = api::get::<Data<Vec<Clinic>>>("/admin/clinics").await {
+            clinics.set(c.data);
+        }
+        if let Ok(d) = api::get::<Data<Vec<Practitioner>>>("/practitioners").await {
+            doctors.set(d.data);
+        }
+    });
+    let new_code = move |id: String| {
+        spawn_local(async move {
+            match api::post::<WithCode>(&format!("/devices/{id}/code"), json!({})).await {
+                Ok(c) => {
+                    code.set(Some(c));
+                    reload();
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+    let remove = move |d: Device| {
+        let ok =
+            web_sys::window().and_then(|w| w.confirm_with_message(&format!("Remove {}? It stops showing ClinicFlow at once.", d.name)).ok()).unwrap_or(false);
+        if ok {
+            spawn_local(async move {
+                match api::post::<Value>(&format!("/devices/{}/remove", d.id), json!({})).await {
+                    Ok(_) => reload(),
+                    Err(e) => error.set(Some(e)),
+                }
+            })
+        }
+    };
+    view! {
+        <ErrorNote error=error/>
+        <div class="panel">
+            <div class="section spread">
+                <span class="section-title">"TVs and kiosks"</span>
+                <div class="toolbar">
+                    <button class="btn" on:click=move |_| adding.set(Some("kiosk"))><Icon name="plus"/>"Add kiosk"</button>
+                    <button class="btn primary" on:click=move |_| adding.set(Some("tv"))><Icon name="plus"/>"Add TV"</button>
+                </div>
+            </div>
+            <p class="section muted small">
+                "A TV shows each doctor's tokens in the waiting room (no patient names). A kiosk lets patients with a booking check themselves in with their phone."
+            </p>
+            {move || match list.get() {
+                None => loading(),
+                Some(ds) if ds.is_empty() => view! { <Empty title="No TVs or kiosks yet" hint="Add a TV for the waiting room."/> }.into_any(),
+                Some(ds) => view! {
+                    <div class="list">
+                        {ds.into_iter().map(|d| {
+                            let (id, d2) = (d.id.clone(), d.clone());
+                            let (tone, state) = match (d.status.as_str(), d.last_seen_at) {
+                                ("pending", _) => ("warn", "Waiting for its code".to_owned()),
+                                (_, Some(at)) => ("ok", format!("Paired · seen {}", ago_text(at))),
+                                _ => ("ok", "Paired".to_owned()),
+                            };
+                            view! {
+                                <div class="li">
+                                    <span class="grow">
+                                        <strong>{d.name.clone()}</strong>
+                                        <div class="sub">{format!("{} · {}", if d.kind == "tv" { "TV" } else { "Kiosk" }, d.clinic_name)}</div>
+                                    </span>
+                                    <Badge tone=tone>{state}</Badge>
+                                    <button class="btn small" on:click=move |_| new_code(id.clone())>"New code"</button>
+                                    <button class="btn small danger" on:click=move |_| remove(d2.clone())>"Remove"</button>
+                                </div>
+                            }
+                        }).collect_view()}
+                    </div>
+                }.into_any(),
+            }}
+        </div>
+        {move || adding.get().map(|kind| view! {
+            <AddDevice kind=kind clinics=clinics.get() doctors=doctors.get()
+                on_close=Callback::new(move |_| adding.set(None))
+                on_added=Callback::new(move |c: WithCode| { adding.set(None); code.set(Some(c)); reload(); })/>
+        })}
+        {move || code.get().map(|c| view! { <CodeSheet c=c on_close=Callback::new(move |_| code.set(None))/> })}
+    }
+}
+
+#[component]
+fn AddDevice(kind: &'static str, clinics: Vec<Clinic>, doctors: Vec<Practitioner>, on_close: Callback<()>, on_added: Callback<WithCode>) -> impl IntoView {
+    let first = clinics.first().map(|c| c.id.clone()).unwrap_or_default();
+    let form = RwSignal::new(json!({"clinic_id": first, "name": if kind == "tv" { "Waiting room TV" } else { "Front desk kiosk" }}));
+    let picked = RwSignal::new(Vec::<String>::new());
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let doctors = StoredValue::new(doctors);
+    let add = move |_| {
+        busy.set(true);
+        let body = json!({"clinic_id": get_str(form, "clinic_id"), "type": kind, "name": get_str(form, "name"), "doctors": picked.get_untracked()});
+        spawn_local(async move {
+            match api::post::<WithCode>("/devices", body).await {
+                Ok(c) => on_added.run(c),
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <Sheet title=if kind == "tv" { "Add TV" } else { "Add kiosk" } on_close=on_close>
+            <div class="sheet-body">
+                <ErrorNote error=error/>
+                {text("Name", form, "name")}
+                {select("Clinic", form, "clinic_id", clinics.into_iter().map(|c| (c.id, c.name)).collect())}
+                {(kind == "tv").then(|| view! {
+                    <fieldset class="field">
+                        <legend class="label">"Doctors on this TV"</legend>
+                        <span class="hint">"None ticked: every doctor at the clinic."</span>
+                        {move || {
+                            let clinic = get_str(form, "clinic_id");
+                            doctors.get_value().into_iter().filter(|d| d.clinic_id.is_empty() || d.clinic_id == clinic).map(|d| {
+                                let (id, id2) = (d.id.clone(), d.id.clone());
+                                view! {
+                                    <label class="check">
+                                        <input type="checkbox" prop:checked=move || picked.with(|p| p.contains(&id))
+                                            on:change=move |ev| {
+                                                let on = event_target_checked(&ev);
+                                                picked.update(|p| { p.retain(|x| *x != id2); if on { p.push(id2.clone()); } });
+                                            }/>
+                                        {d.name}
+                                    </label>
+                                }
+                            }).collect_view()
+                        }}
+                    </fieldset>
+                })}
+            </div>
+            <div class="sheet-foot">
+                <button class="btn" on:click=move |_| on_close.run(())>"Cancel"</button>
+                <button class="btn primary" disabled=move || busy.get() on:click=add>"Add and get code"</button>
+            </div>
+        </Sheet>
+    }
+}
+
+#[component]
+fn CodeSheet(c: WithCode, on_close: Callback<()>) -> impl IntoView {
+    let kind = if c.data.kind == "tv" { "tv" } else { "kiosk" };
+    view! {
+        <Sheet title=format!("Pair {}", c.data.name) on_close=on_close>
+            <div class="sheet-body">
+                <p>"On the " {if kind == "tv" { "TV" } else { "kiosk tablet" }} ", open:"</p>
+                <p><strong class="mono">{screen_link(kind)}</strong></p>
+                <p>"Type the clinic account and this code. It works once, for 10 minutes."</p>
+                <dl class="facts">
+                    <div><dt>"Clinic account"</dt><dd class="mono">{c.company.clone()}</dd></div>
+                    <div><dt>"Code"</dt><dd class="pair-code mono">{c.code.clone()}</dd></div>
+                </dl>
+            </div>
+            <div class="sheet-foot">
+                <button class="btn primary" on:click=move |_| on_close.run(())>"Done"</button>
+            </div>
+        </Sheet>
+    }
+}

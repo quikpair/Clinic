@@ -1,9 +1,11 @@
 pub mod billing;
 pub mod bookings;
+pub mod devices;
 pub mod doctors;
 pub mod login;
 pub mod patients;
 pub mod pharmacy;
+pub mod queue;
 pub mod settings;
 pub mod setup;
 pub mod sync;

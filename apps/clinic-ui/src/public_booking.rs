@@ -179,7 +179,7 @@ pub fn PublicBooking() -> impl IntoView {
                     booked.set(Some(b.data));
                     step.set(Step::Done);
                 }
-                Err(e) if e == api::SIGNED_OUT => {
+                Err(e) if e == api::CODE_EXPIRED => {
                     verified.set(None);
                     step.set(Step::Code);
                     err.set(Some("Please enter your mobile number again".into()));

@@ -1,0 +1,232 @@
+//! The queue, TVs and kiosks (mock-up docs/mockups/queue-tv-kiosk.html, port step 4).
+//! Staff: `/queue…`, `/devices…`. Paired devices send `X-Device-Key: <company>.<secret>`: `/device/tv`, `/device/kiosk/…`.
+
+use super::bookings::{Verify, company_any, ticket_phone, verify_phone};
+use crate::error::ApiResult;
+use crate::{ApiError, AppState, Auth};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clinicflow_domain::roles::Permission;
+use clinicflow_notify::config::Driver;
+use clinicflow_store::repo::queue::{self as q, Device, DoctorStatus, NewDevice};
+use clinicflow_store::repo::{bookings as bk, doctors};
+use clinicflow_store::{Db, Tenant};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/queue", get(board))
+        .route("/queue/mine", get(mine))
+        .route("/queue/{id}/call-next", post(call_next))
+        .route("/queue/{id}/doctor-status", post(doctor_status))
+        .route("/queue/tokens/{id}/recall", post(recall))
+        .route("/queue/tokens/{id}/not-here", post(not_here))
+        .route("/queue/tokens/{id}/start", post(start))
+        .route("/queue/tokens/{id}/urgent", post(urgent))
+        .route("/queue/tokens/{id}/cancel", post(cancel))
+        .route("/devices", get(devices).post(add_device))
+        .route("/devices/{id}/code", post(new_code))
+        .route("/devices/{id}/remove", post(remove_device))
+        .route("/devices/pair", post(pair))
+        .route("/device/tv", get(tv))
+        .route("/device/kiosk", get(kiosk_info))
+        .route("/device/kiosk/otp", post(kiosk_otp))
+        .route("/device/kiosk/verify", post(kiosk_verify))
+        .route("/device/kiosk/check-in", post(kiosk_check_in))
+}
+
+fn ok<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": v})))
+}
+
+fn see(a: &Auth) -> Result<(), ApiError> {
+    a.module("reception")?;
+    a.require(Permission::PatientsView)
+}
+
+/// Calling patients: reception (check-in) or the doctor (finishes visits).
+fn act(a: &Auth) -> Result<(), ApiError> {
+    see(a)?;
+    if a.can(Permission::EncountersCheckIn) || a.can(Permission::EncountersFinish) { Ok(()) } else { Err(ApiError::forbidden("You cannot call patients")) }
+}
+
+fn devices_admin(a: &Auth) -> Result<(), ApiError> {
+    a.module("reception")?;
+    if a.is_admin() || a.user.roles.iter().any(|r| r == "tv_manager") { Ok(()) } else { Err(ApiError::forbidden("Only admins add TVs and kiosks")) }
+}
+
+#[derive(Deserialize)]
+struct BoardQ {
+    #[serde(default)]
+    clinic: Option<String>,
+}
+
+async fn board(a: Auth, Query(b): Query<BoardQ>) -> ApiResult<Json<Value>> {
+    see(&a)?;
+    let clinic = b.clinic.or_else(|| a.user.clinic_id.clone()).filter(|c| !c.is_empty());
+    Ok(Json(json!({"data": q::board(&a.db, clinic.as_deref(), &[]).await?, "can_call": act(&a).is_ok()})))
+}
+
+async fn mine(a: Auth) -> ApiResult<Json<Value>> {
+    see(&a)?;
+    let d = doctors::doctor_of_user(&a.db, &a.user.id).await?.ok_or_else(|| ApiError::invalid("Your login is not linked to a doctor"))?;
+    Ok(Json(json!({"data": q::of_doctor(&a.db, &d.id).await?, "doctor": d.name})))
+}
+
+async fn call_next(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    act(&a)?;
+    ok(q::call_next(&a.db, &id, Some(&a.user.id)).await?)
+}
+
+async fn doctor_status(a: Auth, Path(id): Path<String>, Json(s): Json<DoctorStatus>) -> ApiResult<Json<Value>> {
+    act(&a)?;
+    ok(q::set_doctor_status(&a.db, &id, &s).await?)
+}
+
+async fn recall(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    act(&a)?;
+    ok(q::recall(&a.db, &id, Some(&a.user.id)).await?)
+}
+
+async fn not_here(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    act(&a)?;
+    ok(q::not_here(&a.db, &id).await?)
+}
+
+async fn start(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    act(&a)?;
+    ok(q::start(&a.db, &id, Some(&a.user.id)).await?)
+}
+
+#[derive(Deserialize)]
+struct Urgent {
+    urgent: bool,
+}
+
+async fn urgent(a: Auth, Path(id): Path<String>, Json(u): Json<Urgent>) -> ApiResult<Json<Value>> {
+    act(&a)?;
+    ok(q::set_urgent(&a.db, &id, u.urgent).await?)
+}
+
+#[derive(Deserialize)]
+struct Reason {
+    #[serde(default)]
+    reason: String,
+}
+
+async fn cancel(a: Auth, Path(id): Path<String>, Json(r): Json<Reason>) -> ApiResult<Json<Value>> {
+    act(&a)?;
+    a.require(Permission::EncountersCheckIn)?;
+    ok(q::cancel(&a.db, &id, &r.reason, Some(&a.user.id)).await?)
+}
+
+// ---------------------------------------------------------------- devices (Settings › Devices)
+
+fn six_digits() -> String {
+    format!("{:06}", rand::random::<u32>() % 1_000_000)
+}
+
+async fn devices(a: Auth) -> ApiResult<Json<Value>> {
+    devices_admin(&a)?;
+    ok(q::devices(&a.db, None).await?)
+}
+
+async fn add_device(a: Auth, Json(d): Json<NewDevice>) -> ApiResult<Json<Value>> {
+    devices_admin(&a)?;
+    let (dev, code) = q::add_device(&a.db, &d, &six_digits(), Some(&a.user.id)).await?;
+    Ok(Json(json!({"data": dev, "code": code, "company": a.tenant.slug})))
+}
+
+async fn new_code(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    devices_admin(&a)?;
+    let code = six_digits();
+    let dev = q::new_code(&a.db, &id, &code).await?;
+    Ok(Json(json!({"data": dev, "code": code, "company": a.tenant.slug})))
+}
+
+async fn remove_device(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    devices_admin(&a)?;
+    q::remove_device(&a.db, &id).await?;
+    ok(json!({"removed": true}))
+}
+
+#[derive(Deserialize)]
+struct Pair {
+    company: String,
+    code: String,
+}
+
+/// A TV or kiosk types its company and code once; it keeps the key it gets back.
+async fn pair(State(s): State<AppState>, Json(p): Json<Pair>) -> ApiResult<Json<Value>> {
+    let (t, db) = company_any(&s, &p.company, "reception").await?;
+    let secret = hex::encode(rand::random::<[u8; 24]>());
+    let d = q::pair(&db, &p.code, &secret).await?;
+    Ok(Json(json!({"key": format!("{}.{secret}", t.slug), "device": d, "company": t.name})))
+}
+
+async fn device(s: &AppState, h: &HeaderMap, kind: &str) -> Result<(Tenant, Db, Device), ApiError> {
+    let gone = || ApiError::new(StatusCode::UNAUTHORIZED, "device_unpaired", "This screen is not paired. Pair it again in Settings › Devices.");
+    let key = h.get("x-device-key").and_then(|v| v.to_str().ok()).ok_or_else(gone)?;
+    let (slug, secret) = key.split_once('.').ok_or_else(gone)?;
+    let (t, db) = company_any(s, slug, "reception").await.map_err(|_| gone())?;
+    let d = q::device_by_secret(&db, secret).await.map_err(|_| gone())?;
+    if d.kind != kind {
+        return Err(gone());
+    }
+    Ok((t, db, d))
+}
+
+async fn tv(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (t, db, d) = device(&s, &h, "tv").await?;
+    Ok(Json(json!({"company": t.name, "clinic": d.clinic_name, "name": d.name, "columns": q::tv(&db, &d).await?, "now": clinicflow_store::now_ms()})))
+}
+
+async fn kiosk_info(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (t, _, d) = device(&s, &h, "kiosk").await?;
+    Ok(Json(json!({"company": t.name, "clinic": d.clinic_name, "name": d.name})))
+}
+
+#[derive(Deserialize)]
+struct Phone {
+    phone: String,
+}
+
+async fn kiosk_otp(State(s): State<AppState>, h: HeaderMap, Json(p): Json<Phone>) -> ApiResult<Json<Value>> {
+    let (_, db, _) = device(&s, &h, "kiosk").await?;
+    // As online booking: codes go by WhatsApp/SMS from step 8; until then only the test setup shows them.
+    if s.whatsapp.cfg.driver == Driver::Meta {
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "otp_unavailable", "Please see the front desk to check in."));
+    }
+    let code = six_digits();
+    bk::otp_send(&db, &p.phone, &code).await?;
+    Ok(Json(json!({"sent": true, "test_code": code})))
+}
+
+async fn kiosk_verify(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Verify>) -> ApiResult<Json<Value>> {
+    let (t, db, d) = device(&s, &h, "kiosk").await?;
+    let (ticket, phone) = verify_phone(&s, &t, &db, &v).await?;
+    Ok(Json(json!({"ticket": ticket, "bookings": bk::today_for_phone(&db, &phone, &d.clinic_id).await?})))
+}
+
+#[derive(Deserialize)]
+struct KioskCheckIn {
+    ticket: String,
+    appointment_id: String,
+}
+
+async fn kiosk_check_in(State(s): State<AppState>, h: HeaderMap, Json(k): Json<KioskCheckIn>) -> ApiResult<Json<Value>> {
+    let (t, db, d) = device(&s, &h, "kiosk").await?;
+    let phone = ticket_phone(&s, &t.slug, &k.ticket)?;
+    let mine = bk::today_for_phone(&db, &phone, &d.clinic_id).await?;
+    if !mine.iter().any(|a| a.id == k.appointment_id) {
+        return Err(ApiError::invalid("Please see the front desk to check in."));
+    }
+    let (_, e) = bk::check_in(&db, &k.appointment_id, None).await?;
+    if e.status == "planned" {
+        return Ok(Json(json!({"pay_first": true})));
+    }
+    Ok(Json(json!({"place": q::place_of(&db, &e.id).await?})))
+}

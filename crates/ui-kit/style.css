@@ -467,3 +467,42 @@ button.plain{border:0;background:none;padding:0;text-align:left;font:inherit;col
 .public h2{margin:0;font-size:18px}
 .otp-input{font-size:24px;letter-spacing:8px;text-align:center;max-width:220px}
 @media print{.rail,.toolbar,.row-end,.sheet-foot,.sheet-head button,.public-head{display:none!important}}
+
+/* ---------- queue (port step 4) */
+.qcols{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;align-items:start}
+.qcols.solo{grid-template-columns:minmax(0,560px)}
+.qcol{padding:14px;display:flex;flex-direction:column;gap:10px}
+.qcol-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.qnow{display:grid;gap:2px}
+.qbig{font-size:40px;font-weight:800;line-height:1.1}
+.qlist .li{padding:6px 0;gap:8px}
+.li.radio{cursor:pointer}
+.li.radio.on{background:var(--haldi-soft)}
+.pair-code{font-size:32px;font-weight:800;letter-spacing:.12em}
+
+/* ---------- waiting-room TV: tokens only, readable across the room */
+.tv{min-height:100vh;background:#0E2A3B;color:#fff;padding:2vw;display:flex;flex-direction:column;gap:1.5vw;box-sizing:border-box}
+.tv-head{display:flex;justify-content:space-between;align-items:baseline;font-size:clamp(18px,2vw,32px)}
+.tv-head span{opacity:.75}
+.tv-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:1.5vw;flex:1;align-content:start}
+.tv-col{background:#163A50;border-radius:14px;padding:1.6vw;border:3px solid transparent}
+.tv-col h2{margin:0;font-size:clamp(20px,2.2vw,40px)}
+.tv-st{margin:.2em 0;opacity:.8;font-size:clamp(14px,1.3vw,24px)}
+.tv-now{margin:.1em 0;font:800 clamp(56px,7vw,140px)/1.05 var(--mono);color:#FFD66B}
+.tv-next{margin:0;font-size:clamp(18px,1.8vw,34px);opacity:.9}
+.tv-empty{font-size:clamp(20px,2vw,36px);opacity:.8}
+.tv-col.flash{border-color:#FFD66B;animation:tvflash 1s ease-in-out 3}
+@keyframes tvflash{50%{background:#25587A}}
+@media (prefers-reduced-motion:reduce){.tv-col.flash{animation:none}}
+
+/* ---------- check-in kiosk */
+.kiosk .section{align-items:stretch}
+.kiosk-value{font-size:30px;font-weight:700;text-align:center;margin:0;min-height:1.3em}
+.kiosk-token{font-size:64px;font-weight:800;margin:0;color:var(--haldi-ink)}
+.keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.key{min-height:64px;border:1px solid var(--line);border-radius:var(--r);background:var(--paper);font-size:26px;font-weight:700}
+.key:active{background:var(--chrome)}
+.kiosk .btn{min-height:56px;font-size:18px}
+.kiosk-value.empty{font:600 20px var(--font, inherit);color:var(--muted)}
+fieldset.field{border:0;padding:0;margin:0;min-width:0}
+fieldset.field legend{padding:0;margin-bottom:4px}

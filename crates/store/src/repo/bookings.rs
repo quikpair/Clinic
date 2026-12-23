@@ -1147,3 +1147,23 @@ pub async fn cancel_online(db: &Db, phone: &str, id: &str) -> Result<Appointment
     }
     cancel(db, id, "Patient cancelled online", None).await
 }
+
+/// Today's bookings at a clinic for the patients on a phone (kiosk check-in), not yet checked in.
+pub async fn today_for_phone(db: &Db, phone: &str, clinic_id: &str) -> Result<Vec<Appointment>> {
+    let ids: Vec<String> = super::patients::by_phone(db, phone).await?.into_iter().map(|p| p.id).collect();
+    let mut out = Vec::new();
+    for pid in ids {
+        let rows: Vec<Appointment> = sqlx::query_as(&db.sql(&format!(
+            "{ROW} WHERE a.patient_id = ? AND a.clinic_id = ? AND a.starts_at >= ? AND a.starts_at <= ? AND a.status IN ('booked', 'confirmed') AND a.deleted_at IS NULL ORDER BY a.starts_at"
+        )))
+        .bind(&pid)
+        .bind(clinic_id)
+        .bind(format!("{}T00:00", today()))
+        .bind(format!("{}T23:59", today()))
+        .fetch_all(db.pool())
+        .await?;
+        out.extend(rows.into_iter().map(finish));
+    }
+    out.sort_by(|a, b| a.starts_at.cmp(&b.starts_at));
+    Ok(out)
+}

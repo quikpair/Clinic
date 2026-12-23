@@ -11,6 +11,7 @@ pub mod notifications;
 pub mod patient_record;
 pub mod patients;
 pub mod pharmacy;
+pub mod queue;
 pub mod setup;
 pub mod whatsapp;
 
