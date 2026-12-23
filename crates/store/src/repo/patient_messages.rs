@@ -16,6 +16,8 @@ pub const EVENTS: &[(&str, &str, &str)] = &[
     ("appointment.confirmed", "Booking confirmed", "Bookings"),
     ("appointment.rescheduled", "Booking moved to a new time", "Bookings"),
     ("appointment.cancelled", "Booking cancelled", "Bookings"),
+    ("appointment.reminder", "Reminder a day and 2 hours before", "Bookings"),
+    ("followup.reminder", "Follow-up visit due in 2 days", "Bookings"),
     ("encounter.arrived", "Token given at check-in", "Queue"),
     ("queue.approaching", "Turn is near (3 and 1 ahead)", "Queue"),
     ("queue.token_called", "It is your turn", "Queue"),

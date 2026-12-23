@@ -1146,15 +1146,19 @@ pub async fn book_online(db: &Db, phone: &str, o: &OnlineBook) -> Result<Appoint
     Ok(a)
 }
 
+/// "24 Dec 2026, 10:30 with Dr. Anu Mathew", or the token for a token booking.
+pub(crate) fn detail(a: &Appointment) -> String {
+    match &a.token {
+        Some(t) => format!("token {t} on {} with {}", super::patient_messages::when(a.starts_at.get(..10).unwrap_or(&a.starts_at)), a.doctor_name),
+        None => format!("{} with {}", super::patient_messages::when(&a.starts_at), a.doctor_name),
+    }
+}
+
 /// Tell the patient about their booking (WhatsApp template; see patient_messages).
 async fn tell_patient(tx: &mut Tx, a: &Appointment, event: &str) -> Result<()> {
-    let detail = match &a.token {
-        Some(t) => format!("token {t} on {} with {}", super::patient_messages::when(&a.starts_at[..10.min(a.starts_at.len())]), a.doctor_name),
-        None => format!("{} with {}", super::patient_messages::when(&a.starts_at), a.doctor_name),
-    };
     super::patient_messages::tell(
         tx,
-        super::patient_messages::Tell { event, patient_id: &a.patient_id, clinic_id: Some(&a.clinic_id), detail, key: a.id.clone() },
+        super::patient_messages::Tell { event, patient_id: &a.patient_id, clinic_id: Some(&a.clinic_id), detail: detail(a), key: a.id.clone() },
     )
     .await
 }

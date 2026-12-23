@@ -6,7 +6,7 @@ use clinicflow_domain::booking::add_days;
 use clinicflow_store::repo::bookings::{self as bk, BookInput, BulkInput, Move, OnlineBook, RequestInput, WaitInput};
 use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput, Session, TimeOffInput};
 use clinicflow_store::repo::patients::{self, NewPatient};
-use clinicflow_store::repo::{admin, setup};
+use clinicflow_store::repo::{admin, patient_messages as pm, reminders, setup};
 use clinicflow_store::{Db, today};
 
 async fn company() -> (Db, String, String, std::path::PathBuf) {
@@ -208,5 +208,62 @@ async fn booking_desk_waitlist_and_online() {
     assert_eq!(bk::cancel_online(&db, &phone, &o.id).await.unwrap().status, "cancelled");
     assert_eq!(bk::online_doctors(&db).await.unwrap().len(), 1);
 
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Port step 8b: reminders a day and 2 hours before a booking and 2 days before a planned return visit, once each.
+#[tokio::test]
+async fn reminders_once_each() {
+    const HOUR: i64 = 3_600_000;
+    let (db, owner, main, dir) = company().await;
+    let all = admin::scope(&db, &owner).await.unwrap();
+    let d = doctors::save_doctor(&db, &all, None, &DoctorInput { title: Some("Dr.".into()), name: "Anu Mathew".into(), ..Default::default() }).await.unwrap();
+    doctors::save_clinic_fee(&db, &all, &d.id, &ClinicFee { clinic_id: main.clone(), consultation_fee: Some(30_000), ..Default::default() }).await.unwrap();
+    let week: Vec<Session> = (1..=7).map(|w| sess(w, "09:00", "10:00", "slot", 15, None)).collect();
+    doctors::save_hours(&db, &all, &d.id, &main, &week).await.unwrap();
+    let day = add_days(&today(), 3).unwrap();
+    let midnight = clinicflow_store::day_ms(&day);
+    let fathima = register(&db, "Fathima", "98950 11111", &main).await;
+    let rajan = register(&db, "Rajan M", "98950 22222", &main).await;
+    let lakshmi = register(&db, "Lakshmi Devi", "98950 33333", &main).await;
+    let book = |patient: &str, time: &str| BookInput {
+        patient_id: patient.into(),
+        practitioner_id: d.id.clone(),
+        clinic_id: main.clone(),
+        date: day.clone(),
+        time: Some(time.into()),
+        ..Default::default()
+    };
+    bk::book(&db, &book(&fathima, "09:00"), None).await.unwrap();
+    let gone = bk::book(&db, &book(&rajan, "09:15"), None).await.unwrap();
+    bk::cancel(&db, &gone.id, "Patient asked", None).await.unwrap();
+    // Return visits due that day: Fathima already has a booking, Lakshmi does not.
+    let mut tx = db.begin().await.unwrap();
+    for p in [&fathima, &lakshmi] {
+        let q = db.sql(
+            "INSERT INTO follow_ups (id, clinic_id, patient_id, practitioner_id, due_date, status, created_at, version, updated_at, updated_by_device) \
+             VALUES (?, ?, ?, ?, ?, 'pending', 0, 1, 0, 'test')",
+        );
+        sqlx::query(&q).bind(clinicflow_domain::new_id()).bind(&main).bind(p).bind(&d.id).bind(&day).execute(tx.conn()).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    let count = async |event: &str, patient: &str| pm::log(&db, Some(patient), 50).await.unwrap().iter().filter(|m| m.event == event).count();
+    // Two days before, at night: nothing. In the morning: Lakshmi's return visit only.
+    reminders::sweep(&db, midnight - 46 * HOUR).await.unwrap();
+    assert_eq!(count("followup.reminder", &lakshmi).await, 0);
+    reminders::sweep(&db, midnight - 38 * HOUR).await.unwrap();
+    assert_eq!(count("followup.reminder", &lakshmi).await, 1);
+    assert_eq!(count("followup.reminder", &fathima).await, 0, "already has a visit coming up");
+    assert_eq!(count("appointment.reminder", &fathima).await, 0, "more than a day away");
+    // The day before (10:00, and again), then two hours before.
+    reminders::sweep(&db, midnight - 14 * HOUR).await.unwrap();
+    reminders::sweep(&db, midnight - 13 * HOUR).await.unwrap();
+    assert_eq!(count("appointment.reminder", &fathima).await, 1);
+    reminders::sweep(&db, midnight + 7 * HOUR).await.unwrap();
+    reminders::sweep(&db, midnight + 8 * HOUR).await.unwrap();
+    assert_eq!(count("appointment.reminder", &fathima).await, 2);
+    assert_eq!(count("appointment.reminder", &rajan).await, 0, "cancelled");
+    assert_eq!(count("followup.reminder", &lakshmi).await, 1);
     let _ = std::fs::remove_dir_all(dir);
 }

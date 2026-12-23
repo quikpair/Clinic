@@ -7,12 +7,13 @@ use crate::graph::{Graph, GraphError};
 use clinicflow_domain::roles::Role;
 use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
 use clinicflow_store::repo::notifications::{self, New, To};
-use clinicflow_store::repo::patient_messages;
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
+use clinicflow_store::repo::{patient_messages, reminders};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -65,14 +66,19 @@ pub struct WhatsApp {
     pub cfg: Config,
     pub graph: Arc<dyn Graph>,
     pub tenants: Tenants,
+    /// When each clinic account's reminders were last looked at (Unix ms).
+    swept: Arc<Mutex<HashMap<String, i64>>>,
 }
+
+/// Look for due reminders this often.
+const SWEEP_EVERY_MS: i64 = 5 * 60 * 1000;
 
 const GREETINGS: [&str; 8] = ["hi", "hii", "hello", "hai", "menu", "0", "start", "main menu"];
 const STAFF_WORDS: [&str; 5] = ["staff", "agent", "help", "human", "call me"];
 
 impl WhatsApp {
     pub fn new(cfg: Config, graph: Arc<dyn Graph>, tenants: Tenants) -> WhatsApp {
-        WhatsApp { cfg, graph, tenants }
+        WhatsApp { cfg, graph, tenants, swept: Arc::default() }
     }
 
     pub fn session(&self) -> Session {
@@ -660,6 +666,16 @@ impl WhatsApp {
         Ok(())
     }
 
+    fn sweep_due(&self, slug: &str) -> bool {
+        let now = now_ms();
+        let Ok(mut m) = self.swept.lock() else { return false };
+        let due = m.get(slug).is_none_or(|last| now - last >= SWEEP_EVERY_MS);
+        if due {
+            m.insert(slug.to_owned(), now);
+        }
+        due
+    }
+
     /// Process every tenant's inbox and outbox once (the server calls this every few seconds).
     pub async fn tick(&self) -> Result<usize> {
         let mut n = 0;
@@ -668,6 +684,9 @@ impl WhatsApp {
             n += self.process_inbox(&db).await?;
             // A clinic PC hands its WhatsApp jobs to ClinicFlow online with each sync (doc 03 §10).
             if !clinicflow_store::sync::is_node(&db).await? {
+                if self.sweep_due(&t.slug) {
+                    n += reminders::sweep(&db, now_ms()).await?;
+                }
                 n += self.run_outbox(&db).await?;
             }
         }
