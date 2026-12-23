@@ -191,8 +191,9 @@ impl NumberField {
 }
 
 pub async fn set_text(db: &Db, id: &str, field: NumberField, value: Option<&str>) -> Result<()> {
-    let q = db.sql(&format!("UPDATE whatsapp_phone_numbers SET {} = ? WHERE id = ?", field.column()));
-    sqlx::query(&q).bind(value).bind(id).execute(db.pool()).await?;
+    let q =
+        db.sql(&format!("UPDATE whatsapp_phone_numbers SET {} = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?", field.column()));
+    sqlx::query(&q).bind(value).bind(db.hlc()).bind(db.device_id()).bind(id).execute(db.pool()).await?;
     Ok(())
 }
 
@@ -202,12 +203,25 @@ pub async fn stamp_number(db: &Db, id: &str, column: &str) -> Result<()> {
     if !ALLOWED.contains(&column) {
         return Err(StoreError::Invalid(format!("not a time column: {column}")));
     }
-    sqlx::query(&db.sql(&format!("UPDATE whatsapp_phone_numbers SET {column} = ? WHERE id = ?"))).bind(now_ms()).bind(id).execute(db.pool()).await?;
+    sqlx::query(&db.sql(&format!("UPDATE whatsapp_phone_numbers SET {column} = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?")))
+        .bind(now_ms())
+        .bind(db.hlc())
+        .bind(db.device_id())
+        .bind(id)
+        .execute(db.pool())
+        .await?;
     Ok(())
 }
 
 pub async fn disconnect(db: &Db, id: &str) -> Result<()> {
-    sqlx::query(&db.sql("UPDATE whatsapp_phone_numbers SET is_active = 0, status = 'disconnected' WHERE id = ?")).bind(id).execute(db.pool()).await?;
+    sqlx::query(&db.sql(
+        "UPDATE whatsapp_phone_numbers SET is_active = 0, status = 'disconnected', version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?",
+    ))
+    .bind(db.hlc())
+    .bind(db.device_id())
+    .bind(id)
+    .execute(db.pool())
+    .await?;
     Ok(())
 }
 
@@ -394,8 +408,10 @@ pub async fn update_conversation(tx: &mut Tx, id: &str, u: &ConvUpdate) -> Resul
 
 pub async fn fill_contact_name(db: &Db, number_id: &str, wa_id: &str, name: &str) -> Result<u64> {
     let r =
-        sqlx::query(&db.sql("UPDATE whatsapp_conversations SET contact_name = ? WHERE whatsapp_phone_number_id = ? AND wa_id = ? AND contact_name IS NULL"))
+        sqlx::query(&db.sql("UPDATE whatsapp_conversations SET contact_name = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE whatsapp_phone_number_id = ? AND wa_id = ? AND contact_name IS NULL"))
             .bind(name)
+            .bind(db.hlc())
+            .bind(db.device_id())
             .bind(number_id)
             .bind(wa_id)
             .execute(db.pool())
@@ -498,23 +514,29 @@ pub async fn set_status(db: &Db, wamid: &str, status: &str, error: Option<&str>)
     if rank(status) <= rank(&cur) {
         return Ok(());
     }
-    sqlx::query(&db.sql("UPDATE whatsapp_messages SET status = ?, error = ?, status_at = ? WHERE wamid = ?"))
-        .bind(status)
-        .bind(error)
-        .bind(now_ms())
-        .bind(wamid)
-        .execute(db.pool())
-        .await?;
+    sqlx::query(&db.sql(
+        "UPDATE whatsapp_messages SET status = ?, error = ?, status_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE wamid = ?",
+    ))
+    .bind(status)
+    .bind(error)
+    .bind(now_ms())
+    .bind(db.hlc())
+    .bind(db.device_id())
+    .bind(wamid)
+    .execute(db.pool())
+    .await?;
     Ok(())
 }
 
 /// After the worker sends a queued message: its wamid and status.
 pub async fn mark_sent(db: &Db, message_id: &str, wamid: Option<&str>, status: &str, error: Option<&str>) -> Result<()> {
-    sqlx::query(&db.sql("UPDATE whatsapp_messages SET wamid = ?, status = ?, error = ?, status_at = ? WHERE id = ?"))
+    sqlx::query(&db.sql("UPDATE whatsapp_messages SET wamid = ?, status = ?, error = ?, status_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?"))
         .bind(wamid)
         .bind(status)
         .bind(error)
         .bind(now_ms())
+        .bind(db.hlc())
+        .bind(db.device_id())
         .bind(message_id)
         .execute(db.pool())
         .await?;

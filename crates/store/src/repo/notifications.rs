@@ -79,8 +79,10 @@ pub async fn for_user(db: &Db, user_id: &str, limit: i64) -> Result<Vec<Notifica
 
 /// Mark one of the user's notifications read.
 pub async fn mark_read(db: &Db, user_id: &str, id: &str) -> Result<()> {
-    sqlx::query(&db.sql("UPDATE app_notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL"))
+    sqlx::query(&db.sql("UPDATE app_notifications SET read_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND user_id = ? AND read_at IS NULL"))
         .bind(now_ms())
+        .bind(db.hlc())
+        .bind(db.device_id())
         .bind(id)
         .bind(user_id)
         .execute(db.pool())

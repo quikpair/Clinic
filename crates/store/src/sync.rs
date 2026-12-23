@@ -491,6 +491,28 @@ pub type Row = Map<String, Value>;
 pub struct PushBody {
     pub schema: i64,
     pub tables: BTreeMap<String, Vec<Row>>,
+    /// WhatsApp jobs queued on the PC; the cloud sends them (only it holds the WhatsApp connection).
+    #[serde(default)]
+    pub jobs: Vec<Job>,
+}
+
+/// An outbox job handed from a PC to the cloud.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Job {
+    pub id: String,
+    pub kind: String,
+    pub dedupe_key: String,
+    pub payload: String,
+}
+
+/// Jobs a clinic PC hands to the cloud instead of carrying out itself.
+pub fn handed_to_cloud(kind: &str) -> bool {
+    kind.starts_with("whatsapp.")
+}
+
+/// True on a clinic PC connected to ClinicFlow online.
+pub async fn is_node(db: &Db) -> Result<bool> {
+    Ok(state(db, "node.code").await?.is_some())
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -528,6 +550,13 @@ pub async fn serve_push(db: &Db, node: &Node, body: &PushBody) -> Result<Applied
             return Err(StoreError::Invalid(format!("{name}: a PC can only send its own changes")));
         }
         out.add(&apply(&mut tx, t, rows).await?);
+    }
+    for j in &body.jobs {
+        if !handed_to_cloud(&j.kind) {
+            return Err(StoreError::Invalid(format!("{}: not a job the cloud carries out", j.kind)));
+        }
+        let payload: Value = serde_json::from_str(&j.payload).map_err(|_| StoreError::Invalid("bad job payload".into()))?;
+        crate::outbox::enqueue(&mut tx, &j.kind, &j.dedupe_key, &payload).await?;
     }
     tx.commit().await?;
     Ok(out)
@@ -568,6 +597,9 @@ pub trait Link: Sync {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Report {
     pub sent: i64,
+    /// WhatsApp jobs handed to the cloud.
+    #[serde(default)]
+    pub jobs: i64,
     pub received: Applied,
     pub mrn_left: i64,
 }
@@ -583,7 +615,7 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
     let mut sent = cursors(db, "push.cursors").await?;
     let mut from: BTreeMap<String, i64> = sent.iter().map(|(k, v)| (k.clone(), (v - OVERLAP).max(0))).collect();
     loop {
-        let mut body = PushBody { schema: schema_version(), tables: BTreeMap::new() };
+        let mut body = PushBody { schema: schema_version(), ..Default::default() };
         let mut reached = BTreeMap::new();
         let mut full = false;
         for (name, t) in &tables {
@@ -608,6 +640,26 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
         if !full {
             break;
         }
+    }
+    // WhatsApp jobs, after the rows they refer to (a message to send) are already online.
+    loop {
+        let jobs: Vec<Job> = sqlx::query_as(
+            "SELECT id, kind, dedupe_key, payload FROM outbox WHERE status IN ('pending', 'retry') AND kind LIKE 'whatsapp.%' ORDER BY created_at LIMIT 200",
+        )
+        .fetch_all(db.pool())
+        .await?;
+        if jobs.is_empty() {
+            break;
+        }
+        link.push(&PushBody { schema: schema_version(), tables: BTreeMap::new(), jobs: jobs.clone() }).await?;
+        for j in &jobs {
+            sqlx::query(&db.sql("UPDATE outbox SET status = 'done', done_at = ?, last_error = 'handed to ClinicFlow online' WHERE id = ?"))
+                .bind(now_ms())
+                .bind(&j.id)
+                .execute(db.pool())
+                .await?;
+        }
+        report.jobs += jobs.len() as i64;
     }
     set_state(db, "push.at", &now_ms().to_string()).await?;
 

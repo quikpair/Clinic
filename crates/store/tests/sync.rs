@@ -142,6 +142,24 @@ async fn clinic_pc_and_cloud_stay_in_step() {
     assert_eq!(sync::open_issues(&cloud).await.unwrap().len(), 1, "the PC's Holter clashes in the cloud");
     assert_eq!(sync::open_issues(&pc).await.unwrap()[0].table_name, "services");
 
+    // WhatsApp jobs queued on the PC are sent by the cloud.
+    let mut tx = pc.begin().await.unwrap();
+    clinicflow_store::outbox::enqueue(
+        &mut tx,
+        "whatsapp.template",
+        "receipt:PC-1",
+        &serde_json::json!({"to": "919800000000", "event": "payment.received", "vars": ["A", "B", "C"]}),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let r = sync::round(&pc, &link).await.unwrap();
+    assert_eq!(r.jobs, 1);
+    let on_pc: String = sqlx::query_scalar("SELECT status FROM outbox WHERE dedupe_key = 'receipt:PC-1'").fetch_one(pc.pool()).await.unwrap();
+    let online: String = sqlx::query_scalar("SELECT status FROM outbox WHERE dedupe_key = 'receipt:PC-1'").fetch_one(cloud.pool()).await.unwrap();
+    assert_eq!((on_pc.as_str(), online.as_str()), ("done", "pending"));
+    assert_eq!(sync::round(&pc, &link).await.unwrap().jobs, 0, "handed over once");
+
     // A PC may only send its own changes.
     let mut body = PushBody { schema: sync::schema_version(), ..Default::default() };
     let mut row = serde_json::Map::new();

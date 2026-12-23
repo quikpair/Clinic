@@ -653,7 +653,10 @@ impl WhatsApp {
         for t in self.tenants.all_active().await? {
             let db = self.tenants.db(&t).await?;
             n += self.process_inbox(&db).await?;
-            n += self.run_outbox(&db).await?;
+            // A clinic PC hands its WhatsApp jobs to ClinicFlow online with each sync (doc 03 §10).
+            if !clinicflow_store::sync::is_node(&db).await? {
+                n += self.run_outbox(&db).await?;
+            }
         }
         Ok(n)
     }
