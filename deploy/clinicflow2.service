@@ -17,7 +17,8 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/www/clinicflow2/data
+# The Postgres socket (on this server) must stay reachable inside the sandbox; "-" = fine if missing.
+ReadWritePaths=/var/www/clinicflow2/data -/run/postgresql
 
 [Install]
 WantedBy=multi-user.target

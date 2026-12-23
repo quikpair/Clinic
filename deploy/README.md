@@ -21,8 +21,9 @@ to the previous one by itself.
 |---|---|
 | Releases (server binary + `dist/` web app), newest five kept | `/var/www/clinicflow2/releases/<tag>-<sha>/` |
 | Live release | `/var/www/clinicflow2/current` (link) |
-| Databases (SQLite) and the sealing key, kept between releases | `/var/www/clinicflow2/data/` |
-| Settings, not in git | `/var/www/clinicflow2/shared/clinicflow2.env` |
+| Databases: Postgres 18 on this server (`clinicflow2_control`, one `clinicflow_t_<clinic>` per clinic), user `clinicflow2` signing in over the local socket (no password) | `sudo -u clinicflow2 psql -h /var/run/postgresql -d clinicflow2_control` |
+| Sealing key, kept between releases | `/var/www/clinicflow2/data/` |
+| Settings, not in git (`CONTROL_DATABASE_URL`, `TENANT_DATABASE_SERVER`, `CLINICFLOW_ARGS`, …) | `/var/www/clinicflow2/shared/clinicflow2.env` |
 | Service (user `clinicflow2`, port 127.0.0.1:7430) | `systemctl status clinicflow2`, `journalctl -u clinicflow2 -f` |
 | nginx site | `/etc/nginx/sites-available/clinic-dev` |
 
