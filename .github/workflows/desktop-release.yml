@@ -1,0 +1,158 @@
+# ClinicFlow desktop app for Windows and Mac, with PostgreSQL inside (D-10), the same way as the Billing app:
+#   git tag -a desktop-v2.0.1 -m "What changed" && git push origin desktop-v2.0.1
+# or "Run workflow" on the Actions tab with a version. A plain push to main only runs the checks (ci.yml).
+#
+# What it makes, per version: ClinicFlow-Setup-<v>.exe (Windows), ClinicFlow-<v>-mac-arm64.dmg and
+# ClinicFlow-<v>-mac-x64.dmg, the signed update files, and latest.json, which installed apps read to update
+# themselves. They are published as release v<v> in the releases repository (vars.RELEASES_REPO, public, no source
+# code), or in this repository when that is not set.
+#
+# Settings (Settings › Secrets and variables › Actions):
+#   vars.RELEASES_REPO               owner/name of the public releases repository, thamjeedpbr/Clinic-Flow-Release
+#   secrets.RELEASES_TOKEN           token with Contents read/write on that repository
+#   secrets.TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD)  signs updates; its public half is vars.TAURI_UPDATER_PUBKEY
+# Without the update key the installers are built without auto-update. Code signing (Windows certificate, Apple
+# Developer ID, decision D-6) is not set up yet, so Windows shows "More info → Run anyway" and Mac "right-click → Open".
+name: Desktop release
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 2.0.1"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+env:
+  POSTGRESQL_VERSION: "18"
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          v="${INPUT:-${GITHUB_REF_NAME#desktop-v}}"
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then echo "::error::Version \"$v\" is not like 2.0.1"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x86_64 }
+          - { os: macos-latest, name: darwin-aarch64, arch: arm64 }
+          - { os: macos-15-intel, name: darwin-x86_64, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # PostgreSQL download, fewer rate limits
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+      RELEASES_REPO: ${{ vars.RELEASES_REPO || github.repository }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target\napps/clinic/src-tauri -> target"
+          key: ${{ matrix.name }}
+      - uses: cargo-bins/cargo-binstall@main
+      - run: cargo binstall -y --force tauri-cli trunk
+
+      - name: Icons from the ClinicFlow logo
+        working-directory: apps/clinic/src-tauri
+        run: cargo tauri icon icons/icon.png
+
+      - name: Version and auto-update settings
+        working-directory: apps/clinic/src-tauri
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$PUBKEY" ]; then
+            jq -n --arg v "$VERSION" --arg k "$PUBKEY" --arg u "https://github.com/$RELEASES_REPO/releases/latest/download/latest.json" \
+              '{version: $v, bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: $k, endpoints: [$u], windows: {installMode: "passive"}}}}' > release.json
+          else
+            echo "::warning::No update key: these installers will not update themselves (see the top of this file)"
+            jq -n --arg v "$VERSION" '{version: $v}' > release.json
+          fi
+          cat release.json
+
+      - name: Build
+        working-directory: apps/clinic/src-tauri
+        run: cargo tauri build --config release.json
+
+      - name: Collect
+        run: |
+          B=apps/clinic/src-tauri/target/release/bundle; mkdir -p out
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp $B/nsis/*.exe "out/ClinicFlow-Setup-$VERSION.exe"
+            if ls $B/nsis/*.exe.sig >/dev/null 2>&1; then cp $B/nsis/*.exe.sig "out/ClinicFlow-Setup-$VERSION.exe.sig"; fi
+          else
+            cp $B/dmg/*.dmg "out/ClinicFlow-$VERSION-mac-${{ matrix.arch }}.dmg"
+            if ls $B/macos/*.app.tar.gz >/dev/null 2>&1; then
+              cp $B/macos/*.app.tar.gz "out/ClinicFlow-$VERSION-mac-${{ matrix.arch }}.app.tar.gz"
+              cp $B/macos/*.app.tar.gz.sig "out/ClinicFlow-$VERSION-mac-${{ matrix.arch }}.app.tar.gz.sig"
+            fi
+          fi
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RELEASES_REPO: ${{ vars.RELEASES_REPO || github.repository }}
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Update feed (latest.json)
+        run: |
+          base="https://github.com/$RELEASES_REPO/releases/download/v$VERSION"
+          entry() { [ -f "out/$2.sig" ] && jq -n --arg u "$base/$2" --rawfile s "out/$2.sig" '{($ARGS.positional[0]): {url: $u, signature: $s}}' --args "$1" || echo '{}'; }
+          platforms=$( (entry windows-x86_64 "ClinicFlow-Setup-$VERSION.exe"; entry darwin-aarch64 "ClinicFlow-$VERSION-mac-arm64.app.tar.gz"; entry darwin-x86_64 "ClinicFlow-$VERSION-mac-x64.app.tar.gz") | jq -s 'add')
+          jq -n --arg v "$VERSION" --arg d "$(date -u +%FT%TZ)" --arg n "ClinicFlow $VERSION" --argjson p "$platforms" \
+            '{version: $v, notes: $n, pub_date: $d, platforms: $p}' > out/latest.json
+          cat out/latest.json
+      - name: Release notes
+        run: |
+          prev=$(git tag --list 'desktop-v*' --sort=-v:refname | grep -vx "desktop-v$VERSION" | head -1)
+          { git tag -l --format='%(contents)' "desktop-v$VERSION" 2>/dev/null
+            echo; echo "Windows: ClinicFlow-Setup-$VERSION.exe · Mac (Apple chip): …-mac-arm64.dmg · Mac (Intel): …-mac-x64.dmg"
+            if [ -n "$prev" ]; then echo; echo "Changes since $prev:"; git log --format='- %s' "$prev..HEAD" | head -50; fi; } > notes.md
+          cat notes.md
+      - name: Publish
+        run: |
+          if gh release view "v$VERSION" -R "$RELEASES_REPO" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" out/* --clobber -R "$RELEASES_REPO"
+          else
+            gh release create "v$VERSION" out/* -R "$RELEASES_REPO" --title "ClinicFlow $VERSION" --notes-file notes.md
+          fi

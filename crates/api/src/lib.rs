@@ -18,6 +18,8 @@ pub struct AppState {
     pub max_discount_pct: i64,
     /// Where the built web UI lives (served at `/`), if any.
     pub ui_dir: Option<std::path::PathBuf>,
+    /// Desktop app: offer "Set up this clinic" (`/api/setup`) while no company exists yet.
+    pub first_run_setup: bool,
 }
 
 pub fn router(state: AppState) -> axum::Router {

@@ -5,7 +5,8 @@ all keep working. When the internet comes back, everything syncs by itself.
 
 ## 1. Local-first
 
-- Every desktop and mobile app has a local **SQLite (SQLCipher)** database and runs the same Rust services against it.
+- The desktop app (Windows, Mac) has its own **PostgreSQL**, shipped inside the app and started with it (D-10), and runs the
+  same Rust services against it. Phones and tablets keep no database of their own: they use the clinic hub or the cloud.
 - The UI always reads and writes the **local** database → instant screens, no spinners, same speed online or offline.
 - A background sync task moves changes to and from the tenant's cloud DB (or the hub).
 
@@ -85,8 +86,7 @@ Yes — install once on one machine in the clinic and everyone on the same Wi-Fi
 
 - **What the hub can be:** a normal clinic PC with the desktop app (Windows or Mac), **or a small local server**
   (mini PC / Linux box) running the headless `clinicflow-server --hub` as a system service, with no screen needed.
-- **Hub database:** SQLite (encrypted) for small clinics; **Postgres on the local server** for bigger clinics or many
-  users (the store layer supports both, doc 01). The installer sets this up; nobody types SQL.
+- **Hub database:** PostgreSQL inside the desktop app (or on the local server). The app sets it up; nobody types SQL.
 - **Needs:** the hub machine switched on and on the same network; a fixed IP or the `clinic.local` name; the installer
   adds the firewall rule; the hub never sleeps while the app runs. If the hub restarts, the other devices keep working on
   their own copy and catch up when it is back.
