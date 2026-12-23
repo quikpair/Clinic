@@ -1,0 +1,799 @@
+//! Nurse vitals and the doctor's consultation (mock-up docs/mockups/vitals-consultation.html, port step 5).
+//! Tables: `observations` (vital signs), `clinical_notes` (draft → final → superseded by an amendment),
+//! `conditions` (diagnoses and long-term problems), `allergies`, `follow_ups`, `patients.no_known_allergies`.
+//! Complete = final note + encounters::finish (charges to billing, medicines to the pharmacy) + follow-up, in one Tx.
+
+use super::encounters::{self, ChargeIn, EncounterRow, Finish, MedicineIn};
+use crate::{Db, Result, StoreError, Tx, now_ms, today};
+use clinicflow_domain::booking::add_days;
+use clinicflow_domain::encounter::EncounterStatus;
+use clinicflow_domain::vitals::{self, Vital};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::BTreeMap;
+
+// ---------------------------------------------------------------- small helpers
+
+fn clean(s: &Option<String>) -> Option<String> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+}
+
+async fn soft_delete(tx: &mut Tx, table: &str, id: &str) -> Result<()> {
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    let n =
+        sqlx::query(&tx.sql(&format!(
+            "UPDATE {table} SET deleted_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND deleted_at IS NULL"
+        )))
+        .bind(now_ms())
+        .bind(hlc)
+        .bind(dev)
+        .bind(id)
+        .execute(&mut *tx.tx)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(StoreError::NotFound);
+    }
+    tx.log(table, id, "delete", &json!({})).await
+}
+
+// ---------------------------------------------------------------- vitals
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Obs {
+    pub id: String,
+    pub encounter_id: Option<String>,
+    pub code: String,
+    pub value_tenths: Option<i64>,
+    pub unit: Option<String>,
+    pub interpretation: Option<String>,
+    pub effective_at: i64,
+    #[sqlx(skip)]
+    pub label: String,
+    /// "98.6"
+    #[sqlx(skip)]
+    pub value: String,
+}
+
+fn finish_obs(mut o: Obs) -> Obs {
+    if let Some(v) = Vital::parse(&o.code) {
+        o.label = v.spec().label.into();
+    }
+    o.value = o.value_tenths.map(vitals::show_tenths).unwrap_or_default();
+    o
+}
+
+const OBS: &str = "SELECT id, encounter_id, code, value_tenths, unit, interpretation, effective_at FROM observations";
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VitalsIn {
+    /// Vital code → the number as typed ("98.6"). Empty ones are skipped.
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+    /// The patient's main complaint, for the doctor's note.
+    #[serde(default)]
+    pub complaint: Option<String>,
+}
+
+/// The nurse saves vitals: refused if a number is impossible; BMI from weight and height; the visit becomes
+/// "Vitals done" (triaged) when it was waiting.
+pub async fn record_vitals(db: &Db, encounter_id: &str, v: &VitalsIn, user: Option<&str>) -> Result<Vec<Obs>> {
+    let mut values: Vec<(Vital, i64)> = Vec::new();
+    for (code, text) in &v.values {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let vital = Vital::parse(code).ok_or_else(|| StoreError::Invalid(format!("Unknown vital {code}")))?;
+        let t = vitals::parse_tenths(text).ok_or_else(|| StoreError::Invalid(format!("{}: type a number like 98.6", vital.spec().label)))?;
+        vitals::check(vital, t).map_err(|e| StoreError::Invalid(e.to_string()))?;
+        values.push((vital, t));
+    }
+    let get = |x: Vital| values.iter().find(|(v, _)| *v == x).map(|(_, t)| *t);
+    if let (Some(s), Some(d)) = (get(Vital::BpSystolic), get(Vital::BpDiastolic))
+        && d >= s
+    {
+        return Err(StoreError::Invalid("BP: the top number must be bigger than the bottom one".into()));
+    }
+    if get(Vital::BpSystolic).is_some() != get(Vital::BpDiastolic).is_some() {
+        return Err(StoreError::Invalid("BP needs both numbers, e.g. 120 / 80".into()));
+    }
+    if get(Vital::Bmi).is_none()
+        && let (Some(w), Some(h)) = (get(Vital::WeightKg), get(Vital::HeightCm))
+        && let Some(b) = vitals::bmi(w, h)
+        && vitals::check(Vital::Bmi, b).is_ok()
+    {
+        values.push((Vital::Bmi, b));
+    }
+    let complaint = clean(&v.complaint);
+    if values.is_empty() && complaint.is_none() {
+        return Err(StoreError::Invalid("Type at least one vital".into()));
+    }
+    let mut tx = db.begin().await?;
+    let e = encounters::row(&mut tx, encounter_id).await?;
+    if matches!(e.status.as_str(), "finished" | "cancelled") {
+        return Err(StoreError::Conflict("This visit is already over".into()));
+    }
+    let now = now_ms();
+    for (vital, t) in &values {
+        let s = vital.spec();
+        let id = clinicflow_domain::new_id();
+        let (hlc, dev) = (tx.hlc(), tx.device());
+        sqlx::query(&tx.sql(
+            "INSERT INTO observations (id, clinic_id, patient_id, encounter_id, category, code, loinc, value_tenths, unit, interpretation, status, effective_at, performer_user_id, created_at, version, updated_at, updated_by_device) \
+             VALUES (?, ?, ?, ?, 'vital-signs', ?, ?, ?, ?, ?, 'final', ?, ?, ?, 1, ?, ?)",
+        ))
+        .bind(&id)
+        .bind(&e.clinic_id)
+        .bind(&e.patient_id)
+        .bind(encounter_id)
+        .bind(s.code)
+        .bind(s.loinc)
+        .bind(*t)
+        .bind(s.unit)
+        .bind(vitals::interpret(*vital, *t))
+        .bind(now)
+        .bind(user)
+        .bind(now)
+        .bind(hlc)
+        .bind(dev)
+        .execute(&mut *tx.tx)
+        .await?;
+        tx.log("observations", &id, "insert", &json!({"encounter_id": encounter_id, "code": s.code})).await?;
+    }
+    if let Some(c) = complaint {
+        let mut note = draft_in(&mut tx, &e, user).await?;
+        if note.chief_complaint.as_deref().is_none_or(str::is_empty) {
+            note.chief_complaint = Some(c);
+            write_note(&mut tx, &note).await?;
+        }
+    }
+    if e.status == "arrived" {
+        encounters::set_status(&mut tx, encounter_id, EncounterStatus::Triaged, user).await?;
+    }
+    tx.commit().await?;
+    vitals_of(db, encounter_id).await
+}
+
+/// The latest of each vital taken at this visit.
+pub async fn vitals_of(db: &Db, encounter_id: &str) -> Result<Vec<Obs>> {
+    let all: Vec<Obs> = sqlx::query_as(&db.sql(&format!("{OBS} WHERE encounter_id = ? AND deleted_at IS NULL ORDER BY effective_at DESC")))
+        .bind(encounter_id)
+        .fetch_all(db.pool())
+        .await?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<Obs> = all.into_iter().filter(|o| seen.insert(o.code.clone())).map(finish_obs).collect();
+    let order = |c: &str| Vital::ALL.iter().position(|v| v.spec().code == c).unwrap_or(99);
+    out.sort_by_key(|o| order(&o.code));
+    Ok(out)
+}
+
+/// Today's waiting patients for the nurse, those without vitals first.
+#[derive(Debug, Clone, Serialize)]
+pub struct VitalsRow {
+    #[serde(flatten)]
+    pub encounter: EncounterRow,
+    pub vitals: Vec<Obs>,
+}
+
+pub async fn vitals_worklist(db: &Db) -> Result<Vec<VitalsRow>> {
+    let mut out = Vec::new();
+    for e in encounters::today_list(db, None).await? {
+        if !matches!(e.status.as_str(), "arrived" | "triaged" | "planned") {
+            continue;
+        }
+        let vitals = vitals_of(db, &e.id).await?;
+        out.push(VitalsRow { encounter: e, vitals });
+    }
+    out.sort_by_key(|r| (!r.vitals.is_empty(), r.encounter.created_at));
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- notes
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Note {
+    pub id: String,
+    pub clinic_id: String,
+    pub patient_id: String,
+    pub encounter_id: String,
+    pub practitioner_id: Option<String>,
+    pub chief_complaint: Option<String>,
+    pub history: Option<String>,
+    pub examination: Option<String>,
+    pub assessment: Option<String>,
+    pub plan: Option<String>,
+    pub advice: Option<String>,
+    pub status: String,
+    pub note_version: i64,
+    pub supersedes_id: Option<String>,
+    pub amendment_reason: Option<String>,
+    pub finalized_at: Option<i64>,
+    pub updated_at: i64,
+}
+
+const NOTE: &str = "SELECT id, clinic_id, patient_id, encounter_id, practitioner_id, chief_complaint, history, examination, assessment, plan, advice, \
+    status, note_version, supersedes_id, amendment_reason, finalized_at, updated_at FROM clinical_notes";
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct NoteIn {
+    #[serde(default)]
+    pub chief_complaint: Option<String>,
+    #[serde(default)]
+    pub history: Option<String>,
+    #[serde(default)]
+    pub examination: Option<String>,
+    #[serde(default)]
+    pub assessment: Option<String>,
+    #[serde(default)]
+    pub plan: Option<String>,
+    #[serde(default)]
+    pub advice: Option<String>,
+}
+
+impl NoteIn {
+    fn apply(&self, n: &mut Note) {
+        n.chief_complaint = clean(&self.chief_complaint);
+        n.history = clean(&self.history);
+        n.examination = clean(&self.examination);
+        n.assessment = clean(&self.assessment);
+        n.plan = clean(&self.plan);
+        n.advice = clean(&self.advice);
+    }
+}
+
+/// The visit's current note: the draft, or the latest final one.
+async fn current_tx(tx: &mut Tx, encounter_id: &str) -> Result<Option<Note>> {
+    let q = tx.sql(&format!("{NOTE} WHERE encounter_id = ? AND status <> 'superseded' AND deleted_at IS NULL ORDER BY note_version DESC LIMIT 1"));
+    Ok(sqlx::query_as(&q).bind(encounter_id).fetch_optional(&mut *tx.tx).await?)
+}
+
+pub async fn current_note(db: &Db, encounter_id: &str) -> Result<Option<Note>> {
+    Ok(sqlx::query_as(&db.sql(&format!("{NOTE} WHERE encounter_id = ? AND status <> 'superseded' AND deleted_at IS NULL ORDER BY note_version DESC LIMIT 1")))
+        .bind(encounter_id)
+        .fetch_optional(db.pool())
+        .await?)
+}
+
+/// The draft for this visit, made when there is none. A visit with a final note has no draft: Amend instead.
+async fn draft_in(tx: &mut Tx, e: &EncounterRow, user: Option<&str>) -> Result<Note> {
+    if let Some(n) = current_tx(tx, &e.id).await? {
+        if n.status == "final" {
+            return Err(StoreError::Conflict("This visit's note is final. Use Amend to change it.".into()));
+        }
+        return Ok(n);
+    }
+    let id = clinicflow_domain::new_id();
+    let now = now_ms();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "INSERT INTO clinical_notes (id, clinic_id, patient_id, encounter_id, practitioner_id, author_user_id, status, note_version, created_at, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, 'draft', 1, ?, 1, ?, ?)",
+    ))
+    .bind(&id)
+    .bind(&e.clinic_id)
+    .bind(&e.patient_id)
+    .bind(&e.id)
+    .bind(&e.practitioner_id)
+    .bind(user)
+    .bind(now)
+    .bind(hlc)
+    .bind(dev)
+    .execute(&mut *tx.tx)
+    .await?;
+    tx.log("clinical_notes", &id, "insert", &json!({"encounter_id": e.id, "status": "draft"})).await?;
+    let q = tx.sql(&format!("{NOTE} WHERE id = ?"));
+    Ok(sqlx::query_as(&q).bind(&id).fetch_one(&mut *tx.tx).await?)
+}
+
+async fn write_note(tx: &mut Tx, n: &Note) -> Result<()> {
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "UPDATE clinical_notes SET chief_complaint = ?, history = ?, examination = ?, assessment = ?, plan = ?, advice = ?, \
+         version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND status = 'draft'",
+    ))
+    .bind(&n.chief_complaint)
+    .bind(&n.history)
+    .bind(&n.examination)
+    .bind(&n.assessment)
+    .bind(&n.plan)
+    .bind(&n.advice)
+    .bind(hlc)
+    .bind(dev)
+    .bind(&n.id)
+    .execute(&mut *tx.tx)
+    .await?;
+    tx.log("clinical_notes", &n.id, "update", &json!({"draft": true})).await
+}
+
+/// Save the draft (the screen does this by itself every few seconds).
+pub async fn save_draft(db: &Db, encounter_id: &str, input: &NoteIn, user: Option<&str>) -> Result<Note> {
+    let mut tx = db.begin().await?;
+    let e = encounters::row(&mut tx, encounter_id).await?;
+    if e.status == "cancelled" {
+        return Err(StoreError::Conflict("This visit was cancelled".into()));
+    }
+    let mut n = draft_in(&mut tx, &e, user).await?;
+    input.apply(&mut n);
+    write_note(&mut tx, &n).await?;
+    tx.commit().await?;
+    current_note(db, encounter_id).await?.ok_or(StoreError::NotFound)
+}
+
+/// Change a final note: a new final version with the reason; the old one stays, marked superseded.
+pub async fn amend(db: &Db, note_id: &str, input: &NoteIn, reason: &str, user: Option<&str>) -> Result<Note> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(StoreError::Invalid("Why is the note being changed?".into()));
+    }
+    let mut tx = db.begin().await?;
+    let q = tx.sql(&format!("{NOTE} WHERE id = ? AND deleted_at IS NULL"));
+    let old: Note = sqlx::query_as(&q).bind(note_id).fetch_optional(&mut *tx.tx).await?.ok_or(StoreError::NotFound)?;
+    if old.status != "final" {
+        return Err(StoreError::Conflict("Only a final note is amended; a draft is simply edited".into()));
+    }
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql("UPDATE clinical_notes SET status = 'superseded', version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?"))
+        .bind(hlc)
+        .bind(dev)
+        .bind(note_id)
+        .execute(&mut *tx.tx)
+        .await?;
+    tx.log("clinical_notes", note_id, "update", &json!({"status": "superseded"})).await?;
+    let mut n = old.clone();
+    input.apply(&mut n);
+    let id = clinicflow_domain::new_id();
+    let now = now_ms();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "INSERT INTO clinical_notes (id, clinic_id, patient_id, encounter_id, practitioner_id, author_user_id, chief_complaint, history, examination, assessment, plan, advice, \
+         status, note_version, supersedes_id, amendment_reason, finalized_by, finalized_at, created_at, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'final', ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+    ))
+    .bind(&id)
+    .bind(&old.clinic_id)
+    .bind(&old.patient_id)
+    .bind(&old.encounter_id)
+    .bind(&old.practitioner_id)
+    .bind(user)
+    .bind(&n.chief_complaint)
+    .bind(&n.history)
+    .bind(&n.examination)
+    .bind(&n.assessment)
+    .bind(&n.plan)
+    .bind(&n.advice)
+    .bind(old.note_version + 1)
+    .bind(note_id)
+    .bind(reason)
+    .bind(user)
+    .bind(now)
+    .bind(now)
+    .bind(hlc)
+    .bind(dev)
+    .execute(&mut *tx.tx)
+    .await?;
+    tx.log("clinical_notes", &id, "insert", &json!({"encounter_id": old.encounter_id, "status": "final", "amends": note_id})).await?;
+    tx.commit().await?;
+    current_note(db, &old.encounter_id).await?.ok_or(StoreError::NotFound)
+}
+
+/// Earlier versions of a visit's note (amended ones), newest first.
+pub async fn note_versions(db: &Db, encounter_id: &str) -> Result<Vec<Note>> {
+    Ok(sqlx::query_as(&db.sql(&format!("{NOTE} WHERE encounter_id = ? AND deleted_at IS NULL ORDER BY note_version DESC")))
+        .bind(encounter_id)
+        .fetch_all(db.pool())
+        .await?)
+}
+
+// ---------------------------------------------------------------- diagnoses and problems
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Condition {
+    pub id: String,
+    pub patient_id: String,
+    pub encounter_id: Option<String>,
+    pub code: Option<String>,
+    pub text: String,
+    /// encounter-diagnosis | problem-list-item
+    pub category: String,
+    pub clinical_status: String,
+    pub is_primary: i64,
+    pub created_at: i64,
+}
+
+const COND: &str = "SELECT id, patient_id, encounter_id, code, text, category, clinical_status, is_primary, created_at FROM conditions";
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConditionIn {
+    pub text: String,
+    /// ICD-10 code when known.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// Also keep it on the patient's long-term problems (diabetes, hypertension).
+    #[serde(default)]
+    pub long_term: bool,
+}
+
+async fn insert_condition(
+    tx: &mut Tx,
+    patient_id: &str,
+    encounter_id: Option<&str>,
+    c: &ConditionIn,
+    category: &str,
+    primary: bool,
+    user: Option<&str>,
+) -> Result<String> {
+    let id = clinicflow_domain::new_id();
+    let code = clean(&c.code).map(|c| c.to_uppercase());
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "INSERT INTO conditions (id, patient_id, encounter_id, code, code_system, text, category, clinical_status, is_primary, recorder_user_id, created_at, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, 1, ?, ?)",
+    ))
+    .bind(&id)
+    .bind(patient_id)
+    .bind(encounter_id)
+    .bind(&code)
+    .bind(code.as_ref().map(|_| "ICD-10"))
+    .bind(c.text.trim())
+    .bind(category)
+    .bind(primary as i64)
+    .bind(user)
+    .bind(now_ms())
+    .bind(hlc)
+    .bind(dev)
+    .execute(&mut *tx.tx)
+    .await?;
+    tx.log("conditions", &id, "insert", &json!({"patient_id": patient_id, "category": category})).await?;
+    Ok(id)
+}
+
+/// A diagnosis for this visit (the first is the main one); "long-term" also adds it to the patient's problems.
+pub async fn add_diagnosis(db: &Db, encounter_id: &str, c: &ConditionIn, user: Option<&str>) -> Result<Condition> {
+    if c.text.trim().is_empty() {
+        return Err(StoreError::Invalid("Type the diagnosis".into()));
+    }
+    let mut tx = db.begin().await?;
+    let e = encounters::row(&mut tx, encounter_id).await?;
+    let has: i64 = sqlx::query_scalar(
+        &tx.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM conditions WHERE encounter_id = ? AND category = 'encounter-diagnosis' AND deleted_at IS NULL"),
+    )
+    .bind(encounter_id)
+    .fetch_one(&mut *tx.tx)
+    .await?;
+    let id = insert_condition(&mut tx, &e.patient_id, Some(encounter_id), c, "encounter-diagnosis", has == 0, user).await?;
+    if c.long_term {
+        let q = tx.sql(
+            "SELECT CAST(COUNT(*) AS BIGINT) FROM conditions WHERE patient_id = ? AND category = 'problem-list-item' AND LOWER(text) = LOWER(?) AND deleted_at IS NULL",
+        );
+        let dup: i64 = sqlx::query_scalar(&q).bind(&e.patient_id).bind(c.text.trim()).fetch_one(&mut *tx.tx).await?;
+        if dup == 0 {
+            insert_condition(&mut tx, &e.patient_id, Some(encounter_id), c, "problem-list-item", false, user).await?;
+        }
+    }
+    let q = tx.sql(&format!("{COND} WHERE id = ?"));
+    let row: Condition = sqlx::query_as(&q).bind(&id).fetch_one(&mut *tx.tx).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+/// Remove a diagnosis or problem (kept in history as deleted).
+pub async fn remove_condition(db: &Db, id: &str) -> Result<()> {
+    let mut tx = db.begin().await?;
+    soft_delete(&mut tx, "conditions", id).await?;
+    tx.commit().await
+}
+
+pub async fn diagnoses_of(db: &Db, encounter_id: &str) -> Result<Vec<Condition>> {
+    Ok(sqlx::query_as(
+        &db.sql(&format!("{COND} WHERE encounter_id = ? AND category = 'encounter-diagnosis' AND deleted_at IS NULL ORDER BY is_primary DESC, created_at")),
+    )
+    .bind(encounter_id)
+    .fetch_all(db.pool())
+    .await?)
+}
+
+pub async fn problems_of(db: &Db, patient_id: &str) -> Result<Vec<Condition>> {
+    Ok(sqlx::query_as(&db.sql(&format!(
+        "{COND} WHERE patient_id = ? AND category = 'problem-list-item' AND clinical_status = 'active' AND deleted_at IS NULL ORDER BY created_at"
+    )))
+    .bind(patient_id)
+    .fetch_all(db.pool())
+    .await?)
+}
+
+// ---------------------------------------------------------------- allergies
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Allergy {
+    pub id: String,
+    pub patient_id: String,
+    pub allergen: String,
+    pub category: String,
+    pub reaction: Option<String>,
+    pub criticality: String,
+    pub created_at: i64,
+}
+
+const ALLERGY: &str = "SELECT id, patient_id, allergen, category, reaction, criticality, created_at FROM allergies";
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AllergyIn {
+    pub allergen: String,
+    /// medication | food | environment | other
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub reaction: Option<String>,
+    /// low | high
+    #[serde(default)]
+    pub severe: bool,
+}
+
+pub async fn allergies_of(db: &Db, patient_id: &str) -> Result<Vec<Allergy>> {
+    Ok(sqlx::query_as(&db.sql(&format!("{ALLERGY} WHERE patient_id = ? AND clinical_status = 'active' AND deleted_at IS NULL ORDER BY created_at")))
+        .bind(patient_id)
+        .fetch_all(db.pool())
+        .await?)
+}
+
+pub async fn add_allergy(db: &Db, patient_id: &str, encounter_id: Option<&str>, a: &AllergyIn, user: Option<&str>) -> Result<Allergy> {
+    let allergen = a.allergen.trim();
+    if allergen.is_empty() {
+        return Err(StoreError::Invalid("What is the patient allergic to?".into()));
+    }
+    let category = a.category.as_deref().filter(|c| matches!(*c, "medication" | "food" | "environment" | "other")).unwrap_or("medication");
+    if allergies_of(db, patient_id).await?.iter().any(|x| x.allergen.eq_ignore_ascii_case(allergen)) {
+        return Err(StoreError::Conflict(format!("{allergen} is already recorded")));
+    }
+    let id = clinicflow_domain::new_id();
+    let mut tx = db.begin().await?;
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "INSERT INTO allergies (id, patient_id, encounter_id, allergen, category, reaction, criticality, clinical_status, recorder_user_id, created_at, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 1, ?, ?)",
+    ))
+    .bind(&id)
+    .bind(patient_id)
+    .bind(encounter_id)
+    .bind(allergen)
+    .bind(category)
+    .bind(clean(&a.reaction))
+    .bind(if a.severe { "high" } else { "low" })
+    .bind(user)
+    .bind(now_ms())
+    .bind(hlc)
+    .bind(dev)
+    .execute(&mut *tx.tx)
+    .await?;
+    tx.log("allergies", &id, "insert", &json!({"patient_id": patient_id})).await?;
+    // A recorded allergy replaces "No known allergies".
+    set_nka_tx(&mut tx, patient_id, false).await?;
+    tx.commit().await?;
+    allergies_of(db, patient_id).await?.into_iter().find(|x| x.id == id).ok_or(StoreError::NotFound)
+}
+
+pub async fn remove_allergy(db: &Db, id: &str) -> Result<()> {
+    let mut tx = db.begin().await?;
+    soft_delete(&mut tx, "allergies", id).await?;
+    tx.commit().await
+}
+
+async fn set_nka_tx(tx: &mut Tx, patient_id: &str, on: bool) -> Result<()> {
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    let n = sqlx::query(&tx.sql(
+        "UPDATE patients SET no_known_allergies = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND no_known_allergies <> ?",
+    ))
+    .bind(on as i64)
+    .bind(hlc)
+    .bind(dev)
+    .bind(patient_id)
+    .bind(on as i64)
+    .execute(&mut *tx.tx)
+    .await?
+    .rows_affected();
+    if n > 0 {
+        tx.log("patients", patient_id, "update", &json!({"no_known_allergies": on})).await?;
+    }
+    Ok(())
+}
+
+/// Tick "No known allergies". Refused while allergies are recorded.
+pub async fn set_no_known_allergies(db: &Db, patient_id: &str, on: bool) -> Result<()> {
+    if on && !allergies_of(db, patient_id).await?.is_empty() {
+        return Err(StoreError::Conflict("Allergies are recorded for this patient".into()));
+    }
+    let mut tx = db.begin().await?;
+    set_nka_tx(&mut tx, patient_id, on).await?;
+    tx.commit().await
+}
+
+/// Medicines that look like a recorded allergy: "Allergy: Penicillin" for "Amoxicillin + penicillin…".
+pub fn allergy_warnings(allergies: &[Allergy], medicines: &[MedicineIn]) -> Vec<String> {
+    let mut out = Vec::new();
+    for m in medicines {
+        let med = m.medicine_name.to_lowercase();
+        for a in allergies.iter().filter(|a| a.category == "medication") {
+            let al = a.allergen.to_lowercase();
+            let first = med.split_whitespace().next().unwrap_or("");
+            if med.contains(&al) || (first.len() >= 4 && al.contains(first)) {
+                out.push(format!("{} — allergy: {}", m.medicine_name.trim(), a.allergen));
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the consultation
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct RxLine {
+    pub medicine_name: String,
+    pub frequency: Option<String>,
+    pub duration_days: Option<i64>,
+    pub instructions: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PastVisit {
+    pub encounter_id: String,
+    pub visit_date: String,
+    pub doctor_name: Option<String>,
+    pub diagnoses: Vec<String>,
+    pub complaint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct FollowUp {
+    pub id: String,
+    pub due_date: String,
+    pub reason: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Consultation {
+    pub encounter: EncounterRow,
+    pub phone: Option<String>,
+    pub note: Option<Note>,
+    pub vitals: Vec<Obs>,
+    pub diagnoses: Vec<Condition>,
+    pub problems: Vec<Condition>,
+    pub allergies: Vec<Allergy>,
+    pub no_known_allergies: bool,
+    /// This visit's prescription (once completed).
+    pub medicines: Vec<RxLine>,
+    /// The last prescription from an earlier visit.
+    pub current_medicines: Vec<RxLine>,
+    pub past: Vec<PastVisit>,
+    pub follow_up: Option<FollowUp>,
+}
+
+async fn rx_lines(db: &Db, encounter_id: &str) -> Result<Vec<RxLine>> {
+    Ok(sqlx::query_as(&db.sql(
+        "SELECT i.medicine_name, i.frequency, i.duration_days, i.instructions FROM prescription_items i JOIN prescriptions r ON r.id = i.prescription_id \
+         WHERE r.encounter_id = ? AND i.deleted_at IS NULL AND r.deleted_at IS NULL ORDER BY i.sort",
+    ))
+    .bind(encounter_id)
+    .fetch_all(db.pool())
+    .await?)
+}
+
+pub async fn consultation(db: &Db, encounter_id: &str) -> Result<Consultation> {
+    let encounter = encounters::get(db, encounter_id).await?;
+    let pid = encounter.patient_id.clone();
+    let (phone, nka): (Option<String>, i64) =
+        sqlx::query_as(&db.sql("SELECT phone_e164, no_known_allergies FROM patients WHERE id = ?")).bind(&pid).fetch_one(db.pool()).await?;
+    let earlier: Vec<(String, String, Option<String>)> = sqlx::query_as(&db.sql(
+        "SELECT e.id, e.visit_date, d.name FROM encounters e LEFT JOIN practitioners d ON d.id = e.practitioner_id \
+         WHERE e.patient_id = ? AND e.id <> ? AND e.status = 'finished' AND e.deleted_at IS NULL ORDER BY e.visit_date DESC, e.created_at DESC LIMIT 10",
+    ))
+    .bind(&pid)
+    .bind(encounter_id)
+    .fetch_all(db.pool())
+    .await?;
+    let mut past = Vec::new();
+    let mut current_medicines = Vec::new();
+    for (id, date, doctor) in earlier {
+        if current_medicines.is_empty() {
+            current_medicines = rx_lines(db, &id).await?;
+        }
+        let diagnoses = diagnoses_of(db, &id).await?.into_iter().map(|c| c.text).collect();
+        let complaint = current_note(db, &id).await?.and_then(|n| n.chief_complaint);
+        past.push(PastVisit { encounter_id: id, visit_date: date, doctor_name: doctor, diagnoses, complaint });
+    }
+    let follow_up = sqlx::query_as(&db.sql("SELECT id, due_date, reason, status FROM follow_ups WHERE encounter_id = ? AND deleted_at IS NULL LIMIT 1"))
+        .bind(encounter_id)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(Consultation {
+        phone,
+        note: current_note(db, encounter_id).await?,
+        vitals: vitals_of(db, encounter_id).await?,
+        diagnoses: diagnoses_of(db, encounter_id).await?,
+        problems: problems_of(db, &pid).await?,
+        allergies: allergies_of(db, &pid).await?,
+        no_known_allergies: nka == 1,
+        medicines: rx_lines(db, encounter_id).await?,
+        current_medicines,
+        past,
+        follow_up,
+        encounter,
+    })
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Complete {
+    #[serde(default)]
+    pub note: NoteIn,
+    #[serde(default)]
+    pub medicines: Vec<MedicineIn>,
+    #[serde(default)]
+    pub charges: Vec<ChargeIn>,
+    /// Come back after this many days (None: no follow-up).
+    #[serde(default)]
+    pub follow_up_days: Option<i64>,
+    /// The doctor saw the allergy warnings and goes ahead.
+    #[serde(default)]
+    pub allergy_ok: bool,
+}
+
+/// Complete the visit: the note becomes final, medicines go to the pharmacy and charges to billing (as Finish),
+/// the follow-up is noted. Refused with the warnings when a medicine matches an allergy and `allergy_ok` is not set.
+pub async fn complete(db: &Db, encounter_id: &str, c: &Complete, user: Option<&str>) -> Result<Consultation> {
+    let e = encounters::get(db, encounter_id).await?;
+    let warnings = allergy_warnings(&allergies_of(db, &e.patient_id).await?, &c.medicines);
+    if !warnings.is_empty() && !c.allergy_ok {
+        return Err(StoreError::Conflict(format!("Allergy warning: {}", warnings.join("; "))));
+    }
+    let due = match c.follow_up_days {
+        Some(d) if !(1..=365).contains(&d) => return Err(StoreError::Invalid("Follow-up: 1 day to 1 year".into())),
+        Some(d) => Some(add_days(&today(), d).ok_or_else(|| StoreError::Invalid("Bad date".into()))?),
+        None => None,
+    };
+    let mut tx = db.begin().await?;
+    let e = encounters::row(&mut tx, encounter_id).await?;
+    if e.status == "planned" {
+        return Err(StoreError::Conflict("This visit is waiting to pay first".into()));
+    }
+    let mut n = draft_in(&mut tx, &e, user).await?;
+    c.note.apply(&mut n);
+    write_note(&mut tx, &n).await?;
+    let now = now_ms();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "UPDATE clinical_notes SET status = 'final', finalized_by = ?, finalized_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?",
+    ))
+    .bind(user)
+    .bind(now)
+    .bind(hlc)
+    .bind(dev)
+    .bind(&n.id)
+    .execute(&mut *tx.tx)
+    .await?;
+    tx.log("clinical_notes", &n.id, "update", &json!({"status": "final"})).await?;
+    encounters::finish(&mut tx, encounter_id, &Finish { charges: c.charges.clone(), medicines: c.medicines.clone() }, user).await?;
+    if let Some(due) = due {
+        let id = clinicflow_domain::new_id();
+        let (hlc, dev) = (tx.hlc(), tx.device());
+        sqlx::query(&tx.sql(
+            "INSERT INTO follow_ups (id, clinic_id, patient_id, encounter_id, practitioner_id, due_date, reason, status, created_by, created_at, version, updated_at, updated_by_device) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, 1, ?, ?)",
+        ))
+        .bind(&id)
+        .bind(&e.clinic_id)
+        .bind(&e.patient_id)
+        .bind(encounter_id)
+        .bind(&e.practitioner_id)
+        .bind(&due)
+        .bind(&n.assessment)
+        .bind(user)
+        .bind(now)
+        .bind(hlc)
+        .bind(dev)
+        .execute(&mut *tx.tx)
+        .await?;
+        tx.log("follow_ups", &id, "insert", &json!({"encounter_id": encounter_id, "due_date": due})).await?;
+    }
+    tx.commit().await?;
+    consultation(db, encounter_id).await
+}

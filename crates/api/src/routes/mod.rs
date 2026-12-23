@@ -2,6 +2,7 @@ pub(crate) mod admin;
 mod billing;
 pub(crate) mod bookings;
 mod clinic;
+pub(crate) mod clinical;
 mod doctors;
 mod download;
 pub(crate) mod patients;
@@ -40,7 +41,8 @@ pub fn router(state: AppState) -> Router {
         .merge(patients::routes())
         .merge(doctors::routes())
         .merge(bookings::routes())
-        .merge(queue::routes());
+        .merge(queue::routes())
+        .merge(clinical::routes());
 
     let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes()).merge(download::routes());
     if let Some(dir) = &state.ui_dir {

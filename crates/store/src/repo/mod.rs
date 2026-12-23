@@ -4,6 +4,7 @@ pub mod admin;
 pub mod auth;
 pub mod billing;
 pub mod bookings;
+pub mod clinical;
 pub mod demo;
 pub mod doctors;
 pub mod encounters;

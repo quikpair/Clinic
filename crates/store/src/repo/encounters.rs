@@ -103,7 +103,7 @@ fn with_age(mut r: EncounterRow) -> EncounterRow {
     r
 }
 
-async fn row(tx: &mut Tx, id: &str) -> Result<EncounterRow> {
+pub(crate) async fn row(tx: &mut Tx, id: &str) -> Result<EncounterRow> {
     let q = tx.sql(&format!("{ROW} WHERE e.id = ?"));
     Ok(with_age(sqlx::query_as(&q).bind(id).fetch_one(&mut *tx.tx).await?))
 }

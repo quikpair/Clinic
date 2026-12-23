@@ -12,6 +12,8 @@ use serde_json::json;
 pub enum Page {
     Today,
     Queue,
+    Vitals,
+    Consult,
     Bookings,
     Patients,
     Billing,
@@ -26,6 +28,8 @@ impl Page {
         match self {
             Page::Today => "Today",
             Page::Queue => "Queue",
+            Page::Vitals => "Vitals",
+            Page::Consult => "Consult",
             Page::Bookings => "Bookings",
             Page::Patients => "Patients",
             Page::TimeOff => "Time off",
@@ -39,6 +43,8 @@ impl Page {
         match self {
             Page::Today => "today",
             Page::Queue => "queue",
+            Page::Vitals => "activity",
+            Page::Consult => "overview",
             Page::Bookings => "calendar",
             Page::Patients => "patients",
             Page::TimeOff => "calendar",
@@ -58,6 +64,13 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("reception") && s.is(&["receptionist", "nurse", "doctor", "tv_manager"]) {
         v.push(Page::Queue);
+    }
+    if s.has("reception") && s.is(&["nurse"]) {
+        v.push(Page::Vitals);
+    }
+    // The consultation is for doctors (their login linked to a doctor), not for admins as such.
+    if s.has("reception") && (s.user.role == "doctor" || s.user.roles.iter().any(|r| r == "doctor")) {
+        v.push(Page::Consult);
     }
     if s.has("booking") && (s.is(&["receptionist", "booking_operator"]) || s.is_admin()) {
         v.push(Page::Bookings);
@@ -93,6 +106,13 @@ fn role_label(key: &str) -> &'static str {
 #[derive(Clone, Copy)]
 pub struct Ctx {
     pub session: RwSignal<Option<Session>>,
+}
+
+/// Moving between pages from inside one: the page shown, and the visit open on Consult.
+#[derive(Clone, Copy)]
+pub struct Nav {
+    pub page: RwSignal<Page>,
+    pub consult: RwSignal<Option<String>>,
 }
 
 impl Ctx {
@@ -132,6 +152,7 @@ fn Shell(session: Session) -> impl IntoView {
     let allowed = pages_for(&session);
     let first = allowed.first().copied().unwrap_or(Page::Today);
     let page = RwSignal::new(first);
+    provide_context(Nav { page, consult: RwSignal::new(None) });
     let notes = RwSignal::new(Vec::<Notification>::new());
     let unread = RwSignal::new(0usize);
     let bell_open = RwSignal::new(false);
@@ -286,6 +307,8 @@ fn Shell(session: Session) -> impl IntoView {
                 {move || match page.get() {
                     Page::Today => view! { <pages::today::Today/> }.into_any(),
                     Page::Queue => view! { <pages::queue::Queue doctor_view=doctor_view/> }.into_any(),
+                    Page::Vitals => view! { <pages::vitals::Vitals/> }.into_any(),
+                    Page::Consult => view! { <pages::consult::Consult/> }.into_any(),
                     Page::Bookings => view! { <pages::bookings::Bookings/> }.into_any(),
                     Page::Patients => view! { <pages::patients::Patients/> }.into_any(),
                     Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),

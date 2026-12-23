@@ -1219,6 +1219,12 @@ fn table_label(t: &str) -> &'static str {
         "queue_tokens" => "Tokens",
         "pharmacy_orders" | "medication_dispenses" | "sales" => "Pharmacy",
         "whatsapp_conversations" => "WhatsApp chats",
+        "appointments" | "appointment_waitlist" | "booking_requests" => "Bookings",
+        "observations" => "Vitals",
+        "clinical_notes" => "Doctor's notes",
+        "conditions" => "Diagnoses",
+        "allergies" => "Allergies",
+        "follow_ups" => "Follow-ups",
         _ => "History",
     }
 }

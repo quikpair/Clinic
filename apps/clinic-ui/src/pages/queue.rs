@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Token {
     pub id: String,
+    #[serde(default)]
+    pub encounter_id: Option<String>,
     pub token_no: String,
     pub status: String,
     pub priority: String,
@@ -192,6 +194,25 @@ fn Column(q: DoctorQueue, can_call: bool, doctor_view: bool, run: Callback<(Stri
     let called = now.as_ref().is_some_and(|t| t.status != "in_consultation");
     let now_id = StoredValue::new(now.as_ref().map(|t| t.id.clone()).unwrap_or_default());
     let token_action = move |what: &'static str| run.run((format!("/queue/tokens/{}/{what}", now_id.get_value()), json!({})));
+    // Start consultation: the patient goes in, and the doctor's Consult page opens on them.
+    let now_visit = StoredValue::new(now.as_ref().and_then(|t| t.encounter_id.clone()));
+    let start = move |_| {
+        let nav = use_context::<crate::app::Nav>();
+        spawn_local(async move {
+            if api::post::<Value>(&format!("/queue/tokens/{}/start", now_id.get_value()), json!({})).await.is_ok()
+                && let (Some(nav), Some(visit)) = (nav, now_visit.get_value())
+            {
+                // Switch pages after this task ends: the switch removes this page and its tasks.
+                set_timeout(
+                    move || {
+                        nav.consult.set(Some(visit));
+                        nav.page.set(crate::app::Page::Consult);
+                    },
+                    std::time::Duration::ZERO,
+                );
+            }
+        });
+    };
     let waiting = q.waiting.clone();
     let n_waiting = waiting.len();
     view! {
@@ -236,7 +257,7 @@ fn Column(q: DoctorQueue, can_call: bool, doctor_view: bool, run: Callback<(Stri
                         <button class="btn primary" disabled=n_waiting == 0 on:click=move |_| run.run((format!("/queue/{}/call-next", qid.get_value()), json!({}))) >"Call next"</button>
                     })}
                     {called.then(|| view! {
-                        {doctor_view.then(|| view! { <button class="btn primary" on:click=move |_| token_action("start")>"Start consultation"</button> })}
+                        {doctor_view.then(|| view! { <button class="btn primary" on:click=start>"Start consultation"</button> })}
                         <button class="btn" on:click=move |_| token_action("recall")>"Recall"</button>
                         <button class="btn" on:click=move |_| token_action("not-here")>"Not here"</button>
                     })}

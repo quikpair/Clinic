@@ -1,5 +1,6 @@
 pub mod billing;
 pub mod bookings;
+pub mod consult;
 pub mod devices;
 pub mod doctors;
 pub mod login;
@@ -10,6 +11,7 @@ pub mod settings;
 pub mod setup;
 pub mod sync;
 pub mod today;
+pub mod vitals;
 pub mod whatsapp;
 
 /// Payment method chips shared by the two counters.

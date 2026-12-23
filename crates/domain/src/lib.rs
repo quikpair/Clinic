@@ -12,6 +12,7 @@ pub mod money;
 pub mod numbering;
 pub mod pharmacy;
 pub mod roles;
+pub mod vitals;
 pub mod whatsapp;
 
 pub use ids::new_id;
