@@ -9,7 +9,14 @@ use clinicflow_server::{Options, run};
 use std::path::PathBuf;
 
 fn args() -> Options {
-    let mut a = Options { listen: std::env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:7420".into()), data: PathBuf::from("data"), ui: None, demo: false };
+    let mut a = Options {
+        listen: std::env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:7420".into()),
+        data: PathBuf::from("data"),
+        ui: None,
+        demo: false,
+        databases: None,
+        first_run_setup: false,
+    };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         match x.as_str() {

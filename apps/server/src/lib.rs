@@ -19,6 +19,19 @@ pub struct Options {
     pub ui: Option<PathBuf>,
     /// Create and fill the demo clinic.
     pub demo: bool,
+    /// Databases given by the caller (the desktop app's own PostgreSQL); otherwise from the environment.
+    pub databases: Option<Databases>,
+    /// Offer "Set up this clinic" while no company exists (desktop app).
+    pub first_run_setup: bool,
+}
+
+/// Where the server keeps its data when the caller decides (desktop app, D-10).
+#[derive(Clone, Debug)]
+pub struct Databases {
+    /// The control database (companies, where their data lives).
+    pub control: String,
+    /// A PostgreSQL server where each company's own database is created.
+    pub server: String,
 }
 
 /// The sealing key: from `CLINICFLOW_SEAL_KEY`, or kept in the data folder for a hub / demo.
@@ -55,11 +68,15 @@ fn device_id(data: &std::path::Path) -> String {
 pub async fn run(a: Options) -> std::io::Result<()> {
     std::fs::create_dir_all(&a.data).expect("create data folder");
     let device = device_id(&a.data);
-    let control_url = std::env::var("CONTROL_DATABASE_URL").unwrap_or_else(|_| format!("sqlite://{}/control.db", a.data.display()));
+    let env = |k: &str| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
+    let control_url = match &a.databases {
+        Some(d) => d.control.clone(),
+        None => env("CONTROL_DATABASE_URL").unwrap_or_else(|| format!("sqlite://{}/control.db", a.data.display())),
+    };
     let control = Db::connect(&control_url, &device).await.expect("connect control database");
     control.migrate_control().await.expect("migrate control database");
-    let env = |k: &str| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
-    let places = clinicflow_store::Places { shared: env("SHARED_DATABASE_URL"), server: env("TENANT_DATABASE_SERVER") };
+    let tenant_server = a.databases.as_ref().map(|d| d.server.clone()).or_else(|| env("TENANT_DATABASE_SERVER"));
+    let places = clinicflow_store::Places { shared: env("SHARED_DATABASE_URL"), server: tenant_server.clone() };
     let tenants = Tenants::new(control.clone(), sealer(&a.data)).with_places(places);
 
     // The first super admin, only from the environment: there is no default password (doc 18).
@@ -78,7 +95,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
                 .create(
                     "demo",
                     "Al Shifa Clinic (demo)",
-                    &match std::env::var("TENANT_DATABASE_SERVER").ok().filter(|s| !s.is_empty()) {
+                    &match tenant_server.clone() {
                         Some(server) => clinicflow_store::tenants::create_postgres_database(&server, "clinicflow_t_demo").await.expect("create demo database"),
                         None => format!("sqlite://{}/tenant-demo.db", a.data.display()),
                     },
@@ -117,7 +134,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
     });
 
     let max_discount_pct = std::env::var("MAX_DISCOUNT_PCT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
-    let app = router(AppState { tenants, whatsapp, max_discount_pct, ui_dir: a.ui });
+    let app = router(AppState { tenants, whatsapp, max_discount_pct, ui_dir: a.ui, first_run_setup: a.first_run_setup });
     let listener = tokio::net::TcpListener::bind(&a.listen).await?;
     tracing::info!("ClinicFlow listening on http://{}", a.listen);
     axum::serve(listener, app)

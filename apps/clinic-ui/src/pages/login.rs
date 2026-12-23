@@ -6,8 +6,37 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
 
+/// Sign in; on a desktop app that has no clinic yet, "Set up this clinic" instead. The desktop app starts its own
+/// database first (a few seconds the very first time), so wait for the server before choosing.
 #[component]
 pub fn Login() -> impl IntoView {
+    // None: still waiting for the server.
+    let setup = RwSignal::new(None::<bool>);
+    spawn_local(async move {
+        for attempt in 0..180 {
+            match api::get::<serde_json::Value>("/setup").await {
+                Ok(v) => {
+                    setup.set(Some(v["needed"].as_bool().unwrap_or(false)));
+                    return;
+                }
+                // A cloud or hub server that answers with an error still means "sign in".
+                Err(e) if !e.starts_with("Cannot reach") || attempt == 179 => {
+                    setup.set(Some(false));
+                    return;
+                }
+                Err(_) => crate::util::sleep_ms(1000).await,
+            }
+        }
+    });
+    move || match setup.get() {
+        None => view! { <div class="signin"><div class="signin-form"><p class="muted" role="status">"Starting ClinicFlow…"</p></div></div> }.into_any(),
+        Some(true) => view! { <super::setup::Setup/> }.into_any(),
+        Some(false) => view! { <SignIn/> }.into_any(),
+    }
+}
+
+#[component]
+fn SignIn() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let clinic = RwSignal::new(String::new());
     let email = RwSignal::new(String::new());
