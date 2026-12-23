@@ -113,6 +113,20 @@ struct Consultation {
     follow_up: Option<FollowUp>,
     #[serde(default)]
     lab: Vec<LabSeen>,
+    #[serde(default)]
+    scans: Vec<ScanSeen>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct ScanSeen {
+    day: String,
+    scan: String,
+    status: String,
+    #[serde(default)]
+    starts_at: Option<i64>,
+    #[serde(default)]
+    impression: Option<String>,
+    urgent: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -325,6 +339,7 @@ fn Side(c: Consultation, reload: Callback<()>) -> impl IntoView {
     let others: Vec<Obs> = c.vitals.iter().filter(|o| !o.code.starts_with("bp_")).cloned().collect();
     let can_add_vitals = c.encounter.status != "finished";
     let lab = c.lab.clone();
+    let scans = c.scans.clone();
     let title = format!("Vitals — {}", c.encounter.patient_name);
     view! {
         <aside class="consult-side" aria-label="Patient summary">
@@ -432,6 +447,28 @@ fn Side(c: Consultation, reload: Callback<()>) -> impl IntoView {
                     }.into_any()
                 }}
             </section>
+            {(!scans.is_empty()).then(|| view! {
+                <section>
+                    <h3>"Scans"</h3>
+                    <ul class="plain small">
+                        {scans.into_iter().map(|x| {
+                            let state = match (x.status.as_str(), x.starts_at) {
+                                ("reported", _) => "Report signed".to_string(),
+                                ("booked", Some(t)) => format!("Booked {}", crate::util::clock(t)),
+                                ("to_book", _) => "To book".to_string(),
+                                ("done", _) => "Report due".to_string(),
+                                _ => "Scanning".to_string(),
+                            };
+                            view! {
+                                <li>
+                                    <strong>{crate::pages::bookings::day_text(&x.day)}</strong>{format!(" · {} · {state}", x.scan)}
+                                    {x.impression.clone().map(|imp| view! { <div class:hi=x.urgent>{imp}</div> })}
+                                </li>
+                            }
+                        }).collect_view()}
+                    </ul>
+                </section>
+            })}
         </aside>
     }
 }
@@ -484,6 +521,17 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
     let lab_catalog = RwSignal::new(Vec::<crate::pages::lab::CatalogTest>::new());
     let lab_chosen = RwSignal::new(Vec::<crate::pages::lab::CatalogTest>::new());
     let lab_urgent = RwSignal::new(false);
+    let has_scans = expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("radiology")));
+    let scan_catalog = RwSignal::new(Vec::<crate::pages::lab::CatalogTest>::new());
+    let scans_chosen = RwSignal::new(Vec::<crate::pages::lab::CatalogTest>::new());
+    let scans_urgent = RwSignal::new(false);
+    if has_scans {
+        spawn_local(async move {
+            if let Ok(r) = api::get::<crate::api::Data<Vec<crate::pages::lab::CatalogTest>>>("/radiology/catalog").await {
+                scan_catalog.set(r.data);
+            }
+        });
+    }
     if has_lab {
         spawn_local(async move {
             if let Ok(r) = api::get::<crate::api::Data<Vec<crate::pages::lab::CatalogTest>>>("/lab/catalog").await {
@@ -555,7 +603,8 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
         let medicines: Vec<Value> = meds.get_untracked().iter().filter(|m| !m.name.get_untracked().trim().is_empty()).map(Med::json).collect();
         let days = follow.get_untracked();
         let body = json!({"note": note_json(), "medicines": medicines, "follow_up_days": (days > 0).then_some(days), "allergy_ok": allergy_ok,
-            "lab_tests": lab_chosen.get_untracked().iter().map(|t| t.id.clone()).collect::<Vec<_>>(), "lab_urgent": lab_urgent.get_untracked()});
+            "lab_tests": lab_chosen.get_untracked().iter().map(|t| t.id.clone()).collect::<Vec<_>>(), "lab_urgent": lab_urgent.get_untracked(),
+            "scans": scans_chosen.get_untracked().iter().map(|t| t.id.clone()).collect::<Vec<_>>(), "scans_urgent": scans_urgent.get_untracked()});
         spawn_local(async move {
             match api::post::<Value>(&format!("/consultations/{}/complete", eid.get_value()), body).await {
                 Ok(_) => {
@@ -619,6 +668,15 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                     <crate::pages::lab::TestPicker catalog=lab_catalog chosen=lab_chosen/>
                     <Show when=move || !lab_chosen.with(Vec::is_empty)>
                         <label class="check"><input type="checkbox" prop:checked=move || lab_urgent.get() on:change=move |ev| lab_urgent.set(event_target_checked(&ev))/>"Urgent"</label>
+                    </Show>
+                </fieldset>
+            })}
+            {has_scans.then(|| view! {
+                <fieldset class="field">
+                    <legend class="label">"Scans"</legend>
+                    <crate::pages::lab::TestPicker catalog=scan_catalog chosen=scans_chosen placeholder="Add a scan, e.g. X-ray chest" label="Add a scan"/>
+                    <Show when=move || !scans_chosen.with(Vec::is_empty)>
+                        <label class="check"><input type="checkbox" prop:checked=move || scans_urgent.get() on:change=move |ev| scans_urgent.set(event_target_checked(&ev))/>"Urgent"</label>
                     </Show>
                 </fieldset>
             })}

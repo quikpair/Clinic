@@ -99,14 +99,19 @@ pub async fn run(a: Options) -> std::io::Result<()> {
                         Some(server) => clinicflow_store::tenants::create_postgres_database(&server, "clinicflow_t_demo").await.expect("create demo database"),
                         None => format!("sqlite://{}/tenant-demo.db", a.data.display()),
                     },
-                    "booking,reception,billing,pharmacy,laboratory,whatsapp",
+                    "booking,reception,billing,pharmacy,laboratory,radiology,whatsapp",
                     2,
                 )
                 .await
                 .expect("create demo tenant"),
         };
         // Demo clinics made before a module existed get it (laboratory came in port step 6).
-        let t = if t.has_module("laboratory") { t } else { tenants.add_module(&t, "laboratory").await.expect("add lab to demo") };
+        let mut t = t;
+        for m in ["laboratory", "radiology"] {
+            if !t.has_module(m) {
+                t = tenants.add_module(&t, m).await.expect("add a module to the demo");
+            }
+        }
         let db = tenants.db(&t).await.expect("open demo database");
         demo::top_up(&db).await.expect("top up demo");
         if demo::seed(&db).await.expect("seed demo") {

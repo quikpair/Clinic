@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------- small write helpers
 
-enum V<'a> {
+pub(crate) enum V<'a> {
     T(Option<&'a str>),
     N(Option<i64>),
 }
@@ -34,7 +34,7 @@ fn v_json(cols: &[(&str, V)]) -> Value {
     Value::Object(m)
 }
 
-async fn insert(tx: &mut Tx, table: &str, id: &str, cols: &[(&str, V<'_>)]) -> Result<()> {
+pub(crate) async fn insert(tx: &mut Tx, table: &str, id: &str, cols: &[(&str, V<'_>)]) -> Result<()> {
     let names: Vec<&str> = cols.iter().map(|(k, _)| *k).collect();
     let marks = vec!["?"; cols.len() + 4].join(", ");
     let q = tx.sql(&format!("INSERT INTO {table} (id, {}, version, updated_at, updated_by_device) VALUES ({marks})", names.join(", ")));
@@ -50,7 +50,7 @@ async fn insert(tx: &mut Tx, table: &str, id: &str, cols: &[(&str, V<'_>)]) -> R
     tx.log(table, id, "insert", &v_json(cols)).await
 }
 
-async fn update(tx: &mut Tx, table: &str, id: &str, cols: &[(&str, V<'_>)]) -> Result<()> {
+pub(crate) async fn update(tx: &mut Tx, table: &str, id: &str, cols: &[(&str, V<'_>)]) -> Result<()> {
     let sets: Vec<String> = cols.iter().map(|(k, _)| format!("{k} = ?")).collect();
     let q = tx.sql(&format!("UPDATE {table} SET {}, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?", sets.join(", ")));
     let (hlc, dev) = (tx.hlc(), tx.device());
@@ -70,7 +70,7 @@ fn new_id() -> String {
 }
 
 /// Midnight (India time) of today, in ms.
-fn day_start_ms() -> i64 {
+pub(crate) fn day_start_ms() -> i64 {
     let now = now_ms();
     now - ((now / 1000 + 19_800).rem_euclid(86_400)) * 1000 - now % 1000
 }
@@ -586,14 +586,11 @@ async fn orderable(tx: &mut Tx, ids: &[String]) -> Result<Vec<Test>> {
     Ok(out)
 }
 
-/// Walk-in or outside referral at the lab desk: the order and its bill (paid now or left due).
-pub async fn register(tx: &mut Tx, n: &NewOrder, user_id: &str, clinic_id: &str, is_admin: bool, max_discount_pct: i64) -> Result<Registered> {
-    let tests = orderable(tx, &n.tests).await?;
-    let trimmed = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    let mut referring_id = n.referring_doctor_id.clone();
-    let referring_name = trimmed(&n.referring_doctor_name);
+/// The outside doctor picked from the list, or typed (added to the list): id and name.
+pub(crate) async fn referrer(tx: &mut Tx, id: Option<String>, typed: Option<String>) -> Result<(Option<String>, Option<String>)> {
+    let mut referring_id = id;
     if referring_id.is_none()
-        && let Some(name) = &referring_name
+        && let Some(name) = &typed
     {
         let id = new_id();
         insert(
@@ -618,6 +615,14 @@ pub async fn register(tx: &mut Tx, n: &NewOrder, user_id: &str, clinic_id: &str,
         Some(id) => sqlx::query_scalar::<_, String>(&tx.sql("SELECT name FROM referring_doctors WHERE id = ?")).bind(id).fetch_optional(&mut *tx.tx).await?,
         None => None,
     };
+    Ok((referring_id, name))
+}
+
+/// Walk-in or outside referral at the lab desk: the order and its bill (paid now or left due).
+pub async fn register(tx: &mut Tx, n: &NewOrder, user_id: &str, clinic_id: &str, is_admin: bool, max_discount_pct: i64) -> Result<Registered> {
+    let tests = orderable(tx, &n.tests).await?;
+    let trimmed = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let (referring_id, name) = referrer(tx, n.referring_doctor_id.clone(), trimmed(&n.referring_doctor_name)).await?;
     let notes = trimmed(&n.clinical_notes);
     let (order_id, order_no) = new_order(
         tx,

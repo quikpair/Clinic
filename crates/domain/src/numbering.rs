@@ -68,6 +68,9 @@ pub const APPOINTMENT: Series = Series { key: "appointment", template: "APT-{SEQ
 pub const LAB_ORDER: Series = Series { key: "lab_order", template: "{CLINIC}/LAB/{YY}{MM}{DD}/{SEQ:3}", per_clinic: true, reset: Reset::Daily };
 /// Also the barcode on the sample tube.
 pub const ACCESSION: Series = Series { key: "accession", template: "{CLINIC}{YY}{MM}{DD}{SEQ:4}", per_clinic: true, reset: Reset::Daily };
+pub const SCAN_ORDER: Series = Series { key: "scan_order", template: "{CLINIC}/RAD/{YY}{MM}{DD}/{SEQ:3}", per_clinic: true, reset: Reset::Daily };
+/// One scan: on the slip's barcode and the DICOM accession number (at most 16 characters).
+pub const SCAN_EXAM: Series = Series { key: "scan_exam", template: "{CLINIC}R{YY}{MM}{DD}{SEQ:3}", per_clinic: true, reset: Reset::Daily };
 pub const SALE: Series = Series { key: "sale", template: "{CLINIC}/S/{YY}{MM}{DD}/{SEQ:4}", per_clinic: true, reset: Reset::Daily };
 
 /// Fill a template. `day` is `YYYY-MM-DD` in the clinic's time zone.

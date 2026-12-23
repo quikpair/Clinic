@@ -577,6 +577,9 @@ ul.plain{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .picks:empty{display:none}
 .picks{margin-top:6px;border:1px solid var(--line);border-radius:var(--r-s)}
 .only-phone{display:none}
+.pre{white-space:pre-line}
+.scan-report{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-s);background:var(--zebra);margin-bottom:10px}
+.slots{flex-wrap:wrap}
 @container app (max-width:1099px){
   .lab-split{grid-template-columns:280px minmax(0,1fr)}
   .lab-res .input{width:90px}

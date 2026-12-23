@@ -8,6 +8,7 @@ pub mod login;
 pub mod patients;
 pub mod pharmacy;
 pub mod queue;
+pub mod scans;
 pub mod settings;
 pub mod setup;
 pub mod sync;

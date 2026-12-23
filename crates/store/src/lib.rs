@@ -13,7 +13,7 @@ pub mod sync;
 pub mod tenants;
 pub mod testing;
 
-pub use db::{Backend, Db, Tx, now_ms, today, valid_schema};
+pub use db::{Backend, Db, Tx, day_of, now_ms, today, valid_schema};
 pub use seal::Sealer;
 pub use tenants::{Places, Tenant, Tenants};
 

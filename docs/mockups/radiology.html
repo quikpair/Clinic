@@ -1,0 +1,132 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClinicFlow radiology — mock-up</title><style>
+:root{--ink:#1B2430;--muted:#5D6B74;--line:#DCE2E0;--paper:#fff;--bg:#F4F6F5;--blue:#1767A8;--blue-soft:#E4EEF7;--ok:#246546;--ok-soft:#E2F1E8;--warn:#8A5A00;--warn-soft:#FCF1DA;--bad:#A83A2C;--chrome:#E8ECEA}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;color:var(--ink);background:#D9DFDC}
+.intro{max-width:1180px;margin:24px auto 8px;padding:0 16px}.intro h1{margin:0 0 4px;font-size:22px}.intro p{margin:0;color:var(--muted);max-width:75ch}
+.screen-name{max-width:1180px;margin:28px auto 8px;padding:0 16px;font-weight:700;font-size:16px}
+.screen-name small{font-weight:400;color:var(--muted)}
+.frame{max-width:1180px;margin:0 auto;border-radius:12px;overflow:hidden;box-shadow:0 2px 10px rgba(27,36,48,.18);background:var(--bg);display:grid;grid-template-columns:76px 210px 1fr;min-height:560px;position:relative}
+.rail{background:var(--ink);color:#AFC0C8;display:flex;flex-direction:column;align-items:center;gap:16px;padding:14px 0;font-size:11px}
+.rail .logo{width:40px;height:40px;border-radius:10px;background:#fff}
+.rail span{display:block;text-align:center;padding:6px 4px;border-radius:8px;width:62px}.rail .on{background:#2B3744;color:#fff;box-shadow:inset 3px 0 0 #E3A21A}
+.side{background:var(--paper);border-right:1px solid var(--line);padding:16px 10px}
+.side h2{font-size:13px;color:var(--muted);margin:2px 8px 10px;font-weight:700}
+.side a{display:block;padding:9px 10px;border-radius:8px;color:var(--ink);text-decoration:none}.side a.on{background:var(--blue-soft);color:var(--blue);font-weight:700}
+.main{display:flex;flex-direction:column;min-width:0}
+.top{background:var(--paper);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.top h3{margin:0;font-size:19px}.top p{margin:0;color:var(--muted)}
+.content{padding:18px 20px;display:grid;gap:14px;align-content:start}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.sec{padding:14px 16px;border-bottom:1px solid var(--line)}.sec:last-child{border-bottom:0}
+.sec-title{font-weight:700;margin-bottom:8px}
+.btn{border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:8px 14px;font:inherit;font-weight:700;color:var(--ink)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.danger{color:var(--bad);border-color:#E6C3BD}
+.toolbar{display:flex;gap:10px}.toolbar .search{flex:1;border:1px solid #C9D2CF;border-radius:8px;padding:8px 12px;color:var(--muted);background:#fff}
+.li{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid var(--line)}.li:first-child{border-top:0}
+.li .grow{flex:1;min-width:0}.sub{color:var(--muted);font-size:13px}
+.av{width:34px;height:34px;border-radius:50%;background:var(--chrome);display:grid;place-items:center;font-weight:700;font-size:12px}
+.badge{border-radius:99px;padding:2px 9px;font-weight:700;font-size:12px;white-space:nowrap;background:var(--chrome)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}.badge.info{background:var(--blue-soft);color:#134F80}.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.form2{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.f label{display:block;font-weight:700;margin-bottom:4px;font-size:13px}.f .in{border:1px solid #C9D2CF;border-radius:7px;padding:8px 10px;background:#fff;min-height:36px}.f .hint{color:var(--muted);font-size:12px;margin-top:3px}
+.f.wide{grid-column:1/-1}
+.radio{border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin-top:6px}.radio.on{border-color:var(--blue);background:var(--blue-soft)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:430px;background:var(--paper);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(27,36,48,.16);display:flex;flex-direction:column}
+.sheet .head{padding:16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}.sheet .head b{font-size:17px}
+.sheet .body{padding:16px;display:grid;gap:12px;overflow:auto;flex:1;align-content:start}.sheet .foot{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.dim::after{content:"";position:absolute;inset:0 430px 0 0;background:rgba(27,36,48,.25)}
+.rolerow{display:grid;grid-template-columns:1fr 1fr 28px;gap:8px;align-items:center}
+.perm{display:flex;gap:8px;align-items:flex-start;padding:5px 0}.perm .box{width:16px;height:16px;border:1.5px solid #8A979E;border-radius:4px;margin-top:2px;flex:none}.perm .box.on{background:var(--blue);border-color:var(--blue)}.perm.off{color:#9AA6AC}
+.meter{height:8px;border-radius:9px;background:var(--chrome);overflow:hidden;margin-top:6px}.meter i{display:block;height:100%;background:var(--blue)}.meter i.warn{background:#D99A1E}
+.mods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.mod{border:1px solid var(--line);border-radius:8px;padding:9px 12px;display:flex;justify-content:space-between}
+.phone{width:375px;margin:0 auto;border-radius:28px;border:10px solid var(--ink);background:var(--bg);overflow:hidden;min-height:640px;display:flex;flex-direction:column}
+.phone .top{padding:12px 14px}.phone .content{padding:12px}
+.tabsb{margin-top:auto;background:var(--paper);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:8px 0;font-size:11px;color:var(--muted)}.tabsb .on{color:var(--blue);font-weight:700}
+.notes{max-width:1180px;margin:10px auto 0;padding:0 16px;color:var(--muted);font-size:13px}
+.notes li{margin:3px 0}
+.pair{display:grid;grid-template-columns:375px 1fr;gap:28px;max-width:1180px;margin:0 auto;padding:0 16px;align-items:start}
+.frame{min-width:1100px}.scroller{max-width:1180px;margin:0 auto;overflow-x:auto}
+@media (max-width:1200px){.scroller{zoom:.72}}
+@media (max-width:860px){.scroller{zoom:.5}.pair{grid-template-columns:1fr}}
+
+.chips{display:flex;gap:6px}.chip{border:1px solid #C9D2CF;border-radius:99px;padding:5px 13px;font-weight:700;font-size:13px;background:#fff}.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.bigsearch{border:2px solid var(--blue);border-radius:9px;padding:10px 12px;font-size:17px;background:#fff;display:flex;justify-content:space-between}
+.mrn{font-family:"Atkinson Hyperlegible Mono",ui-monospace,monospace;font-size:12.5px;color:var(--muted)}
+.ptabs{display:flex;gap:4px;border-bottom:1px solid var(--line);padding:0 16px;background:var(--paper)}.ptabs span{padding:10px 12px;color:var(--muted);font-weight:700;border-bottom:3px solid transparent}.ptabs .on{color:var(--ink);border-color:var(--blue)}
+.why{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}.why span{font-size:11.5px;border-radius:99px;padding:1px 8px;background:var(--blue-soft);color:#134F80;font-weight:700}.why span.diff{background:var(--warn-soft);color:var(--warn)}
+.match{border:1px solid var(--line);border-radius:9px;padding:10px 12px;display:flex;gap:10px;align-items:center}
+.drop{border:2px dashed #B9C5C1;border-radius:10px;padding:22px;text-align:center;color:var(--muted)}
+.cmp{display:grid;grid-template-columns:120px 1fr 1fr;gap:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;font-size:13px}.cmp>div{padding:8px 10px;border-top:1px solid var(--line)}.cmp>div:nth-child(-n+3){border-top:0;font-weight:700;background:var(--chrome)}.cmp .pick{background:var(--blue-soft);font-weight:700}
+.week{display:grid;grid-template-columns:70px 1fr;gap:0;border:1px solid var(--line);border-radius:9px;overflow:hidden}.week>div{padding:9px 12px;border-top:1px solid var(--line)}.week>div:nth-child(-n+2){border-top:0}.week .d{font-weight:700;background:var(--chrome)}
+.sess{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:4px 10px;margin:2px 6px 2px 0;background:#fff;font-size:13px}.sess.tok{border-color:#E8C77A;background:var(--warn-soft)}
+.fee{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr 1fr auto;gap:0;font-size:13px}.fee>div{padding:10px 12px;border-top:1px solid var(--line)}.fee .h{font-weight:700;color:var(--muted);border-top:0}
+.two{display:grid;grid-template-columns:300px 1fr;gap:14px}.side{border-right:1px solid #DCE2E0;padding-right:14px}
+.vit{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.vit div{border:1px solid #DCE2E0;border-radius:8px;padding:6px 8px}.vit b{display:block;font-size:18px}
+.hi{color:#9B2C1C}.tag{display:inline-block;border:1px solid #DCE2E0;border-radius:999px;padding:2px 10px;margin:2px;font-size:13px}
+textarea{width:100%;min-height:54px;border:1px solid #DCE2E0;border-radius:8px;padding:6px;font:inherit}
+.stages{display:flex;gap:6px;flex-wrap:wrap}.stage{border:1px solid #C9D2CF;border-radius:99px;padding:5px 12px;font-weight:700;font-size:13px;background:#fff}.stage.on{background:var(--ink);border-color:var(--ink);color:#fff}.stage b{margin-left:6px;opacity:.75}
+.split{display:grid;grid-template-columns:360px 1fr;gap:14px;align-items:start}
+.acc{font-family:"Atkinson Hyperlegible Mono",ui-monospace,monospace;font-size:12.5px}
+.res{width:100%;border-collapse:collapse;font-size:13.5px}.res th{text-align:left;color:var(--muted);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--line)}.res td{padding:7px 8px;border-bottom:1px solid var(--line)}
+.res .in{border:1px solid #C9D2CF;border-radius:6px;padding:5px 8px;background:#fff;width:90px;display:inline-block}
+.res .sect td{background:var(--chrome);font-weight:700;font-size:12.5px}
+.flag{font-weight:700;border-radius:6px;padding:1px 7px;font-size:12px}.flag.h{background:#F7E3DF;color:var(--bad)}.flag.hh{background:var(--bad);color:#fff}.flag.n{color:var(--muted)}
+.steps{display:flex;gap:0;font-size:12.5px;font-weight:700}.steps span{padding:5px 10px;border:1px solid var(--line);margin-left:-1px;color:var(--muted);background:#fff}.steps span.done{color:var(--ok);background:var(--ok-soft)}.steps span.now{color:#fff;background:var(--blue);border-color:var(--blue)}
+</style></head><body>
+<style>.slots{display:flex;gap:6px;flex-wrap:wrap}.slot{border:1px solid #C9D2CF;border-radius:7px;padding:5px 10px;font-weight:700;font-size:13px;background:#fff}.slot.on{background:var(--blue);border-color:var(--blue);color:#fff}.slot.off{color:#AAB4B8;background:var(--chrome);text-decoration:line-through}
+.day{display:grid;grid-template-columns:60px 1fr 1fr;border:1px solid var(--line);border-radius:9px;overflow:hidden;font-size:13px}.day>div{padding:7px 10px;border-top:1px solid var(--line);min-height:34px}.day>div:nth-child(-n+3){border-top:0;font-weight:700;background:var(--chrome)}.day .t{color:var(--muted)}.day .b{background:var(--blue-soft);border-left:3px solid var(--blue);font-weight:700}.day .p{background:var(--ok-soft);border-left:3px solid var(--ok)}
+.rep{border:1px solid #C9D2CF;border-radius:8px;padding:10px 12px;background:#fff;white-space:pre-line;min-height:150px;font-size:13.5px}</style>
+<div class="intro"><h1>Radiology</h1><p>Same flow as today's scan centre: order → book a room and time → scan → report → sign. Doctor orders arrive by themselves under "To book"; the scan desk also registers walk-ins and outside referrals. One screen: the work queue on the left, the open scan on the right.</p></div>
+
+<div class="screen-name">1 · Scan desk <small>— book a room and time, print the slip, start and finish the scan</small></div>
+<div class="scroller"><div class="frame" style="grid-template-columns:76px 1fr">
+<div class="rail"><div class="logo"></div><span class="on">Scans</span></div>
+<div class="main"><div class="top"><div><h3>Scans</h3><p>Al Shifa Clinic · Wednesday, 23 December</p></div></div>
+<div class="content">
+<div class="toolbar"><div class="search">Scan a slip barcode, or search scan no., MRN, name, phone</div><button class="btn primary">+ New scan</button></div>
+<div class="stages"><span class="stage on">To book<b>2</b></span><span class="stage">Today<b>6</b></span><span class="stage">Upcoming<b>4</b></span><span class="stage">Scanning<b>1</b></span><span class="stage">To report<b>3</b></span><span class="stage">Reported<b>12</b></span></div>
+<div class="split">
+<div class="panel">
+<div class="li" style="background:var(--blue-soft);box-shadow:inset 3px 0 0 var(--blue)"><div class="grow"><b>Mary Thomas · 46 y F</b><div class="acc">PMN/RAD/261223/004</div><div class="sub">Ultrasound whole abdomen · Dr. Anu Mathew</div></div><span class="badge warn">Urgent</span></div>
+<div class="li"><div class="grow"><b>Rahim K · 61 y M</b><div class="acc">PMN/RAD/261223/005</div><div class="sub">X-ray chest PA view · Sent by Dr. Menon</div></div><span class="sub">11:20</span></div>
+</div>
+<div class="panel">
+<div class="sec"><div style="display:flex;justify-content:space-between;gap:12px"><div><b style="font-size:17px">Mary Thomas · 46 y F</b><div class="sub">ASC-000231 · PMN/RAD/261223/004 · Dr. Anu Mathew · On the visit bill ₹1,200</div><div style="margin-top:4px">Pain right upper abdomen for 3 days</div></div><div class="steps"><span class="now">Book</span><span>Scan</span><span>Report</span><span>Signed</span></div></div></div>
+<div class="sec"><div class="sec-title">Ultrasound whole abdomen <span class="sub">· 20 min · USG room</span></div>
+<div class="sub" style="margin-bottom:8px">Preparation (printed on the slip): Fast for 6 hours. Drink 4–5 glasses of water one hour before and do not pass urine until the scan is done.</div>
+<div class="form2"><div class="f"><label>Room</label><div class="in">USG room</div></div><div class="f"><label>Day</label><div class="in">Today, Wed 23 Dec</div></div></div>
+<div class="f" style="margin-top:10px"><label>Free times</label><div class="slots"><span class="slot off">10:00</span><span class="slot off">10:20</span><span class="slot">10:40</span><span class="slot on">11:00</span><span class="slot">11:20</span><span class="slot">11:40</span><span class="slot off">12:00</span><span class="slot">12:20</span><span class="slot">14:00</span><span class="slot">14:20</span></div></div></div>
+<div class="sec" style="display:flex;justify-content:space-between"><button class="btn">Start now (walk-in)</button><div class="toolbar"><button class="btn danger">Cancel scan</button><button class="btn primary">Book 11:00 & print slip</button></div></div>
+</div></div>
+</div></div></div></div>
+<ul class="notes"><li>Stages: To book (doctor orders and walk-ins without a time) · Today (booked today, late ones first) · Upcoming · Scanning (started) · To report (finished, report not signed) · Reported (last 7 days).</li><li>Booked: the slip (80 mm: time, room, preparation, barcode with the scan number) prints; the buttons become Start scan → Scan done.</li><li>Two scans cannot share a room and time: the taken times are crossed out and a clash is refused.</li><li>Scan numbers {CLINIC}R{YYMMDD}{SEQ:3} on the slip; order numbers {CLINIC}/RAD/{YYMMDD}/{SEQ:3}.</li></ul>
+
+<div class="screen-name">2 · Write and sign the report <small>— the radiologist, after "Scan done"</small></div>
+<div class="scroller"><div class="frame" style="grid-template-columns:76px 1fr">
+<div class="rail"><div class="logo"></div><span class="on">Scans</span></div>
+<div class="main"><div class="top"><div><h3>Scans</h3><p>To report · 3</p></div></div>
+<div class="content"><div class="split">
+<div class="panel"><div class="li" style="background:var(--blue-soft);box-shadow:inset 3px 0 0 var(--blue)"><div class="grow"><b>Mary Thomas · 46 y F</b><div class="acc">PMNR261223004</div><div class="sub">Ultrasound whole abdomen · done 11:24</div></div><span class="badge warn">Urgent</span></div><div class="li"><div class="grow"><b>Joseph V · 52 y M</b><div class="acc">PMNR261223002</div><div class="sub">X-ray lumbosacral spine · done 10:15</div></div></div></div>
+<div class="panel">
+<div class="sec"><div style="display:flex;justify-content:space-between"><div><b style="font-size:17px">Mary Thomas · 46 y F</b><div class="sub">Ultrasound whole abdomen · scanned 11:04–11:24 by Bindu · Pain right upper abdomen for 3 days</div></div><div class="steps"><span class="done">Book</span><span class="done">Scan</span><span class="now">Report</span><span>Signed</span></div></div></div>
+<div class="sec"><div class="f"><label>Findings <span class="sub">(starts from the scan's template; saves itself)</span></label><div class="rep">Liver: normal in size and echotexture. No focal lesion.
+Gallbladder: well distended. <b>Multiple calculi, largest 11 mm. Wall thickness 4 mm.</b>
+CBD: normal calibre.
+Pancreas: normal in size and echotexture.
+Spleen: normal in size and echotexture.
+Kidneys: both normal. No calculus or hydronephrosis.
+No free fluid in the abdomen.</div></div>
+<div class="form2" style="margin-top:10px"><div class="f"><label>Impression</label><div class="in">Cholelithiasis with mild wall thickening.</div></div><div class="f"><label>Advice (optional)</label><div class="in">Surgical opinion.</div></div></div>
+<div class="perm" style="margin-top:8px"><span class="box on"></span>Urgent — tell the doctor now</div></div>
+<div class="sec" style="display:flex;justify-content:space-between;align-items:center"><span class="sub">Saved 11:31 · Signing freezes this version and tells Dr. Anu Mathew.</span><button class="btn primary">Sign report</button></div>
+</div></div></div></div></div></div>
+<ul class="notes"><li>Only the radiologist (permission "Scan report") writes and signs; the scan desk sees progress and prints signed reports.</li><li>Amend after signing: a new version with a reason; the signed one is kept unchanged and marked replaced.</li><li>Images (upload from the machine, DICOM) come with storage in step 9; the report works without them.</li></ul>
+
+<div class="screen-name">3 · Doctor orders a scan <small>— inside the consultation, next to lab tests</small></div>
+<div class="pair"><div class="phone"><div class="top"><div><h3 style="font-size:17px">Consult</h3><p class="sub">AM-07 · Mary Thomas</p></div></div><div class="content">
+<div class="panel"><div class="sec"><div class="sec-title">Lab tests</div><span class="tag">LFT · ₹600 ×</span></div>
+<div class="sec"><div class="sec-title">Scans</div><span class="tag">Ultrasound whole abdomen · ₹1,200 ×</span><div class="f" style="margin-top:6px"><div class="in sub">Add a scan, e.g. X-ray chest</div></div><div class="perm"><span class="box on"></span>Urgent</div></div></div>
+</div><div class="tabsb"><span>Today</span><span>Queue</span><span class="on">Consult</span><span>Patients</span></div></div>
+<div><ul class="notes" style="margin:0"><li>Complete &amp; next sends the scans to the scan desk's "To book" (one scan order per visit) and adds them to the visit's bill.</li><li>The side panel shows the patient's scans: booked time, "Report signed" with the impression.</li><li>Starter catalog: today's 15 X-ray, ultrasound, CT, MRI and mammography studies with room time, preparation and report templates the department must review.</li><li>New permissions: "Scan desk" (register, book, cancel), "Scan perform" (start, finish), "Scan report" (write, sign, amend). Roles: radiology technician (desk + perform), radiologist (all three).</li></ul></div></div>
+<div style="height:40px"></div></body></html>

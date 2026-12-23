@@ -668,6 +668,8 @@ pub struct Consultation {
     pub follow_up: Option<FollowUp>,
     /// Lab orders and given reports, newest first.
     pub lab: Vec<super::lab::PatientLab>,
+    /// Scans: booked, done or reported, newest first.
+    pub scans: Vec<super::radiology::PatientScan>,
 }
 
 async fn rx_lines(db: &Db, encounter_id: &str) -> Result<Vec<RxLine>> {
@@ -720,6 +722,7 @@ pub async fn consultation(db: &Db, encounter_id: &str) -> Result<Consultation> {
         past,
         follow_up,
         lab: super::lab::of_patient(db, &pid, 8).await?,
+        scans: super::radiology::of_patient(db, &pid, 8).await?,
         encounter,
     })
 }
@@ -743,6 +746,11 @@ pub struct Complete {
     pub lab_tests: Vec<String>,
     #[serde(default)]
     pub lab_urgent: bool,
+    /// Scans (catalog ids) for this visit: one scan order, charged with the visit.
+    #[serde(default)]
+    pub scans: Vec<String>,
+    #[serde(default)]
+    pub scans_urgent: bool,
 }
 
 /// Complete the visit: the note becomes final, medicines go to the pharmacy and charges to billing (as Finish),
@@ -780,6 +788,7 @@ pub async fn complete(db: &Db, encounter_id: &str, c: &Complete, user: Option<&s
     .await?;
     tx.log("clinical_notes", &n.id, "update", &json!({"status": "final"})).await?;
     super::lab::order_from_visit(&mut tx, encounter_id, &c.lab_tests, c.lab_urgent, user).await?;
+    super::radiology::order_from_visit(&mut tx, encounter_id, &c.scans, c.scans_urgent, user).await?;
     encounters::finish(&mut tx, encounter_id, &Finish { charges: c.charges.clone(), medicines: c.medicines.clone() }, user).await?;
     if let Some(due) = due {
         let id = clinicflow_domain::new_id();

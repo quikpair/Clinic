@@ -14,6 +14,7 @@ pub mod patient_record;
 pub mod patients;
 pub mod pharmacy;
 pub mod queue;
+pub mod radiology;
 pub mod setup;
 pub mod whatsapp;
 

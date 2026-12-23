@@ -501,7 +501,7 @@ pub struct CatalogTest {
     pub id: String,
     pub code: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, alias = "modality")]
     pub category: Option<String>,
     #[serde(default)]
     pub price: Option<i64>,
@@ -509,7 +509,12 @@ pub struct CatalogTest {
 
 /// Pick tests from the catalog: type to filter, tap to add. Used by the lab desk and the doctor.
 #[component]
-pub fn TestPicker(catalog: RwSignal<Vec<CatalogTest>>, chosen: RwSignal<Vec<CatalogTest>>) -> impl IntoView {
+pub fn TestPicker(
+    catalog: RwSignal<Vec<CatalogTest>>,
+    chosen: RwSignal<Vec<CatalogTest>>,
+    #[prop(into, default = "Add a test, e.g. CBC, HbA1c".to_string())] placeholder: String,
+    #[prop(into, default = "Add a lab test".to_string())] label: String,
+) -> impl IntoView {
     let text = RwSignal::new(String::new());
     let matches = move || {
         let t = text.get().trim().to_lowercase();
@@ -536,14 +541,14 @@ pub fn TestPicker(catalog: RwSignal<Vec<CatalogTest>>, chosen: RwSignal<Vec<Cata
                 }
             }).collect_view()}
         </div>
-        <input class="input" placeholder="Add a test, e.g. CBC, HbA1c" aria-label="Add a lab test" autocomplete="off"
+        <input class="input" placeholder=placeholder aria-label=label autocomplete="off"
             prop:value=move || text.get() on:input=move |ev| text.set(event_target_value(&ev))/>
         <div class="list picks">
             {move || matches().into_iter().map(|t| {
                 let t2 = t.clone();
                 view! {
                     <button class="li" on:click=move |_| { chosen.update(|c| c.push(t2.clone())); text.set(String::new()); }>
-                        <span class="grow">{t.name.clone()}<span class="muted small">{format!(" · {}", t.category.clone().unwrap_or_default())}</span></span>
+                        <span class="grow">{t.name.clone()}<span class="muted small">{t.category.clone().map(|c| format!(" · {}", modality_label(&c))).unwrap_or_default()}</span></span>
                         <span class="muted">{t.price.map(rs).unwrap_or_default()}</span>
                     </button>
                 }
@@ -552,10 +557,22 @@ pub fn TestPicker(catalog: RwSignal<Vec<CatalogTest>>, chosen: RwSignal<Vec<Cata
     }
 }
 
+/// How staff call a scan type; lab sections pass through.
+pub fn modality_label(m: &str) -> String {
+    match m {
+        "xray" => "X-ray".into(),
+        "ultrasound" => "Ultrasound".into(),
+        "ct" => "CT".into(),
+        "mri" => "MRI".into(),
+        "mammography" => "Mammography".into(),
+        other => other.into(),
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Referrer {
-    id: String,
-    name: String,
+pub(crate) struct Referrer {
+    pub id: String,
+    pub name: String,
 }
 
 /// Walk-in or outside referral: patient, tests, who sent them, urgent; register (bill due) or register and take cash.

@@ -1,0 +1,189 @@
+//! Radiology (mock-up docs/mockups/radiology.html, port step 6b).
+
+use crate::error::ApiResult;
+use crate::{ApiError, AppState, Auth};
+use axum::extract::{Path, Query, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clinicflow_domain::roles::Permission;
+use clinicflow_store::repo::{encounters, lab, radiology as rad};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/radiology/catalog", get(catalog))
+        .route("/radiology/rooms", get(rooms))
+        .route("/radiology/worklist", get(worklist))
+        .route("/radiology/slots", get(slots))
+        .route("/radiology/referring-doctors", get(referring))
+        .route("/radiology/orders", post(register))
+        .route("/radiology/exams/{id}", get(exam))
+        .route("/radiology/exams/{id}/book", post(book))
+        .route("/radiology/exams/{id}/cancel", post(cancel))
+        .route("/radiology/exams/{id}/start", post(start))
+        .route("/radiology/exams/{id}/done", post(done))
+        .route("/radiology/exams/{id}/report", post(save_report))
+        .route("/radiology/exams/{id}/sign", post(sign))
+        .route("/radiology/exams/{id}/amend", post(amend))
+        .route("/radiology/reports/{id}", get(report))
+}
+
+fn ok<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": v})))
+}
+
+fn need(a: &Auth, p: Permission) -> Result<(), ApiError> {
+    a.module("radiology")?;
+    a.require(p)
+}
+
+fn staff(a: &Auth) -> bool {
+    a.can(Permission::ScanDesk) || a.can(Permission::ScanPerform) || a.can(Permission::ScanReport)
+}
+
+/// The scan department, or a doctor reading reports.
+fn reader(a: &Auth) -> Result<(), ApiError> {
+    a.module("radiology")?;
+    if staff(a) || a.can(Permission::EncountersFinish) || a.can(Permission::ClinicalDocuments) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("You cannot see scans"))
+    }
+}
+
+async fn catalog(a: Auth) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    ok(rad::catalog(&a.db).await?)
+}
+
+async fn rooms(a: Auth) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    let mine = a.user.clinic_id.clone();
+    let rooms: Vec<rad::Room> = rad::rooms(&a.db).await?.into_iter().filter(|r| mine.as_deref().is_none_or(|c| c == r.clinic_id)).collect();
+    ok(rooms)
+}
+
+#[derive(Deserialize)]
+struct Wl {
+    #[serde(default)]
+    stage: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+}
+
+async fn worklist(a: Auth, Query(q): Query<Wl>) -> ApiResult<Json<Value>> {
+    a.module("radiology")?;
+    if !staff(&a) {
+        return Err(ApiError::forbidden("You cannot see the scan work queue"));
+    }
+    let stage = q.stage.as_deref().unwrap_or("book");
+    let (counts, cards) = rad::worklist(&a.db, stage, q.search.as_deref()).await?;
+    let stages: Vec<Value> =
+        rad::STAGES.iter().map(|(k, label)| json!({"key": k, "label": label, "count": counts.iter().find(|c| c.0 == *k).map(|c| c.1).unwrap_or(0)})).collect();
+    Ok(Json(json!({"data": cards, "stages": stages})))
+}
+
+#[derive(Deserialize)]
+struct SlotQ {
+    room_id: String,
+    date: String,
+    minutes: i64,
+    #[serde(default)]
+    except: Option<String>,
+}
+
+async fn slots(a: Auth, Query(q): Query<SlotQ>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanDesk)?;
+    ok(rad::slots(&a.db, &q.room_id, &q.date, q.minutes, q.except.as_deref()).await?)
+}
+
+async fn referring(a: Auth) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanDesk)?;
+    ok(lab::referring_doctors(&a.db).await?)
+}
+
+async fn register(State(s): State<AppState>, a: Auth, Json(n): Json<rad::NewScanOrder>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanDesk)?;
+    if n.payment.is_some() {
+        a.require(Permission::PaymentsCollect)?;
+    }
+    let clinic = match a.user.clinic_id.clone() {
+        Some(c) => c,
+        None => encounters::clinic_ids(&a.db).await?.into_iter().next().ok_or_else(|| ApiError::invalid("Add a clinic first"))?,
+    };
+    let mut tx = a.db.begin().await?;
+    let out = rad::register(&mut tx, &n, &a.user.id, &clinic, a.can(Permission::InvoicesDiscountAny), s.max_discount_pct).await?;
+    tx.commit().await?;
+    ok(out)
+}
+
+async fn exam(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    ok(rad::exam(&a.db, &id).await?)
+}
+
+#[derive(Deserialize)]
+struct Book {
+    room_id: String,
+    starts_at: i64,
+}
+
+async fn book(a: Auth, Path(id): Path<String>, Json(b): Json<Book>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanDesk)?;
+    ok(rad::book(&a.db, &id, &b.room_id, b.starts_at).await?)
+}
+
+#[derive(Deserialize)]
+struct Reason {
+    reason: String,
+}
+
+async fn cancel(a: Auth, Path(id): Path<String>, Json(r): Json<Reason>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanDesk)?;
+    ok(rad::cancel(&a.db, &id, &r.reason).await?)
+}
+
+async fn start(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanPerform)?;
+    ok(rad::start(&a.db, &id, &a.user.id).await?)
+}
+
+#[derive(Deserialize, Default)]
+struct Done {
+    #[serde(default)]
+    notes: Option<String>,
+}
+
+async fn done(a: Auth, Path(id): Path<String>, Json(d): Json<Done>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanPerform)?;
+    ok(rad::done(&a.db, &id, d.notes.as_deref(), &a.user.id).await?)
+}
+
+async fn save_report(a: Auth, Path(id): Path<String>, Json(r): Json<rad::ReportIn>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanReport)?;
+    ok(rad::save_report(&a.db, &id, &r).await?)
+}
+
+async fn sign(a: Auth, Path(id): Path<String>, Json(r): Json<rad::ReportIn>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanReport)?;
+    ok(rad::sign(&a.db, &id, &r, &a.user.id).await?)
+}
+
+#[derive(Deserialize)]
+struct Amend {
+    #[serde(flatten)]
+    report: rad::ReportIn,
+    reason: String,
+}
+
+async fn amend(a: Auth, Path(id): Path<String>, Json(m): Json<Amend>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::ScanReport)?;
+    ok(rad::amend(&a.db, &id, &m.report, &m.reason, &a.user.id).await?)
+}
+
+/// A signed version as it was frozen.
+async fn report(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    ok(rad::report_snapshot(&a.db, &id).await?)
+}

@@ -39,6 +39,9 @@ pub enum Permission {
     EncountersFinish,
     LabWork,
     LabVerify,
+    ScanDesk,
+    ScanPerform,
+    ScanReport,
     InvoicesCreate,
     PaymentsCollect,
     InvoicesDiscountAny,
@@ -138,7 +141,8 @@ impl Role {
             Role::Pharmacist | Role::PharmacyManager => matches!(p, PatientsView | PharmacySell | PaymentsCollect),
             Role::LabTechnician => matches!(p, PatientsView | ClinicalDocuments | LabWork),
             Role::LabManager => matches!(p, PatientsView | ClinicalDocuments | LabWork | LabVerify | PaymentsCollect),
-            Role::RadiologyTechnician | Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments),
+            Role::RadiologyTechnician => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform),
+            Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform | ScanReport | PaymentsCollect),
             Role::PurchaseOfficer | Role::InventoryManager | Role::WarehouseManager | Role::TvManager => false,
         }
     }
@@ -146,7 +150,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 16] = [
+    pub const ALL: [Permission; 19] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -157,6 +161,9 @@ impl Permission {
         Permission::EncountersFinish,
         Permission::LabWork,
         Permission::LabVerify,
+        Permission::ScanDesk,
+        Permission::ScanPerform,
+        Permission::ScanReport,
         Permission::InvoicesCreate,
         Permission::PaymentsCollect,
         Permission::InvoicesDiscountAny,
@@ -177,6 +184,9 @@ impl Permission {
             Permission::EncountersFinish => "encounters.finish",
             Permission::LabWork => "lab.work",
             Permission::LabVerify => "lab.verify",
+            Permission::ScanDesk => "radiology.register",
+            Permission::ScanPerform => "radiology.perform",
+            Permission::ScanReport => "radiology.report",
             Permission::InvoicesCreate => "invoices.create",
             Permission::PaymentsCollect => "payments.collect",
             Permission::InvoicesDiscountAny => "invoices.discount_any",
@@ -203,6 +213,9 @@ impl Permission {
             Permission::EncountersFinish => "Finish consultations",
             Permission::LabWork => "Lab: register tests, collect samples, enter results",
             Permission::LabVerify => "Lab: verify results and give reports",
+            Permission::ScanDesk => "Scans: register, book and cancel",
+            Permission::ScanPerform => "Scans: start and finish scans",
+            Permission::ScanReport => "Scans: write, sign and amend reports",
             Permission::InvoicesCreate => "Make bills",
             Permission::PaymentsCollect => "Take payments",
             Permission::InvoicesDiscountAny => "Give discounts above the usual limit",
@@ -218,6 +231,7 @@ impl Permission {
             Permission::EncountersCheckIn | Permission::BookingsManage | Permission::VitalsRecord | Permission::EncountersFinish => "Reception and doctor",
             Permission::InvoicesCreate | Permission::PaymentsCollect | Permission::InvoicesDiscountAny => "Billing",
             Permission::LabWork | Permission::LabVerify => "Laboratory",
+            Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport => "Radiology",
             Permission::PharmacySell => "Pharmacy",
             Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",
         }

@@ -10,6 +10,7 @@ pub(crate) mod patients;
 mod pharmacy;
 pub mod platform;
 pub(crate) mod queue;
+pub(crate) mod radiology;
 mod setup;
 mod sync;
 mod whatsapp;
@@ -44,7 +45,8 @@ pub fn router(state: AppState) -> Router {
         .merge(bookings::routes())
         .merge(queue::routes())
         .merge(clinical::routes())
-        .merge(lab::routes());
+        .merge(lab::routes())
+        .merge(radiology::routes());
 
     let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes()).merge(download::routes());
     if let Some(dir) = &state.ui_dir {
