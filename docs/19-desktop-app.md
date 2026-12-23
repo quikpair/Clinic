@@ -37,3 +37,13 @@ Download page: `/download` on the ClinicFlow website (deploy/README.md) always s
 Not yet: code signing (D-6), so Windows shows "More info → Run anyway" and Mac needs "Open Anyway" once in System
 Settings › Privacy & Security. The Mac app is signed ad hoc (`signingIdentity: "-"`): with no signature at all, Macs
 with an Apple chip call a downloaded app damaged and offer no way to open it. Also not yet: sync with the cloud (doc 03).
+
+## Android app
+The same screens in a Tauri Android app, `ClinicFlow-<v>.apk`, part of every desktop release and on `/download`. It has no
+database: it signs in to ClinicFlow online, or to a clinic hub on the Wi-Fi (Sign in › Change server).
+- `.github/workflows/android.yml` makes the Android project (`cargo tauri android init`, not kept in git), applies
+  `apps/clinic/android/prepare.sh`, builds, signs, and opens the app on an Android emulator before anything is published.
+- `git tag android-v2.0.0 && git push origin android-v2.0.0` adds the APK to a release that is already published.
+- **Signing key:** one key forever (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, alias `clinicflow`). Phones
+  refuse an update signed with another key.
+- Updates: staff download the new APK and install it over the old one. Not yet: Google Play, an "update available" message.

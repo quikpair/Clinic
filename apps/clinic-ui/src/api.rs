@@ -15,21 +15,51 @@ pub fn set_token(t: Option<String>) {
     TOKEN.with(|c| *c.borrow_mut() = t);
 }
 
-/// Where the API is. The web app is served by the API itself; the desktop and phone apps use the server
-/// saved at sign-in (the clinic hub on the LAN, or the cloud), else this computer's hub.
-pub fn base() -> String {
-    let w = web_sys::window();
-    if let Some(saved) = w.as_ref().and_then(|w| w.local_storage().ok().flatten()).and_then(|s| s.get_item("clinicflow.server").ok().flatten()) {
-        return saved.trim_end_matches('/').to_owned();
-    }
-    let href = w.and_then(|w| w.location().href().ok()).unwrap_or_default();
-    if href.starts_with("tauri:") || href.contains("tauri.localhost") { "http://127.0.0.1:7420".into() } else { String::new() }
+/// ClinicFlow online, for the phone app (another address: set CLINICFLOW_CLOUD_URL when building it).
+const CLOUD: &str = match option_env!("CLINICFLOW_CLOUD_URL") {
+    Some(url) => url,
+    None => "https://clinic-dev.quikpair.com",
+};
+
+fn href() -> String {
+    web_sys::window().and_then(|w| w.location().href().ok()).unwrap_or_default()
 }
 
+fn in_app() -> bool {
+    let href = href();
+    href.starts_with("tauri:") || href.contains("tauri.localhost")
+}
+
+/// The Android or iOS app: it has no server of its own, unlike the desktop app.
+pub fn in_phone_app() -> bool {
+    let nav = js_sys::Reflect::get(&js_sys::global(), &"navigator".into()).ok();
+    let agent = nav.and_then(|n| js_sys::Reflect::get(&n, &"userAgent".into()).ok()).and_then(|v| v.as_string()).unwrap_or_default();
+    in_app() && ["Android", "iPhone", "iPad"].iter().any(|p| agent.contains(p))
+}
+
+/// The server when none was chosen: the web app is served by the API itself, the desktop app has its own server, and
+/// the phone app uses ClinicFlow online.
+fn default_base() -> &'static str {
+    if in_phone_app() {
+        CLOUD
+    } else if in_app() {
+        "http://127.0.0.1:7420"
+    } else {
+        ""
+    }
+}
+
+/// Where the API is: the server chosen at sign-in (the clinic hub on the network), else the default.
+pub fn base() -> String {
+    let saved = web_sys::window().and_then(|w| w.local_storage().ok().flatten()).and_then(|s| s.get_item("clinicflow.server").ok().flatten());
+    saved.map(|s| s.trim_end_matches('/').to_owned()).unwrap_or_else(|| default_base().to_owned())
+}
+
+/// Empty or the default address keeps no choice, so the app follows the default if that ever moves.
 pub fn save_server(url: &str) {
     if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-        let url = url.trim();
-        let _ = if url.is_empty() { s.remove_item("clinicflow.server") } else { s.set_item("clinicflow.server", url) };
+        let url = url.trim().trim_end_matches('/');
+        let _ = if url.is_empty() || url == default_base() { s.remove_item("clinicflow.server") } else { s.set_item("clinicflow.server", url) };
     }
 }
 
