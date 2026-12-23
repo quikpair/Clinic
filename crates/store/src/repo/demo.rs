@@ -85,26 +85,27 @@ pub async fn seed(db: &Db) -> Result<bool> {
         .await?;
         // Hours Monday–Saturday: time slots in the morning, a token session in the evening (Bookings).
         for weekday in 1..=6 {
-            for (start, end, mode, minutes, max) in [("09:00", "13:00", "slot", 15, None), ("17:00", "20:00", "token", 10, Some(30))] {
-                put(
-                    &mut tx,
-                    "practitioner_schedules",
-                    "id, practitioner_id, clinic_id, weekday, start_time, end_time, slot_minutes, capacity_per_slot, max_bookings, booking_mode, is_active",
-                    vec![
-                        json!(clinicflow_domain::new_id()),
-                        json!(id),
-                        json!(clinic),
-                        json!(weekday),
-                        json!(start),
-                        json!(end),
-                        json!(minutes),
-                        json!(1),
-                        json!(max),
-                        json!(mode),
-                        json!(1),
-                    ],
-                )
-                .await?;
+            for (start, end, mode, minutes, max) in [("09:00", "13:00", "slot", 15, 0), ("17:00", "20:00", "token", 10, 30)] {
+                let mut cols =
+                    "id, practitioner_id, clinic_id, weekday, start_time, end_time, slot_minutes, capacity_per_slot, booking_mode, is_active".to_owned();
+                let mut vals = vec![
+                    json!(clinicflow_domain::new_id()),
+                    json!(id),
+                    json!(clinic),
+                    json!(weekday),
+                    json!(start),
+                    json!(end),
+                    json!(minutes),
+                    json!(1),
+                    json!(mode),
+                    json!(1),
+                ];
+                // A NULL is sent as text, which Postgres refuses for a number column: leave max_bookings out instead.
+                if max > 0 {
+                    cols.push_str(", max_bookings");
+                    vals.push(json!(max));
+                }
+                put(&mut tx, "practitioner_schedules", &cols, vals).await?;
             }
         }
         docs.push(id);
