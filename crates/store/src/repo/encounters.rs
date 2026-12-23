@@ -49,9 +49,12 @@ pub struct CheckIn {
     /// Booked visits that must be paid before check-in wait at the billing counter first (encounter stays planned).
     #[serde(default)]
     pub pay_first: bool,
-    /// Services to bill for this visit now (usually the consultation).
+    /// Services to bill for this visit now. Empty: the consultation is added by itself (doctor's fee at the clinic).
     #[serde(default)]
     pub charges: Vec<ChargeIn>,
+    /// A follow-up visit: the doctor's follow-up fee instead of the consultation fee (staff choose, as today).
+    #[serde(default)]
+    pub follow_up: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -154,7 +157,11 @@ pub async fn check_in(tx: &mut Tx, c: &CheckIn, user_id: Option<&str>) -> Result
     let prefix = prefix.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| numbering::initials(&doctor_name));
     issue_token(tx, &clinic_id, &c.practitioner_id, &prefix, &id, &c.patient_id).await?;
     super::patients::link_clinic(tx, &c.patient_id, &clinic_id).await?;
-    add_charges(tx, &id, &c.charges, user_id).await?;
+    if c.charges.is_empty() {
+        add_consultation(tx, &id, &clinic_id, &c.practitioner_id, &doctor_name, c.follow_up, user_id).await?;
+    } else {
+        add_charges(tx, &id, &c.charges, user_id).await?;
+    }
     if c.pay_first {
         let r = row(tx, &id).await?;
         notifications::notify(
@@ -307,28 +314,96 @@ pub(crate) async fn add_charges(tx: &mut Tx, encounter_id: &str, charges: &[Char
         .fetch_optional(&mut *tx.tx)
         .await?;
         let (name, price, tax, fee) = svc.ok_or_else(|| StoreError::Invalid("Unknown service".into()))?;
-        let id = clinicflow_domain::new_id();
-        let (hlc, dev) = (tx.hlc(), tx.device());
-        sqlx::query(&tx.sql(
-            "INSERT INTO invoice_items (id, invoice_id, service_id, practitioner_id, description, quantity, unit_price, price_includes_tax, discount, tax_rate, tax_amount, total, sort, version, updated_at, updated_by_device) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, 0, ?, 1, ?, ?)",
-        ))
-        .bind(&id)
-        .bind(&invoice_id)
-        .bind(&ch.service_id)
-        .bind(if fee == 1 { doctor.as_deref() } else { None })
-        .bind(&name)
-        .bind(ch.qty)
-        .bind(price)
-        .bind(tax)
-        .bind(now_ms())
-        .bind(hlc)
-        .bind(dev)
-        .execute(&mut *tx.tx)
-        .await?;
-        tx.log("invoice_items", &id, "insert", &json!({"invoice_id": invoice_id, "service_id": ch.service_id, "quantity": ch.qty})).await?;
+        let line = Line {
+            service_id: Some(&ch.service_id),
+            practitioner_id: if fee == 1 { doctor.as_deref() } else { None },
+            description: &name,
+            quantity: ch.qty,
+            unit_price: price,
+            tax_rate: tax,
+        };
+        insert_line(tx, &invoice_id, &line).await?;
     }
     Ok(())
+}
+
+struct Line<'a> {
+    service_id: Option<&'a str>,
+    practitioner_id: Option<&'a str>,
+    description: &'a str,
+    quantity: i64,
+    unit_price: i64,
+    tax_rate: i64,
+}
+
+async fn insert_line(tx: &mut Tx, invoice_id: &str, l: &Line<'_>) -> Result<()> {
+    let id = clinicflow_domain::new_id();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "INSERT INTO invoice_items (id, invoice_id, service_id, practitioner_id, description, quantity, unit_price, price_includes_tax, discount, tax_rate, tax_amount, total, sort, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, 0, ?, 1, ?, ?)",
+    ))
+    .bind(&id)
+    .bind(invoice_id)
+    .bind(l.service_id)
+    .bind(l.practitioner_id)
+    .bind(l.description)
+    .bind(l.quantity)
+    .bind(l.unit_price)
+    .bind(l.tax_rate)
+    .bind(now_ms())
+    .bind(hlc)
+    .bind(dev)
+    .execute(&mut *tx.tx)
+    .await?;
+    tx.log("invoice_items", &id, "insert", &json!({"invoice_id": invoice_id, "service_id": l.service_id, "quantity": l.quantity})).await
+}
+
+/// The consultation for a check-in, as today's ClinicFlow does it (AppointmentFees): the doctor's fee at this clinic
+/// (the follow-up fee for a follow-up visit), else the clinic's price of the CONSULT service. A zero fee adds nothing.
+async fn add_consultation(
+    tx: &mut Tx,
+    encounter_id: &str,
+    clinic_id: &str,
+    doctor: &str,
+    doctor_name: &str,
+    follow_up: bool,
+    user_id: Option<&str>,
+) -> Result<()> {
+    let (fee, follow_fee): (Option<i64>, Option<i64>) = sqlx::query_as(
+        &tx.sql("SELECT consultation_fee, follow_up_fee FROM practitioner_clinics WHERE practitioner_id = ? AND clinic_id = ? AND deleted_at IS NULL"),
+    )
+    .bind(doctor)
+    .bind(clinic_id)
+    .fetch_optional(&mut *tx.tx)
+    .await?
+    .unwrap_or((None, None));
+    let svc: Option<(String, i64, i64)> = sqlx::query_as(&tx.sql(
+        "SELECT s.id, COALESCE(sp.price, s.default_price), COALESCE(sp.tax_rate, s.tax_rate) FROM services s \
+         LEFT JOIN service_prices sp ON sp.service_id = s.id AND sp.clinic_id = ? AND sp.is_active = 1 AND sp.deleted_at IS NULL \
+         WHERE s.code = 'CONSULT' AND s.is_active = 1 AND s.deleted_at IS NULL",
+    ))
+    .bind(clinic_id)
+    .fetch_optional(&mut *tx.tx)
+    .await?;
+    let amount = match (follow_up, follow_fee) {
+        (true, Some(f)) => f,
+        _ => fee.or(svc.as_ref().map(|s| s.1)).unwrap_or(0),
+    };
+    if amount <= 0 {
+        return Ok(());
+    }
+    let invoice_id = draft_invoice(tx, encounter_id, user_id).await?;
+    let description = format!("{} — {doctor_name}", if follow_up { "Follow-up consultation" } else { "Consultation" });
+    let line = Line {
+        service_id: svc.as_ref().map(|s| s.0.as_str()),
+        practitioner_id: Some(doctor),
+        description: &description,
+        quantity: 1,
+        unit_price: amount,
+        tax_rate: svc.as_ref().map(|s| s.2).unwrap_or(0),
+    };
+    insert_line(tx, &invoice_id, &line).await
 }
 
 pub async fn today_list(db: &Db, practitioner_id: Option<&str>) -> Result<Vec<EncounterRow>> {

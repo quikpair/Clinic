@@ -87,7 +87,7 @@ pub async fn seed(db: &Db) -> Result<bool> {
 
     let mut svc = HashMap::new();
     for (code, name, cat, module, rupees, gst, fee) in [
-        ("CONS", "Consultation", "Consultation", "doctor", 300, 0, 1),
+        ("CONSULT", "Consultation", "Consultation", "doctor", 300, 0, 1),
         ("CONS-FU", "Consultation, follow-up", "Consultation", "doctor", 150, 0, 1),
         ("CONS-SP", "Consultation, specialist", "Consultation", "doctor", 400, 0, 1),
         ("ECG", "ECG", "Procedures", "doctor", 250, 0, 1),
@@ -251,6 +251,7 @@ pub async fn seed(db: &Db) -> Result<bool> {
         reason: reason.into(),
         pay_first,
         charges,
+        follow_up: false,
     };
     let med_in = |id: Option<&str>, name: &str, m: i64, n: i64, d: i64, days: i64, note: &str| encounters::MedicineIn {
         medicine_id: id.map(|k| med[k].clone()),

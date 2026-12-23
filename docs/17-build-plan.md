@@ -47,7 +47,7 @@ Nothing here is used by a clinic yet.
 | 6 | Pharmacy counter: prescriptions queue, typed medicines, FEFO batches, schedule H rule, sale | built; checked in a browser (phone layout) |
 | 7 | WhatsApp: Embedded Signup + coexistence, signed webhooks, inbox, bot hand-over, phone-app echoes, history, sending (doc 16) | built; end-to-end tests against a fake Meta; connect checked in a browser with the fake driver; **not yet tried against real Meta** |
 | 8 | Leptos UI: shell, sign-in, Today, Check in, billing, pharmacy, WhatsApp | built; desktop / tablet / phone checked in a browser |
-| 9 | Tauri shell for desktop and mobile, release workflow | written; **not compiled yet** (first build runs on a release tag; this Mac lacked disk space) |
+| 9 | Desktop app (Tauri) with PostgreSQL inside, first-run setup, quiet auto-update, Windows + Mac release workflow (D-10, doc 19) | built; run on this Mac (setup, sign-in, restart after a crash); installers are built on a `desktop-v*` tag |
 | 10 | Sync push/pull between hub and cloud, LAN discovery | next |
 | 11 | Port of the rest of today's app (below) | after |
 

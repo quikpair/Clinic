@@ -257,3 +257,34 @@ async fn whatsapp_messages_store_once_and_tenants_route() {
     let tdb = tenants.db(&a).await.unwrap();
     assert_eq!(whatsapp::active_number_count(&tdb).await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn walk_in_gets_the_consultation_fee() {
+    let (db, _d) = fresh().await;
+    let docs = encounters::practitioners(&db, None).await.unwrap();
+    let anu = docs.iter().find(|d| d.name == "Dr. Anu Mathew").unwrap();
+    let mut lines_for = Vec::new();
+    for (name, follow_up) in [("Walk In New", false), ("Walk In Review", true)] {
+        let mut tx = db.begin().await.unwrap();
+        let p = patients::create(&mut tx, &patients::NewPatient { name: name.into(), ..Default::default() }, None, None).await.unwrap();
+        let c = encounters::CheckIn {
+            patient_id: p.id.clone(),
+            practitioner_id: anu.id.clone(),
+            clinic_id: None,
+            reason: String::new(),
+            pay_first: true, // waits at billing, so it shows in "ready to bill"
+            charges: vec![],
+            follow_up,
+        };
+        encounters::check_in(&mut tx, &c, None).await.unwrap();
+        tx.commit().await.unwrap();
+        let card = billing::ready_to_bill(&db).await.unwrap().into_iter().find(|r| r.patient_id == p.id).expect("on the billing counter");
+        lines_for.push(card.items);
+    }
+    let (new, review) = (&lines_for[0], &lines_for[1]);
+    assert_eq!(new.len(), 1);
+    assert_eq!((new[0].unit_price, new[0].description.as_str()), (30_000, "Consultation — Dr. Anu Mathew"), "the doctor's fee at this clinic");
+    assert_eq!(new[0].practitioner_id.as_deref(), Some(anu.id.as_str()), "the line carries the doctor (fee shares)");
+    assert!(new[0].service_id.is_some(), "linked to the CONSULT service");
+    assert_eq!((review[0].unit_price, review[0].description.as_str()), (15_000, "Follow-up consultation — Dr. Anu Mathew"));
+}

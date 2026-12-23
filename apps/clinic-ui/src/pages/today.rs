@@ -146,6 +146,7 @@ fn CheckIn(doctors: RwSignal<Vec<Practitioner>>, on_done: impl Fn() + Clone + Se
     let new_age = RwSignal::new(String::new());
     let doctor = RwSignal::new(doctors.get_untracked().first().map(|d| d.id.clone()).unwrap_or_default());
     let pay_first = RwSignal::new(false);
+    let follow_up = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
 
@@ -184,7 +185,7 @@ fn CheckIn(doctors: RwSignal<Vec<Practitioner>>, on_done: impl Fn() + Clone + Se
             let res = match patient {
                 Ok(p) => api::post::<serde_json::Value>(
                     "/encounters",
-                    json!({"patient_id": p.id, "practitioner_id": doctor.get_untracked(), "pay_first": pay_first.get_untracked()}),
+                    json!({"patient_id": p.id, "practitioner_id": doctor.get_untracked(), "pay_first": pay_first.get_untracked(), "follow_up": follow_up.get_untracked()}),
                 )
                 .await
                 .map(|_| ()),
@@ -263,6 +264,10 @@ fn CheckIn(doctors: RwSignal<Vec<Practitioner>>, on_done: impl Fn() + Clone + Se
                 <div>
                     <span class="label">"Doctor"</span>
                     {move || view! { <Chips options=doctors.get().into_iter().map(|d| (d.id, d.name)).collect() selected=doctor label="Doctor"/> }}
+                    <label class="check">
+                        <input type="checkbox" prop:checked=move || follow_up.get() on:change=move |ev| follow_up.set(event_target_checked(&ev))/>
+                        "Follow-up visit"
+                    </label>
                     <label class="check">
                         <input type="checkbox" prop:checked=move || pay_first.get() on:change=move |ev| pay_first.set(event_target_checked(&ev))/>
                         "Pay before seeing the doctor"
