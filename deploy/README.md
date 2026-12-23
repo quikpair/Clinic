@@ -46,3 +46,10 @@ Remove `--demo` in the settings file and restart when real clinics move in.
   `sudo grep SUPER_ADMIN /var/www/clinicflow2/shared/clinicflow2.env`.
 - Common company database: `clinicflow2_shared` (owner `clinicflow2`), one schema `t_<account>` per company.
 - Own databases on this server: `clinicflow_t_<account>`, created by super admin.
+
+## Download page
+`https://clinic-dev.quikpair.com/download` (no login) shows the newest Windows and Mac installers from the public
+releases repository, [thamjeedpbr/Clinic-Flow-Release](https://github.com/thamjeedpbr/Clinic-Flow-Release); set
+`RELEASES_REPO` in the env file to read another one. Links to share that always give the newest file:
+`/download/windows`, `/download/mac` (Apple chip), `/download/mac-intel`; `/download/latest` is the same as JSON.
+A new release shows within five minutes, without a deploy.

@@ -1,5 +1,6 @@
 mod billing;
 mod clinic;
+mod download;
 mod pharmacy;
 pub mod platform;
 mod setup;
@@ -29,7 +30,7 @@ pub fn router(state: AppState) -> Router {
         .merge(platform::routes())
         .merge(setup::routes());
 
-    let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes());
+    let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes()).merge(download::routes());
     if let Some(dir) = &state.ui_dir {
         // The web app (PWA); unknown paths get index.html so client-side routes work on reload.
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
