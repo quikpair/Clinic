@@ -349,6 +349,7 @@ dependencies = [
  "clinicflow-domain",
  "clinicflow-notify",
  "clinicflow-store",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
