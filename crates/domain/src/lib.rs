@@ -8,6 +8,7 @@ pub mod booking;
 pub mod encounter;
 pub mod hlc;
 pub mod ids;
+pub mod import;
 pub mod lab;
 pub mod money;
 pub mod numbering;

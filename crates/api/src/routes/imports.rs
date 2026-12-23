@@ -1,0 +1,50 @@
+//! Bring in lists from a CSV (Settings › Import data, port step 9b). Administrators only, into a clinic of theirs.
+
+use crate::error::ApiResult;
+use crate::{ApiError, AppState, Auth};
+use axum::extract::DefaultBodyLimit;
+use axum::routing::post;
+use axum::{Json, Router};
+use clinicflow_store::repo::{admin, encounters, imports};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+const MAX_BODY: usize = 8 * 1024 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/imports", post(run).layer(DefaultBodyLimit::max(MAX_BODY)))
+}
+
+#[derive(Deserialize)]
+struct In {
+    list: String,
+    text: String,
+    columns: HashMap<String, usize>,
+    #[serde(default)]
+    clinic: Option<String>,
+    /// false: check only.
+    #[serde(default)]
+    save: bool,
+}
+
+async fn run(a: Auth, Json(b): Json<In>) -> ApiResult<Json<Value>> {
+    if !a.user.is_admin() {
+        return Err(ApiError::forbidden("Only an administrator can import"));
+    }
+    match b.list.as_str() {
+        "medicines" | "suppliers" | "opening_stock" => a.module("pharmacy")?,
+        "services" => a.module("billing")?,
+        _ => {}
+    }
+    let scope = admin::scope(&a.db, &a.user.id).await?;
+    let clinic = match b.clinic.filter(|c| !c.is_empty()).or_else(|| a.user.clinic_id.clone()) {
+        Some(c) => c,
+        None => encounters::clinic_ids(&a.db).await?.into_iter().next().ok_or_else(|| ApiError::invalid("Add a clinic first"))?,
+    };
+    if !scope.clinic(&clinic) {
+        return Err(ApiError::forbidden("You can only import into your own clinics"));
+    }
+    let i = imports::Input { kind: &b.list, text: &b.text, columns: &b.columns, clinic_id: &clinic, user_id: &a.user.id, save: b.save };
+    Ok(Json(json!({"data": imports::run(&a.db, &i).await?})))
+}

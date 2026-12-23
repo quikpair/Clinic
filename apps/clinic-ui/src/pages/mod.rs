@@ -5,6 +5,7 @@ pub mod consult;
 pub mod devices;
 pub mod doctors;
 pub mod drawer;
+pub mod imports;
 pub mod lab;
 pub mod login;
 pub mod messages;

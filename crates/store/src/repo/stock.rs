@@ -541,7 +541,7 @@ fn age(entries: &[Entry], today: &str) -> [i64; 4] {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn ledger(
+pub(crate) async fn ledger(
     tx: &mut Tx,
     supplier_id: &str,
     kind: &str,

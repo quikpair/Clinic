@@ -111,7 +111,7 @@ fn plain_rupees(paise: i64) -> String {
 }
 
 /// Quote a text. One that a spreadsheet would run as a formula (typed by someone as a name or reason) stays text.
-fn quote(t: &str) -> String {
+pub(crate) fn quote(t: &str) -> String {
     let t = if t.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{t}") } else { t.to_owned() };
     if t.contains([',', '"', '\n', '\r']) { format!("\"{}\"", t.replace('"', "\"\"")) } else { t }
 }

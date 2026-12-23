@@ -36,15 +36,15 @@ struct Summary {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Clinic {
-    id: String,
-    name: String,
+pub(crate) struct Clinic {
+    pub(crate) id: String,
+    pub(crate) name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Choice {
+pub(crate) struct Choice {
     all: bool,
-    clinics: Vec<Clinic>,
+    pub(crate) clinics: Vec<Clinic>,
 }
 
 /// "1 Dec 2026" — a report's dates carry the year.
@@ -82,7 +82,7 @@ fn preset(which: &str, today: &str) -> (String, String) {
     }
 }
 
-fn download(name: &str, text: &str) {
+pub(crate) fn download(name: &str, text: &str) {
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
     let Some(a) = doc.create_element("a").ok().and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
     // The mark at the start tells Excel the file is UTF-8.

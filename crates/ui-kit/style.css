@@ -318,8 +318,8 @@ table.lines .c-qty{width:1%;white-space:nowrap}
   .rail{display:none}
   .top .signout{display:inline-flex}
   .top-sub span+span{display:none}
-  .tabs-bottom{grid-area:tabs;display:flex;background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-  .tabs-bottom .nav{flex:1;width:auto;min-height:58px;border-radius:0;color:var(--muted)}
+  .tabs-bottom{grid-area:tabs;display:flex;overflow-x:auto;scrollbar-width:none;min-width:0;background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+  .tabs-bottom .nav{flex:1 0 64px;width:auto;min-height:58px;border-radius:0;color:var(--muted)}
   .tabs-bottom .nav.on{color:var(--blue-d)}
   .tabs-bottom .nav.on::before{content:"";position:absolute;top:0;left:22%;right:22%;height:3px;border-radius:0 0 3px 3px;background:var(--blue)}
   .drop{inset:66px 8px auto 8px;width:auto}
@@ -669,6 +669,10 @@ tr.muted td{color:var(--muted)}
 .bar i{display:block;width:100%;max-width:24px;background:var(--blue);border-radius:4px 4px 0 0}
 .bar:hover i,.bar:focus-visible i{background:var(--blue-d)}
 @media print{.reports>.chips,.reports .bill-filters,.no-print{display:none!important}}
+/* Port step 9b: import */
+.import .section{display:grid;gap:10px}.import p{margin:0}.import .section.actions{display:flex;align-items:center}
+.file-btn{position:relative;cursor:pointer}.file-btn input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.file-btn:focus-within{outline:2px solid var(--blue-d);outline-offset:2px}
+.import-problems{max-height:320px;overflow:auto}
 /* Port step 8c: patient portal */
 .portal-form{display:grid;gap:12px}.portal-form p,.portal .section p{margin:0}
 .portal-token{font-size:34px;line-height:1.1}
