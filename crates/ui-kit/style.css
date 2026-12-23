@@ -648,3 +648,7 @@ dialog.sheet:has(.sheet-body.wide){width:min(980px,100%)}
 .collect-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 @container app (max-width:899px){.collect-grid.two{grid-template-columns:minmax(0,1fr)}}
 tr.muted td{color:var(--muted)}
+
+/* Packages and refund approvals (port step 7d) */
+.li.approval{align-items:flex-start}
+.reject-row{margin:8px 0 0}

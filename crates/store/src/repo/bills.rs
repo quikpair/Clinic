@@ -150,6 +150,9 @@ pub struct Bill {
     /// Paid and not yet given back.
     pub refundable: i64,
     pub can_void: bool,
+    /// Refund requests on this bill; and above what amount one is needed (0 = never).
+    pub approvals: Vec<super::approvals::Approval>,
+    pub approval_above: i64,
 }
 
 pub async fn bill(db: &Db, id: &str) -> Result<Bill> {
@@ -187,7 +190,9 @@ pub async fn bill(db: &Db, id: &str) -> Result<Bill> {
     .await?;
     let refundable = if row.source_module == "pharmacy" { 0 } else { row.amount_paid - row.amount_refunded };
     let can_void = row.status != "void" && row.amount_paid == 0 && row.source_module != "pharmacy";
-    Ok(Bill { row, subtotal, discount_total, tax_total, rounding, void_reason, items, payments, refunds, refundable, can_void })
+    let approvals = super::approvals::for_bill(db, id).await?;
+    let approval_above = super::approvals::limit(db).await?;
+    Ok(Bill { row, subtotal, discount_total, tax_total, rounding, void_reason, items, payments, refunds, refundable, can_void, approvals, approval_above })
 }
 
 // ---------------------------------------------------------------- void and refund

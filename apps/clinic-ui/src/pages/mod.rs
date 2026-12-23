@@ -7,6 +7,7 @@ pub mod doctors;
 pub mod drawer;
 pub mod lab;
 pub mod login;
+pub mod packages;
 pub mod patients;
 pub mod payouts;
 pub mod pharmacy;

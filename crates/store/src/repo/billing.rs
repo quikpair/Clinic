@@ -159,6 +159,7 @@ pub struct LineIn {
     pub medicine_id: Option<String>,
     pub batch_id: Option<String>,
     pub practitioner_id: Option<String>,
+    pub health_package_id: Option<String>,
 }
 
 /// What the counter shows after Pay / Bill to account.
@@ -267,8 +268,8 @@ pub(crate) async fn issue_invoice(tx: &mut Tx, draft: Option<&str>, h: &Header<'
     for (i, (l, lt)) in lines.iter().zip(&t.lines).enumerate() {
         let lid = clinicflow_domain::new_id();
         let q = tx.sql(
-            "INSERT INTO invoice_items (id, invoice_id, service_id, medicine_id, batch_id, practitioner_id, description, quantity, unit_price, price_includes_tax, discount, tax_rate, tax_amount, total, sort, version, updated_at, updated_by_device) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            "INSERT INTO invoice_items (id, invoice_id, service_id, medicine_id, batch_id, practitioner_id, health_package_id, description, quantity, unit_price, price_includes_tax, discount, tax_rate, tax_amount, total, sort, version, updated_at, updated_by_device) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
         );
         let (hlc, dev) = (tx.hlc(), tx.device());
         sqlx::query(&q)
@@ -278,6 +279,7 @@ pub(crate) async fn issue_invoice(tx: &mut Tx, draft: Option<&str>, h: &Header<'
             .bind(&l.medicine_id)
             .bind(&l.batch_id)
             .bind(&l.practitioner_id)
+            .bind(&l.health_package_id)
             .bind(&l.line.name)
             .bind(l.line.qty)
             .bind(l.line.unit_price.0)
@@ -440,6 +442,9 @@ pub struct CounterBill {
     /// Services added at the counter.
     #[serde(default)]
     pub extra: Vec<ExtraLine>,
+    /// Health packages added at the counter.
+    #[serde(default)]
+    pub packages: Vec<PackageLine>,
     #[serde(default)]
     pub discount_pct: i64,
     /// Bill to an insurance or company account instead of the patient.
@@ -448,6 +453,13 @@ pub struct CounterBill {
     pub payment: Option<PaymentIn>,
     #[serde(default)]
     pub collect_dues: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PackageLine {
+    pub package_id: String,
+    #[serde(default, alias = "doctor_id")]
+    pub practitioner_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -496,6 +508,7 @@ pub(crate) async fn bill_for(
             medicine_id: None,
             batch_id: None,
             practitioner_id: doc,
+            health_package_id: None,
         });
     }
     for e in &b.extra {
@@ -511,7 +524,11 @@ pub(crate) async fn bill_for(
             medicine_id: None,
             batch_id: None,
             practitioner_id: e.practitioner_id.clone(),
+            health_package_id: None,
         });
+    }
+    for p in &b.packages {
+        lines.extend(super::packages::lines(tx, &p.package_id, p.practitioner_id.as_deref()).await?);
     }
     let account = match &b.credit_account_id {
         Some(id) => Some(

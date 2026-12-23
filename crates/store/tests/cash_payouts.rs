@@ -48,6 +48,7 @@ async fn drawer_shares_and_payouts() {
             invoice_id: Some(abdul.invoice_id.clone()),
             charges: abdul.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), quantity: c.quantity }).collect(),
             extra: vec![],
+            packages: vec![],
             discount_pct: 0,
             credit_account_id: None,
             payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),

@@ -6,16 +6,37 @@ use crate::app::Ctx;
 use crate::model::{CreditAccount, InvoiceOut, ReadyCard, Service};
 use crate::util::ago;
 use clinicflow_domain::Paise;
-use clinicflow_domain::billing::{Line, totals};
+use clinicflow_domain::billing::{Line, split_price, totals};
 use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, Stepper, parse_rupees, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use serde::Deserialize;
 use serde_json::json;
+
+/// A health package as the counter offers it (port step 7d).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(crate) struct Package {
+    pub id: String,
+    pub name: String,
+    pub price: i64,
+    pub items: Vec<PackageItem>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(crate) struct PackageItem {
+    pub service_id: String,
+    pub name: String,
+    pub list_price: i64,
+    pub tax_rate: i64,
+    pub quantity: i64,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct BillLine {
     charge_id: Option<String>,
     service_id: Option<String>,
+    /// Lines of a health package go together; the server prices them the same way.
+    package_id: Option<String>,
     name: String,
     price: i64,
     gst_pct: i64,
@@ -38,6 +59,7 @@ pub fn Billing() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let cards = RwSignal::new(Vec::<ReadyCard>::new());
     let services = RwSignal::new(Vec::<Service>::new());
+    let packages = RwSignal::new(Vec::<Package>::new());
     let accounts = RwSignal::new(Vec::<CreditAccount>::new());
     let doctor = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
@@ -59,6 +81,9 @@ pub fn Billing() -> impl IntoView {
     spawn_local(async move {
         if let Ok(s) = api::get::<Data<Vec<Service>>>("/billing/services").await {
             services.set(s.data);
+        }
+        if let Ok(p) = api::get::<Data<Vec<Package>>>("/billing/packages").await {
+            packages.set(p.data);
         }
         if let Ok(a) = api::get::<Data<Vec<CreditAccount>>>("/billing/accounts").await {
             accounts.set(a.data);
@@ -118,7 +143,7 @@ pub fn Billing() -> impl IntoView {
             <section class="pane-work" aria-label="Bill">
                 {move || match (done.get(), card.get()) {
                     (Some(b), _) => view! { <Paid bill=b on_next=move || { done.set(None); card.set(None); load(); }/> }.into_any(),
-                    (None, Some(c)) => view! { <Bill card=c services=services accounts=accounts on_paid=move |b| { done.set(Some(b)); } on_back=move || card.set(None)/> }.into_any(),
+                    (None, Some(c)) => view! { <Bill card=c services=services packages=packages accounts=accounts on_paid=move |b| { done.set(Some(b)); } on_back=move || card.set(None)/> }.into_any(),
                     (None, None) => view! { <Empty title="Pick a patient to bill" hint="Their tests and consultation are added to the bill for you."/> }.into_any(),
                 }}
             </section>
@@ -151,6 +176,7 @@ fn Paid(bill: InvoiceOut, on_next: impl Fn() + Send + Sync + 'static) -> impl In
 fn Bill(
     card: ReadyCard,
     services: RwSignal<Vec<Service>>,
+    packages: RwSignal<Vec<Package>>,
     accounts: RwSignal<Vec<CreditAccount>>,
     on_paid: impl Fn(InvoiceOut) + Clone + Send + Sync + 'static,
     on_back: impl Fn() + Send + Sync + 'static,
@@ -161,6 +187,7 @@ fn Bill(
             .map(|c| BillLine {
                 charge_id: Some(c.id.clone()),
                 service_id: None,
+                package_id: None,
                 name: c.description.clone(),
                 price: c.unit_price,
                 gst_pct: c.tax_rate,
@@ -211,6 +238,9 @@ fn Bill(
             lines.get().iter().filter(|l| l.include && l.charge_id.is_some()).map(|l| json!({"id": l.charge_id, "quantity": l.qty})).collect();
         let extra: Vec<_> =
             lines.get().iter().filter(|l| l.include && l.service_id.is_some()).map(|l| json!({"service_id": l.service_id, "quantity": l.qty})).collect();
+        let mut package_ids: Vec<String> = lines.get().iter().filter(|l| l.include).filter_map(|l| l.package_id.clone()).collect();
+        package_ids.dedup();
+        let package_lines: Vec<_> = package_ids.iter().map(|id| json!({"package_id": id})).collect();
         let credit = on_credit().then(|| account.get()).filter(|a| !a.is_empty());
         if on_credit() && credit.is_none() {
             error.set(Some("Pick the insurance or company to bill".into()));
@@ -225,7 +255,7 @@ fn Bill(
             })
         });
         let body = json!({
-            "patient_id": patient_id, "encounter_id": encounter_id, "invoice_id": invoice_id, "charges": charges, "extra": extra,
+            "patient_id": patient_id, "encounter_id": encounter_id, "invoice_id": invoice_id, "charges": charges, "extra": extra, "packages": package_lines,
             "discount_pct": discount.get().trim().parse::<i64>().unwrap_or(0),
             "credit_account_id": credit, "payment": payment, "collect_dues": collect_due.get(),
         });
@@ -241,9 +271,41 @@ fn Bill(
     };
 
     let add_service = move |id: String| {
-        if let Some(s) = services.get().into_iter().find(|s| s.id == id) {
+        if let Some(pid) = id.strip_prefix("pkg:") {
+            if let Some(p) = packages.get().into_iter().find(|p| p.id == pid) {
+                let shares = split_price(p.price, &p.items.iter().map(|i| i.list_price * i.quantity).collect::<Vec<_>>());
+                lines.update(|ls| {
+                    for (i, share) in p.items.iter().zip(shares) {
+                        let (qty, price, name) = if share % i.quantity == 0 {
+                            (i.quantity, share / i.quantity, format!("{} — {}", i.name, p.name))
+                        } else {
+                            (1, share, format!("{} × {} — {}", i.name, i.quantity, p.name))
+                        };
+                        ls.push(BillLine {
+                            charge_id: None,
+                            service_id: None,
+                            package_id: Some(p.id.clone()),
+                            name,
+                            price,
+                            gst_pct: i.tax_rate,
+                            qty,
+                            include: true,
+                        });
+                    }
+                });
+            }
+        } else if let Some(s) = services.get().into_iter().find(|s| s.id == id) {
             lines.update(|ls| {
-                ls.push(BillLine { charge_id: None, service_id: Some(s.id), name: s.name, price: s.default_price, gst_pct: s.tax_rate, qty: 1, include: true })
+                ls.push(BillLine {
+                    charge_id: None,
+                    service_id: Some(s.id),
+                    package_id: None,
+                    name: s.name,
+                    price: s.default_price,
+                    gst_pct: s.tax_rate,
+                    qty: 1,
+                    include: true,
+                })
             });
         }
         add.set(String::new());
@@ -276,9 +338,23 @@ fn Bill(
                         <tbody>
                             {move || lines.get().into_iter().enumerate().map(|(i, l)| view! {
                                 <tr>
-                                    <td class="c-chk"><input type="checkbox" aria-label=format!("Include {}", l.name) prop:checked=l.include on:change=move |ev| { let on = event_target_checked(&ev); lines.update(|ls| ls[i].include = on); }/></td>
+                                    <td class="c-chk"><input type="checkbox" aria-label=format!("Include {}", l.name) prop:checked=l.include on:change={
+                                        let pkg = l.package_id.clone();
+                                        move |ev| {
+                                            let on = event_target_checked(&ev);
+                                            // A package's lines go together.
+                                            lines.update(|ls| match &pkg {
+                                                Some(p) => ls.iter_mut().filter(|x| x.package_id.as_ref() == Some(p)).for_each(|x| x.include = on),
+                                                None => ls[i].include = on,
+                                            });
+                                        }
+                                    }/></td>
                                     <td class="c-item">{l.name.clone()}{(l.gst_pct > 0).then(|| view! { <div class="muted small">{format!("GST {}%", l.gst_pct)}</div> })}</td>
-                                    <td class="c-qty"><Stepper value=l.qty min=1 label="Quantity" on_change=Callback::new(move |q| lines.update(|ls| ls[i].qty = q))/></td>
+                                    <td class="c-qty">{if l.package_id.is_some() {
+                                        view! { <span class="muted">{l.qty}</span> }.into_any()
+                                    } else {
+                                        view! { <Stepper value=l.qty min=1 label="Quantity" on_change=Callback::new(move |q| lines.update(|ls| ls[i].qty = q))/> }.into_any()
+                                    }}</td>
                                     <td class="amt">{rs(l.price * l.qty)}</td>
                                 </tr>
                             }).collect_view()}
@@ -289,6 +365,11 @@ fn Bill(
                             <label for="addsvc">"Add a test or service"</label>
                             <select id="addsvc" class="input" prop:value=move || add.get() on:change=move |ev| add_service(event_target_value(&ev))>
                                 <option value="">"Pick one"</option>
+                                {move || (!packages.get().is_empty()).then(|| view! {
+                                    <optgroup label="Packages">
+                                        {packages.get().into_iter().map(|p| view! { <option value=format!("pkg:{}", p.id)>{format!("{}, {}", p.name, rs(p.price))}</option> }).collect_view()}
+                                    </optgroup>
+                                })}
                                 {move || services.get().into_iter().map(|s| view! { <option value=s.id.clone()>{format!("{}, {}", s.name, rs(s.default_price))}</option> }).collect_view()}
                             </select>
                         </div>

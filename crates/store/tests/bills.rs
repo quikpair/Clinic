@@ -24,6 +24,7 @@ fn bill_of(card: &billing::ReadyCard, account: Option<String>, payment: Option<b
         invoice_id: Some(card.invoice_id.clone()),
         charges: card.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), quantity: c.quantity }).collect(),
         extra: vec![],
+        packages: vec![],
         discount_pct: 0,
         credit_account_id: account,
         payment,

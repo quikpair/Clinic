@@ -42,6 +42,7 @@ pub async fn top_up(db: &Db) -> Result<()> {
         ("radiologist@demo", "Dr. Joseph Kurian", Role::Radiologist),
         ("pharmacyhead@demo", "Faisal", Role::PharmacyManager),
         ("accounts@demo", "Meera", Role::Accountant),
+        ("billing@demo", "Anitha", Role::BillingStaff),
     ] {
         let have: i64 = sqlx::query_scalar(&db.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM users WHERE email = ?")).bind(email).fetch_one(db.pool()).await?;
         if have == 0 {
@@ -95,6 +96,7 @@ pub async fn seed(db: &Db) -> Result<bool> {
         ("radiologist@demo", "Dr. Joseph Kurian", Role::Radiologist),
         ("pharmacyhead@demo", "Faisal", Role::PharmacyManager),
         ("accounts@demo", "Meera", Role::Accountant),
+        ("billing@demo", "Anitha", Role::BillingStaff),
     ] {
         user_ids.insert(email, auth::create_user(&mut tx, email, name, role, PASSWORD, Some(&clinic)).await?);
     }
@@ -352,6 +354,7 @@ pub async fn seed(db: &Db) -> Result<bool> {
         medicine_id: None,
         batch_id: None,
         practitioner_id: None,
+        health_package_id: None,
     }];
     let header = billing::Header {
         source_module: "laboratory",

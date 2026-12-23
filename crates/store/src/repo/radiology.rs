@@ -465,6 +465,7 @@ pub async fn register(tx: &mut Tx, n: &NewScanOrder, user_id: &str, clinic_id: &
         invoice_id: None,
         charges: vec![],
         extra,
+        packages: vec![],
         discount_pct: 0,
         credit_account_id: None,
         payment: n.payment.clone(),

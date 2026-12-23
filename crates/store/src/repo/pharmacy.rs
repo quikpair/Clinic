@@ -258,6 +258,7 @@ pub async fn sell(tx: &mut Tx, s: &Sale, user_id: &str, clinic_id: &str, is_admi
                 medicine_id: Some(l.medicine_id.clone()),
                 batch_id: Some(p.batch_id.clone()),
                 practitioner_id: None,
+                health_package_id: None,
             });
             picks.push(Pick { medicine_id: l.medicine_id.clone(), batch_id: p.batch_id, qty: p.qty, mrp: price, tax });
         }

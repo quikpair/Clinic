@@ -90,6 +90,43 @@ struct Bill {
     refunds: Vec<Refund>,
     refundable: i64,
     can_void: bool,
+    #[serde(default)]
+    approvals: Vec<Approval>,
+    #[serde(default)]
+    approval_above: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Approval {
+    id: String,
+    #[serde(default)]
+    invoice_no: Option<String>,
+    #[serde(default)]
+    patient_name: Option<String>,
+    amount: i64,
+    method_code: String,
+    reason: String,
+    status: String,
+    #[serde(default)]
+    requested_by_name: Option<String>,
+    requested_at: i64,
+    #[serde(default)]
+    decided_by_name: Option<String>,
+    #[serde(default)]
+    decision_note: Option<String>,
+    #[serde(default)]
+    refund_no: Option<String>,
+}
+
+fn approval_badge(status: &str) -> AnyView {
+    let (tone, text) = match status {
+        "pending" => ("warn", "Waiting"),
+        "approved" => ("ok", "Approved"),
+        "rejected" => ("bad", "Rejected"),
+        "completed" => ("ok", "Given back"),
+        _ => ("", "Withdrawn"),
+    };
+    view! { <Badge tone=tone>{text}</Badge> }.into_any()
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -198,13 +235,18 @@ pub fn BillsPage() -> impl IntoView {
     view! {
         <div class="page">
             <div class="chips" role="radiogroup" aria-label="Show">
-                {[("bills", "Bills"), ("owed", "Owed"), ("collections", "Collections")].into_iter().map(|(k, label)| view! {
+                {[("bills", "Bills"), ("owed", "Owed"), ("collections", "Collections"), ("packages", "Packages"), ("approvals", "Approvals")]
+                    .into_iter()
+                    .filter(|(k, _)| *k != "approvals" || role(&["accountant"]))
+                    .map(|(k, label)| view! {
                     <button class="chip" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
                 }).collect_view()}
             </div>
             {move || match tab.get() {
                 "owed" => view! { <OwedPart/> }.into_any(),
                 "collections" => view! { <CollectionsPart/> }.into_any(),
+                "packages" => view! { <super::packages::PackagesPart/> }.into_any(),
+                "approvals" => view! { <ApprovalsPart/> }.into_any(),
                 _ => view! { <BillsPart/> }.into_any(),
             }}
         </div>
@@ -311,6 +353,13 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
         load();
         reload.run(());
     };
+    let can_approve = role(&["accountant"]);
+    // Above the clinic's limit, someone who may not approve refunds asks for approval instead.
+    let needs_ok = move || {
+        let above = data.with(|b| b.as_ref().map(|b| b.approval_above).unwrap_or(0));
+        !can_approve && above > 0 && parse_rupees(&amount.get()).is_some_and(|a| a > above)
+    };
+    let act = move |id: String, what: &'static str| save(format!("/billing/refund-approvals/{id}/{what}"), json!({}), busy, error, done);
     let go = move |_| match doing.get_untracked() {
         "void" => save(format!("/billing/bills/{}/void", id.get_value()), json!({"reason": reason.get_untracked()}), busy, error, done),
         _ => {
@@ -319,7 +368,8 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                 return;
             };
             let body = json!({"amount": paise, "method": method.get_untracked(), "reason": reason.get_untracked(), "reference": reference.get_untracked()});
-            save(format!("/billing/bills/{}/refund", id.get_value()), body, busy, error, done);
+            let path = if needs_ok() { "refund-approvals" } else { "refund" };
+            save(format!("/billing/bills/{}/{path}", id.get_value()), body, busy, error, done);
         }
     };
     view! {
@@ -386,6 +436,28 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                             </ul>
                         })}
                     </div>
+                    {(!b.approvals.is_empty()).then(|| view! {
+                        <div class="section">
+                            <h3>"Refund requests"</h3>
+                            <ul class="moves">
+                                {b.approvals.clone().into_iter().map(|ap| {
+                                    let (id1, id2) = (ap.id.clone(), ap.id.clone());
+                                    let st = ap.status.clone();
+                                    view! {
+                                        <li><span class="grow"><b class="mono">{format!("{} · {}", rs(ap.amount), method_label(&ap.method_code))}</b>
+                                            <div class="sub">{format!("{} · asked by {} {}{}{}", ap.reason, ap.requested_by_name.clone().unwrap_or_default(), ago(ap.requested_at),
+                                                ap.decided_by_name.clone().map(|d| format!(" · {} by {d}", if st == "rejected" { "rejected" } else { "approved" })).unwrap_or_default(),
+                                                ap.decision_note.clone().map(|n| format!(" · {n}")).unwrap_or_default())}</div></span>
+                                            <span class="row-end">
+                                                {approval_badge(&st)}
+                                                {(can_refund && st == "approved").then(|| view! { <button class="btn primary small" disabled=move || busy.get() on:click=move |_| act(id1.clone(), "complete")>"Give back"</button> })}
+                                                {(can_refund && (st == "pending" || st == "approved")).then(|| view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| act(id2.clone(), "cancel")>"Withdraw"</button> })}
+                                            </span></li>
+                                    }
+                                }).collect_view()}
+                            </ul>
+                        </div>
+                    })}
                     <Show when=move || doing.get().is_empty()>
                         <div class="section row-end">
                             <button class="btn" on:click=|_| { let _ = web_sys::window().map(|w| w.print()); }>"Print"</button>
@@ -413,9 +485,12 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                             <div class="field"><label for="rf-why">"Why"</label>
                                 <input id="rf-why" class="input" autocomplete="off" placeholder=move || if doing.get() == "void" { "e.g. Billed twice" } else { "e.g. Test not done" }
                                     prop:value=move || reason.get() on:input=move |ev| reason.set(event_target_value(&ev))/></div>
+                            <Show when=needs_ok>
+                                <p class="muted small">{move || format!("Refunds above {} need approval from the accountant.", rs(data.with(|b| b.as_ref().map(|b| b.approval_above).unwrap_or(0))))}</p>
+                            </Show>
                             <div class="row-end">
                                 <button class="btn" on:click=move |_| doing.set("")>"Cancel"</button>
-                                <button class="btn primary" disabled=move || busy.get() on:click=go>{move || if doing.get() == "void" { "Void bill" } else { "Give back" }}</button>
+                                <button class="btn primary" disabled=move || busy.get() on:click=go>{move || if doing.get() == "void" { "Void bill" } else if needs_ok() { "Ask for approval" } else { "Give back" }}</button>
                             </div>
                         </div></div>
                     </Show>
@@ -631,5 +706,87 @@ fn CollectionsPart() -> impl IntoView {
                 </div>
             })}
         })}
+    }
+}
+
+#[component]
+fn ApprovalsPart() -> impl IntoView {
+    let data = RwSignal::new(None::<Vec<Approval>>);
+    let limit = RwSignal::new(None::<serde_json::Value>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let rejecting = RwSignal::new(None::<String>);
+    let note = RwSignal::new(String::new());
+    let new_limit = RwSignal::new(String::new());
+    let admin = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.is_admin()));
+    let load = move || {
+        get("/billing/refund-approvals".into(), data, error);
+        get("/billing/refund-approvals/limit".into(), limit, error);
+    };
+    load();
+    let decide = move |id: String, approve: bool| {
+        let body = json!({"approve": approve, "note": if approve { None } else { Some(note.get_untracked()) }});
+        save(format!("/billing/refund-approvals/{id}/decide"), body, busy, error, move |_| {
+            rejecting.set(None);
+            note.set(String::new());
+            load();
+        });
+    };
+    let above = move || limit.get().and_then(|v| v["above"].as_i64()).unwrap_or(0);
+    let set_limit = move |_| {
+        let paise = parse_rupees(&new_limit.get_untracked()).unwrap_or(0);
+        save("/billing/refund-approvals/limit".into(), json!({"above": paise}), busy, error, move |_| {
+            new_limit.set(String::new());
+            load();
+        });
+    };
+    view! {
+        <ErrorNote error=error/>
+        <div class="panel section">
+            <p>{move || if above() > 0 { format!("Refunds above {} need approval.", rs(above())) } else { "Any refund can be given back without approval.".to_string() }}</p>
+            {admin.then(|| view! {
+                <div class="bill-filters">
+                    <label class="inline-field">"Approval needed above"<input class="input" inputmode="decimal" placeholder="₹ (0 = never)"
+                        prop:value=move || new_limit.get() on:input=move |ev| new_limit.set(event_target_value(&ev))/></label>
+                    <button class="btn" disabled=move || busy.get() on:click=set_limit>"Save"</button>
+                </div>
+            })}
+        </div>
+        {move || match data.get() {
+            None => view! { <p class="muted">"Loading…"</p> }.into_any(),
+            Some(v) if v.is_empty() => view! { <Empty title="No refund requests"/> }.into_any(),
+            Some(v) => view! {
+                <div class="panel">
+                    {v.into_iter().map(|ap| {
+                        let (a, r, r2) = (ap.id.clone(), ap.id.clone(), ap.id.clone());
+                        let pending = ap.status == "pending";
+                        view! {
+                            <div class="li approval">
+                                <span class="grow"><strong>{format!("{} · {}", rs(ap.amount), ap.patient_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "Walk-in".into()))}</strong>
+                                    <div class="sub">{format!("{} · {} · {} · asked by {} {}", ap.invoice_no.clone().unwrap_or_default(), method_label(&ap.method_code), ap.reason,
+                                        ap.requested_by_name.clone().unwrap_or_default(), ago(ap.requested_at))}</div>
+                                    {(!pending).then(|| view! { <div class="sub">{format!("{}{}{}", ap.decided_by_name.clone().map(|d| format!("Decided by {d}")).unwrap_or_default(),
+                                        ap.decision_note.clone().map(|n| format!(" · {n}")).unwrap_or_default(), ap.refund_no.clone().map(|n| format!(" · given back {n}")).unwrap_or_default())}</div> })}
+                                    <Show when=move || rejecting.get().as_deref() == Some(r2.as_str())>
+                                        <div class="bill-filters reject-row">
+                                            <input class="input grow" aria-label="Why it is rejected" placeholder="Why it is rejected" prop:value=move || note.get() on:input=move |ev| note.set(event_target_value(&ev))/>
+                                            <button class="btn danger" disabled=move || busy.get() on:click={ let r = r.clone(); move |_| decide(r.clone(), false) }>"Reject"</button>
+                                        </div>
+                                    </Show>
+                                </span>
+                                {if pending {
+                                    view! { <span class="row-end">
+                                        <button class="btn" on:click={ let id = ap.id.clone(); move |_| rejecting.set(Some(id.clone())) }>"Reject…"</button>
+                                        <button class="btn primary" disabled=move || busy.get() on:click=move |_| decide(a.clone(), true)>"Approve"</button>
+                                    </span> }.into_any()
+                                } else {
+                                    approval_badge(&ap.status)
+                                }}
+                            </div>
+                        }
+                    }).collect_view()}
+                </div>
+            }.into_any(),
+        }}
     }
 }

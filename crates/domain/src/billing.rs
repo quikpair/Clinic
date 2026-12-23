@@ -164,8 +164,36 @@ impl Method {
     }
 }
 
+/// A health package's price shared across its services in proportion to their list prices (`weights`, already
+/// times quantity), so revenue by service stays right. Rounded down; what is left over goes to the largest line.
+/// With no list prices at all, shared equally.
+pub fn split_price(price: i64, weights: &[i64]) -> Vec<i64> {
+    if weights.is_empty() {
+        return Vec::new();
+    }
+    let total: i64 = weights.iter().map(|w| (*w).max(0)).sum();
+    let mut out: Vec<i64> = if total == 0 {
+        vec![price / weights.len() as i64; weights.len()]
+    } else {
+        weights.iter().map(|w| (price as i128 * (*w).max(0) as i128 / total as i128) as i64).collect()
+    };
+    let left = price - out.iter().sum::<i64>();
+    let biggest = (0..weights.len()).max_by_key(|&i| (weights[i], i)).unwrap_or(0);
+    out[biggest] += left;
+    out
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn package_price_shared_by_list_price() {
+        let v = split_price(149_900, &[30_000, 30_000, 60_000, 45_000, 65_000]);
+        assert_eq!(v.iter().sum::<i64>(), 149_900);
+        assert_eq!(v, vec![19_552, 19_552, 39_104, 29_328, 42_364]);
+        assert_eq!(split_price(1_000, &[0, 0, 0]), vec![333, 333, 334]);
+        assert!(split_price(1_000, &[]).is_empty());
+    }
     use super::*;
 
     fn svc(name: &str, rupees: i64, gst: i64) -> Line {
