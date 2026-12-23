@@ -83,6 +83,30 @@ pub async fn seed(db: &Db) -> Result<bool> {
             vec![json!(clinicflow_domain::new_id()), json!(id), json!(clinic), json!(fee), json!(15_000), json!(7), json!(1), json!(30), json!(1)],
         )
         .await?;
+        // Hours Monday–Saturday: time slots in the morning, a token session in the evening (Bookings).
+        for weekday in 1..=6 {
+            for (start, end, mode, minutes, max) in [("09:00", "13:00", "slot", 15, None), ("17:00", "20:00", "token", 10, Some(30))] {
+                put(
+                    &mut tx,
+                    "practitioner_schedules",
+                    "id, practitioner_id, clinic_id, weekday, start_time, end_time, slot_minutes, capacity_per_slot, max_bookings, booking_mode, is_active",
+                    vec![
+                        json!(clinicflow_domain::new_id()),
+                        json!(id),
+                        json!(clinic),
+                        json!(weekday),
+                        json!(start),
+                        json!(end),
+                        json!(minutes),
+                        json!(1),
+                        json!(max),
+                        json!(mode),
+                        json!(1),
+                    ],
+                )
+                .await?;
+            }
+        }
         docs.push(id);
     }
 

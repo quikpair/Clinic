@@ -1,4 +1,5 @@
 pub mod billing;
+pub mod bookings;
 pub mod doctors;
 pub mod login;
 pub mod patients;

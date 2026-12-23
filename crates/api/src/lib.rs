@@ -25,6 +25,8 @@ pub struct AppState {
     pub files_dir: std::path::PathBuf,
     /// Short-lived private links to open a file (token → what it opens). Kept in memory: a restart ends them.
     pub links: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, routes::patients::FileLink>>>,
+    /// Online booking: phones that passed their code (ticket → phone). In memory, like `links`.
+    pub tickets: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, routes::bookings::Ticket>>>,
 }
 
 pub fn router(state: AppState) -> axum::Router {

@@ -34,6 +34,7 @@ pub enum Permission {
     PatientsMerge,
     ClinicalDocuments,
     EncountersCheckIn,
+    BookingsManage,
     EncountersFinish,
     InvoicesCreate,
     PaymentsCollect,
@@ -124,8 +125,10 @@ impl Role {
         use Permission::*;
         match self {
             Role::CompanyAdmin | Role::ClinicAdmin => true,
-            Role::Receptionist => matches!(p, PatientsView | PatientsEdit | EncountersCheckIn | InvoicesCreate | PaymentsCollect | WhatsAppReply),
-            Role::BookingOperator => matches!(p, PatientsView | PatientsEdit | EncountersCheckIn | WhatsAppReply),
+            Role::Receptionist => {
+                matches!(p, PatientsView | PatientsEdit | EncountersCheckIn | BookingsManage | InvoicesCreate | PaymentsCollect | WhatsAppReply)
+            }
+            Role::BookingOperator => matches!(p, PatientsView | PatientsEdit | EncountersCheckIn | BookingsManage | WhatsAppReply),
             Role::BillingStaff | Role::Accountant => matches!(p, PatientsView | InvoicesCreate | PaymentsCollect),
             Role::Nurse => matches!(p, PatientsView | EncountersCheckIn | ClinicalDocuments),
             Role::Doctor => matches!(p, PatientsView | PatientsEdit | EncountersFinish | ClinicalDocuments),
@@ -138,12 +141,13 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 12] = [
+    pub const ALL: [Permission; 13] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
         Permission::ClinicalDocuments,
         Permission::EncountersCheckIn,
+        Permission::BookingsManage,
         Permission::EncountersFinish,
         Permission::InvoicesCreate,
         Permission::PaymentsCollect,
@@ -160,6 +164,7 @@ impl Permission {
             Permission::PatientsMerge => "patients.merge",
             Permission::ClinicalDocuments => "documents.clinical",
             Permission::EncountersCheckIn => "encounters.check_in",
+            Permission::BookingsManage => "bookings.manage",
             Permission::EncountersFinish => "encounters.finish",
             Permission::InvoicesCreate => "invoices.create",
             Permission::PaymentsCollect => "payments.collect",
@@ -182,6 +187,7 @@ impl Permission {
             Permission::PatientsMerge => "Merge duplicate patients",
             Permission::ClinicalDocuments => "Open clinical documents (lab and scan reports…)",
             Permission::EncountersCheckIn => "Check in, give tokens, call next",
+            Permission::BookingsManage => "Book, move and cancel appointments",
             Permission::EncountersFinish => "Finish consultations",
             Permission::InvoicesCreate => "Make bills",
             Permission::PaymentsCollect => "Take payments",
@@ -195,7 +201,7 @@ impl Permission {
     pub fn group(self) -> &'static str {
         match self {
             Permission::PatientsView | Permission::PatientsEdit | Permission::PatientsMerge | Permission::ClinicalDocuments => "Patients",
-            Permission::EncountersCheckIn | Permission::EncountersFinish => "Reception and doctor",
+            Permission::EncountersCheckIn | Permission::BookingsManage | Permission::EncountersFinish => "Reception and doctor",
             Permission::InvoicesCreate | Permission::PaymentsCollect | Permission::InvoicesDiscountAny => "Billing",
             Permission::PharmacySell => "Pharmacy",
             Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",

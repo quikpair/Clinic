@@ -1,0 +1,142 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClinicFlow bookings — mock-up</title><style>
+:root{--ink:#1B2430;--muted:#5D6B74;--line:#DCE2E0;--paper:#fff;--bg:#F4F6F5;--blue:#1767A8;--blue-soft:#E4EEF7;--ok:#246546;--ok-soft:#E2F1E8;--warn:#8A5A00;--warn-soft:#FCF1DA;--bad:#A83A2C;--chrome:#E8ECEA}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;color:var(--ink);background:#D9DFDC}
+.intro{max-width:1180px;margin:24px auto 8px;padding:0 16px}.intro h1{margin:0 0 4px;font-size:22px}.intro p{margin:0;color:var(--muted);max-width:75ch}
+.screen-name{max-width:1180px;margin:28px auto 8px;padding:0 16px;font-weight:700;font-size:16px}
+.screen-name small{font-weight:400;color:var(--muted)}
+.frame{max-width:1180px;margin:0 auto;border-radius:12px;overflow:hidden;box-shadow:0 2px 10px rgba(27,36,48,.18);background:var(--bg);display:grid;grid-template-columns:76px 210px 1fr;min-height:560px;position:relative}
+.rail{background:var(--ink);color:#AFC0C8;display:flex;flex-direction:column;align-items:center;gap:16px;padding:14px 0;font-size:11px}
+.rail .logo{width:40px;height:40px;border-radius:10px;background:#fff}
+.rail span{display:block;text-align:center;padding:6px 4px;border-radius:8px;width:62px}.rail .on{background:#2B3744;color:#fff;box-shadow:inset 3px 0 0 #E3A21A}
+.side{background:var(--paper);border-right:1px solid var(--line);padding:16px 10px}
+.side h2{font-size:13px;color:var(--muted);margin:2px 8px 10px;font-weight:700}
+.side a{display:block;padding:9px 10px;border-radius:8px;color:var(--ink);text-decoration:none}.side a.on{background:var(--blue-soft);color:var(--blue);font-weight:700}
+.main{display:flex;flex-direction:column;min-width:0}
+.top{background:var(--paper);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.top h3{margin:0;font-size:19px}.top p{margin:0;color:var(--muted)}
+.content{padding:18px 20px;display:grid;gap:14px;align-content:start}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.sec{padding:14px 16px;border-bottom:1px solid var(--line)}.sec:last-child{border-bottom:0}
+.sec-title{font-weight:700;margin-bottom:8px}
+.btn{border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:8px 14px;font:inherit;font-weight:700;color:var(--ink)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.danger{color:var(--bad);border-color:#E6C3BD}
+.toolbar{display:flex;gap:10px}.toolbar .search{flex:1;border:1px solid #C9D2CF;border-radius:8px;padding:8px 12px;color:var(--muted);background:#fff}
+.li{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid var(--line)}.li:first-child{border-top:0}
+.li .grow{flex:1;min-width:0}.sub{color:var(--muted);font-size:13px}
+.av{width:34px;height:34px;border-radius:50%;background:var(--chrome);display:grid;place-items:center;font-weight:700;font-size:12px}
+.badge{border-radius:99px;padding:2px 9px;font-weight:700;font-size:12px;white-space:nowrap;background:var(--chrome)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}.badge.info{background:var(--blue-soft);color:#134F80}.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.form2{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.f label{display:block;font-weight:700;margin-bottom:4px;font-size:13px}.f .in{border:1px solid #C9D2CF;border-radius:7px;padding:8px 10px;background:#fff;min-height:36px}.f .hint{color:var(--muted);font-size:12px;margin-top:3px}
+.f.wide{grid-column:1/-1}
+.radio{border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin-top:6px}.radio.on{border-color:var(--blue);background:var(--blue-soft)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:430px;background:var(--paper);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(27,36,48,.16);display:flex;flex-direction:column}
+.sheet .head{padding:16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}.sheet .head b{font-size:17px}
+.sheet .body{padding:16px;display:grid;gap:12px;overflow:auto;flex:1;align-content:start}.sheet .foot{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.dim::after{content:"";position:absolute;inset:0 430px 0 0;background:rgba(27,36,48,.25)}
+.rolerow{display:grid;grid-template-columns:1fr 1fr 28px;gap:8px;align-items:center}
+.perm{display:flex;gap:8px;align-items:flex-start;padding:5px 0}.perm .box{width:16px;height:16px;border:1.5px solid #8A979E;border-radius:4px;margin-top:2px;flex:none}.perm .box.on{background:var(--blue);border-color:var(--blue)}.perm.off{color:#9AA6AC}
+.meter{height:8px;border-radius:9px;background:var(--chrome);overflow:hidden;margin-top:6px}.meter i{display:block;height:100%;background:var(--blue)}.meter i.warn{background:#D99A1E}
+.mods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.mod{border:1px solid var(--line);border-radius:8px;padding:9px 12px;display:flex;justify-content:space-between}
+.phone{width:375px;margin:0 auto;border-radius:28px;border:10px solid var(--ink);background:var(--bg);overflow:hidden;min-height:640px;display:flex;flex-direction:column}
+.phone .top{padding:12px 14px}.phone .content{padding:12px}
+.tabsb{margin-top:auto;background:var(--paper);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:8px 0;font-size:11px;color:var(--muted)}.tabsb .on{color:var(--blue);font-weight:700}
+.notes{max-width:1180px;margin:10px auto 0;padding:0 16px;color:var(--muted);font-size:13px}
+.notes li{margin:3px 0}
+.pair{display:grid;grid-template-columns:375px 1fr;gap:28px;max-width:1180px;margin:0 auto;padding:0 16px;align-items:start}
+.frame{min-width:1100px}.scroller{max-width:1180px;margin:0 auto;overflow-x:auto}
+@media (max-width:1200px){.scroller{zoom:.72}}
+@media (max-width:860px){.scroller{zoom:.5}.pair{grid-template-columns:1fr}}
+
+.chips{display:flex;gap:6px}.chip{border:1px solid #C9D2CF;border-radius:99px;padding:5px 13px;font-weight:700;font-size:13px;background:#fff}.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.bigsearch{border:2px solid var(--blue);border-radius:9px;padding:10px 12px;font-size:17px;background:#fff;display:flex;justify-content:space-between}
+.mrn{font-family:"Atkinson Hyperlegible Mono",ui-monospace,monospace;font-size:12.5px;color:var(--muted)}
+.ptabs{display:flex;gap:4px;border-bottom:1px solid var(--line);padding:0 16px;background:var(--paper)}.ptabs span{padding:10px 12px;color:var(--muted);font-weight:700;border-bottom:3px solid transparent}.ptabs .on{color:var(--ink);border-color:var(--blue)}
+.why{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}.why span{font-size:11.5px;border-radius:99px;padding:1px 8px;background:var(--blue-soft);color:#134F80;font-weight:700}.why span.diff{background:var(--warn-soft);color:var(--warn)}
+.match{border:1px solid var(--line);border-radius:9px;padding:10px 12px;display:flex;gap:10px;align-items:center}
+.drop{border:2px dashed #B9C5C1;border-radius:10px;padding:22px;text-align:center;color:var(--muted)}
+.cmp{display:grid;grid-template-columns:120px 1fr 1fr;gap:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;font-size:13px}.cmp>div{padding:8px 10px;border-top:1px solid var(--line)}.cmp>div:nth-child(-n+3){border-top:0;font-weight:700;background:var(--chrome)}.cmp .pick{background:var(--blue-soft);font-weight:700}
+.week{display:grid;grid-template-columns:70px 1fr;gap:0;border:1px solid var(--line);border-radius:9px;overflow:hidden}.week>div{padding:9px 12px;border-top:1px solid var(--line)}.week>div:nth-child(-n+2){border-top:0}.week .d{font-weight:700;background:var(--chrome)}
+.sess{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:4px 10px;margin:2px 6px 2px 0;background:#fff;font-size:13px}.sess.tok{border-color:#E8C77A;background:var(--warn-soft)}
+.fee{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr 1fr auto;gap:0;font-size:13px}.fee>div{padding:10px 12px;border-top:1px solid var(--line)}.fee .h{font-weight:700;color:var(--muted);border-top:0}
+.slots{display:flex;flex-wrap:wrap;gap:6px}.slot{border:1px solid #DCE2E0;border-radius:7px;padding:6px 10px;font-size:13px;background:#fff}.slot.on{background:#1767A8;color:#fff;border-color:#1767A8}.slot.off{color:#9aa6ad;text-decoration:line-through;background:#F4F6F5}
+.day{display:flex;gap:6px;align-items:center}.tok{font-weight:700;background:#FBF1DA;color:#6B4A00;border-radius:6px;padding:2px 8px;font-size:13px}
+.otp{display:flex;gap:8px}.otp span{width:40px;height:46px;border:1px solid #7B8A86;border-radius:8px;display:grid;place-items:center;font-size:20px;font-weight:700}
+</style></head><body>
+<div class="intro"><h1>Bookings — mock-up</h1>
+<p>Port step 3. A <b>Bookings</b> item in the rail for reception, booking operators and admins. An appointment is a planned time; a token is a place in the queue — check-in turns one into the other. Doctors' hours, time off and clinic closures (step 2) decide the free times.</p></div>
+
+<div class="screen-name">1 · Bookings — one day at a time <small>reception, booking operator, admins</small></div>
+<div class="scroller"><div class="frame" style="grid-template-columns:76px 1fr"><nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Bookings</span><span>Patients</span><span>Billing</span><span>Settings</span></nav>
+<div class="main"><div class="top"><div><h3>Bookings</h3><p>Today's appointments, in clinic time.</p></div><button class="btn primary">New booking</button></div>
+<div class="content">
+<div class="toolbar"><div class="day"><button class="btn">‹</button><span class="chip on">Today · Wed 23 Dec</span><span class="chip">Tomorrow</span><button class="btn">›</button></div>
+<div class="chips"><span class="chip on">All doctors</span><span class="chip">Dr. Anu Mathew</span><span class="chip">Dr. Hari Krishnan</span></div></div>
+<div class="chips"><span class="chip on">All 14</span><span class="chip">Booked 6</span><span class="chip">Confirmed 3</span><span class="chip">Arrived 2</span><span class="chip">Done 2</span><span class="chip">No-show 1</span><span class="chip">Cancelled 1</span></div>
+<p class="sub">2 upcoming not yet confirmed · 3 on the waitlist · 1 booking request waiting for a time</p>
+<div class="panel">
+<div class="li"><span class="tok">9:30</span><span class="grow"><b>Amina</b> <span class="mrn">ASC-000246</span><div class="sub">Dr. Anu Mathew · Follow-up · Online</div></span><span class='badge ok'>Arrived</span><button class='btn'>Details</button></div>
+<div class="li"><span class="tok">9:40</span><span class="grow"><b>Rajan M</b> <span class="mrn">ASC-000118</span><div class="sub">Dr. Anu Mathew · New visit · Front desk</div></span><span class='badge info'>Confirmed</span><button class='btn primary'>Check in</button></div>
+<div class="li"><span class="tok">10:00</span><span class="grow"><b>Fathima</b> <span class="mrn">ASC-000301</span><div class="sub">Dr. Anu Mathew · New visit · WhatsApp</div></span><span class='badge'>Booked</span><button class='btn'>Confirm</button><button class='btn primary'>Check in</button></div>
+<div class="li"><span class="tok">E4</span><span class="grow"><b>Yusuf</b> <span class="mrn">ASC-000247</span><div class="sub">Dr. Hari Krishnan · Evening tokens 5:00–8:00 pm · Front desk</div></span><span class='badge'>Booked</span><button class='btn'>Confirm</button><button class='btn primary'>Check in</button></div>
+</div></div></div></div></div>
+<ul class="notes"><li>Slot bookings show the time; token bookings show the token (M1… morning, E1… evening). Rows are in time order; the doctor and status chips filter.</li>
+<li>Details opens the booking: Confirm, Check in, Reschedule, No-show, Cancel booking, Print, and its history. Check in makes the visit and the queue token (Today), with the doctor's fee as today.</li>
+<li>Toolbar menu: <b>Cancel bookings</b> (a doctor's morning, afternoon, evening or whole day, with a reason; can stop new bookings for that time), <b>Waitlist</b>, <b>Requests</b>.</li></ul>
+
+<div class="screen-name">2 · New booking — patient, doctor, day and time</div>
+<div class="scroller"><div class="frame dim" style="grid-template-columns:76px 1fr"><nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Bookings</span><span>Patients</span><span>Billing</span><span>Settings</span></nav><div class="main"></div>
+<div class="sheet"><div class="head"><b>New booking</b><span>✕</span></div><div class="body">
+<div><span class="h">Patient</span><div class="pick"><b>Fathima</b> <span class="mrn">ASC-000301</span> · F · 41 y <button class="btn">Change</button></div></div>
+<div><span class="h">Doctor</span><div class="chips"><span class="chip on">Dr. Anu Mathew</span><span class="chip">Dr. Hari Krishnan</span></div><div class="sub">Al Shifa Clinic · Fee ₹350 · Follow-up ₹150 within 7 days</div></div>
+<div><span class="h">Day and time</span><div class="day"><button class="btn">‹</button><span class="chip on">Thu 24 Dec</span><button class="btn">›</button><span class="sub">11 free slots</span></div>
+<div class="sub" style="margin-top:8px">Morning</div><div class="slots"><span class="slot off">9:00</span><span class="slot">9:10</span><span class="slot on">9:20</span><span class="slot">9:30</span><span class="slot off">9:40</span><span class="slot">9:50</span><span class="slot">10:00</span></div>
+<div class="sub" style="margin-top:8px">Evening · token session 5:00 – 8:00 pm</div><div class="slots"><span class="slot">Evening tokens · 31 left · your token will be E10</span></div></div>
+<div><div class="chips"><span class="chip on">New visit</span><span class="chip">Follow-up</span></div><div class="f"><label>Notes</label><div class="in">Anything the doctor or desk should know</div></div></div>
+</div><div class="foot"><button class="btn">Cancel</button><button class="btn primary">Book 9:20 am</button></div></div></div></div>
+<ul class="notes"><li>Times come from the doctor's hours at that clinic, minus time off, clinic closures and bookings already made; past times are not offered. A token session shows how many are left and the next token.</li>
+<li>No free time on a day: "No free slots on this day. Try another day or add the patient to the waitlist." — <b>Add to waitlist</b> (next 7 days, any time / morning / afternoon / evening). When a booking is cancelled, the first patient waiting for that doctor and time is offered it.</li>
+<li>Booking counts toward the plan's monthly appointments; at 80% and 90% admins see a warning, at 100% the plan's rule applies.</li></ul>
+
+<div class="screen-name">3 · Cancel bookings (doctor called away)</div>
+<div class="scroller"><div class="frame dim" style="grid-template-columns:76px 1fr"><nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Bookings</span><span>Patients</span><span>Billing</span><span>Settings</span></nav><div class="main"></div>
+<div class="sheet"><div class="head"><b>Cancel bookings</b><span>✕</span></div><div class="body">
+<div class="form2"><div class="f"><label>Doctor</label><div class="in">Dr. Anu Mathew</div></div><div class="f"><label>Day</label><div class="in">Thu 24 Dec</div></div></div>
+<div><span class="h">Which bookings</span><div class="chips"><span class="chip on">Morning</span><span class="chip">Afternoon</span><span class="chip">Evening</span><span class="chip">Whole day</span></div></div>
+<p><b>6 bookings will be cancelled on Thu 24 Dec</b><br><span class="sub">1 already at the clinic — not cancelled</span></p>
+<div class="f"><label>Reason patients will see</label><div class="in">Doctor called for an emergency</div></div>
+<label class="radio on">Stop new bookings for this time</label>
+</div><div class="foot"><button class="btn">Keep bookings</button><button class="btn danger">Cancel 6 bookings</button></div></div></div></div>
+<ul class="notes"><li>Asks once more ("Cancel 6 bookings? This cannot be undone."). Messages to patients go out when WhatsApp templates are ported (step 8); until then the list shows who to call.</li></ul>
+
+<div class="screen-name">4 · Waitlist and booking requests</div>
+<div class="scroller"><div class="frame" style="grid-template-columns:76px 1fr"><nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Bookings</span><span>Patients</span><span>Billing</span><span>Settings</span></nav><div class="main"><div class="top"><div><h3>Waitlist</h3><p>Patients waiting for a slot. Freed slots are offered to them automatically.</p></div></div>
+<div class="content"><div class="chips"><span class="chip on">Waitlist 3</span><span class="chip">Requests 1</span></div><div class="panel">
+<div class="li"><span class="grow"><b>Sreejith P.</b> <span class="mrn">ASC-000001</span><div class="sub">Dr. Anu Mathew · 24–30 Dec · Evening · Waiting since 2 h</div></span><span class="badge warn">Offered Thu 5:30 pm</span><button class="btn primary">Book</button><button class="btn">Remove</button></div>
+<div class="li"><span class="grow"><b>Lakshmi Devi</b> <span class="mrn">ASC-000003</span><div class="sub">Any doctor · 24–30 Dec · Any time · Waiting since yesterday</div></span><button class="btn primary">Book</button><button class="btn">Remove</button></div>
+</div></div></div></div></div>
+<ul class="notes"><li>Requests: patients who asked for a day (WhatsApp, step 8, or the desk) — <b>Give a time</b> opens New booking on that day; <b>Decline</b> with a reason.</li></ul>
+
+<div class="screen-name">5 · Online booking (patient's phone) <small>public link: clinic-dev.quikpair.com/book/&lt;company&gt;</small></div>
+<div class="scroller" style="display:flex;gap:24px">
+<div class="phone"><div class="top"><h3>Al Shifa Clinic</h3></div><div class="content"><span class="h">Book an appointment</span>
+<div class="f"><label>Doctor</label><div class="in">Dr. Anu Mathew · General medicine</div></div>
+<div class="day"><span class="chip on">Thu 24</span><span class="chip">Fri 25</span><span class="chip">Sat 26</span></div>
+<div class="slots"><span class="slot">9:10</span><span class="slot on">9:20</span><span class="slot">9:30</span><span class="slot">Evening tokens</span></div>
+<div class="f"><label>Your mobile number</label><div class="in">+91 98950 22334</div></div><button class="btn primary">Send code</button></div></div>
+<div class="phone"><div class="top"><h3>Enter the code</h3></div><div class="content"><p class="sub">We sent a 6-digit code to +91 98950 22334.</p><div class="otp"><span>4</span><span>8</span><span>1</span><span>·</span><span>·</span><span>·</span></div>
+<span class="h">Who is the appointment for?</span><label class="radio on">Ahmed K</label><label class="radio">Amina</label><label class="radio">Someone else — name, age, gender</label><button class="btn primary">Book 9:20 am</button></div></div>
+<div class="phone"><div class="top"><h3>Booked</h3></div><div class="content"><p><b>Thu 24 Dec, 9:20 am</b><br>Dr. Anu Mathew · Al Shifa Clinic</p><p class="sub">Booking no. APT-000123. Please come 10 minutes early.</p><button class="btn">Print or save</button><button class="btn">Cancel this booking</button></div></div>
+</div>
+<ul class="notes"><li>Phone code: 6 digits, 10 minutes, 5 tries. Only doctors marked "Bookable online", within their booking window. Booked online shows "Online" on the desk. The code is sent by WhatsApp or SMS once those are connected; on clinic-dev it is shown on the page (test only).</li></ul>
+
+<div class="screen-name">6 · Phone — the desk</div>
+<div class="scroller"><div class="phone"><div class="top"><h3>Bookings</h3></div><div class="content">
+<div class="day"><button class="btn">‹</button><span class="chip on">Today</span><button class="btn">›</button></div>
+<div class="li"><span class="tok">9:40</span><span class="grow"><b>Rajan M</b><div class="sub">Dr. Anu · Confirmed</div></span><button class="btn primary">Check in</button></div>
+<div class="li"><span class="tok">E4</span><span class="grow"><b>Yusuf</b><div class="sub">Dr. Hari · Booked</div></span><button class="btn primary">Check in</button></div>
+</div><div class="tabsb"><span>Today</span><span class="on">Bookings</span><span>Patients</span><span>More</span></div></div></div>
+<ul class="notes"><li>Not in this step: online payment holds (step 7), WhatsApp booking and reminders (step 8), TV and kiosk check-in (step 4).</li></ul>
+</body></html>

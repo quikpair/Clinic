@@ -15,6 +15,18 @@ pub fn set_token(t: Option<String>) {
     TOKEN.with(|c| *c.borrow_mut() = t);
 }
 
+/// The signed-in company's account name (the token is `<slug>.<secret>`).
+pub fn tenant_slug() -> Option<String> {
+    TOKEN.with(|c| c.borrow().as_deref().and_then(|t| t.split_once('.')).map(|(s, _)| s.to_owned()))
+}
+
+/// The company's online booking page for patients.
+pub fn booking_link() -> String {
+    let b = base();
+    let origin = if b.is_empty() { web_sys::window().and_then(|w| w.location().origin().ok()).unwrap_or_default() } else { b };
+    format!("{origin}/book/{}", tenant_slug().unwrap_or_default())
+}
+
 /// ClinicFlow online, for the phone app (another address: set CLINICFLOW_CLOUD_URL when building it).
 const CLOUD: &str = match option_env!("CLINICFLOW_CLOUD_URL") {
     Some(url) => url,

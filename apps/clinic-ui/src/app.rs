@@ -11,6 +11,7 @@ use serde_json::json;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Today,
+    Bookings,
     Patients,
     Billing,
     Pharmacy,
@@ -23,6 +24,7 @@ impl Page {
     fn label(self) -> &'static str {
         match self {
             Page::Today => "Today",
+            Page::Bookings => "Bookings",
             Page::Patients => "Patients",
             Page::TimeOff => "Time off",
             Page::Billing => "Billing",
@@ -34,6 +36,7 @@ impl Page {
     fn icon(self) -> &'static str {
         match self {
             Page::Today => "today",
+            Page::Bookings => "calendar",
             Page::Patients => "patients",
             Page::TimeOff => "calendar",
             Page::Billing => "billing",
@@ -49,6 +52,11 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     let mut v = Vec::new();
     if s.is(&["receptionist", "booking_operator", "nurse", "doctor"]) {
         v.push(Page::Today);
+    }
+    if s.has("booking") && (s.is(&["receptionist", "booking_operator"]) || s.is_admin()) {
+        v.push(Page::Bookings);
+    }
+    if s.is(&["receptionist", "booking_operator", "nurse", "doctor"]) {
         v.push(Page::Patients);
     }
     if s.has("billing") && s.is(&["receptionist", "billing_staff", "accountant"]) {
@@ -267,6 +275,7 @@ fn Shell(session: Session) -> impl IntoView {
             <main class="content">
                 {move || match page.get() {
                     Page::Today => view! { <pages::today::Today/> }.into_any(),
+                    Page::Bookings => view! { <pages::bookings::Bookings/> }.into_any(),
                     Page::Patients => view! { <pages::patients::Patients/> }.into_any(),
                     Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),

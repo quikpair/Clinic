@@ -64,6 +64,7 @@ pub const ENCOUNTER: Series = Series { key: "encounter", template: "{CLINIC}/V/{
 pub const PRESCRIPTION: Series = Series { key: "prescription", template: "{CLINIC}/RX/{YY}{MM}/{SEQ:4}", per_clinic: true, reset: Reset::Monthly };
 pub const INVOICE: Series = Series { key: "invoice", template: "{CLINIC}/INV/{YY}{MM}/{SEQ:5}", per_clinic: true, reset: Reset::Monthly };
 pub const RECEIPT: Series = Series { key: "receipt", template: "{CLINIC}/RC/{YY}{MM}/{SEQ:5}", per_clinic: true, reset: Reset::Monthly };
+pub const APPOINTMENT: Series = Series { key: "appointment", template: "APT-{SEQ:6}", per_clinic: false, reset: Reset::Never };
 pub const SALE: Series = Series { key: "sale", template: "{CLINIC}/S/{YY}{MM}{DD}/{SEQ:4}", per_clinic: true, reset: Reset::Daily };
 
 /// Fill a template. `day` is `YYYY-MM-DD` in the clinic's time zone.

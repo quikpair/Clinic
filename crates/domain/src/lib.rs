@@ -4,6 +4,7 @@
 //! That keeps the same rules usable in the cloud, on an offline hub and inside the WebAssembly UI.
 
 pub mod billing;
+pub mod booking;
 pub mod encounter;
 pub mod hlc;
 pub mod ids;

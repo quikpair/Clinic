@@ -147,6 +147,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
         first_run_setup: a.first_run_setup,
         files_dir: a.data.join("files"),
         links: Default::default(),
+        tickets: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(&a.listen).await?;
     tracing::info!("ClinicFlow listening on http://{}", a.listen);

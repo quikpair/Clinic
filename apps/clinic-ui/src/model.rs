@@ -45,6 +45,8 @@ pub struct Practitioner {
     pub id: String,
     pub name: String,
     pub speciality: Option<String>,
+    #[serde(default)]
+    pub clinic_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

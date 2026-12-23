@@ -446,3 +446,24 @@ label.check.muted{cursor:not-allowed}
 }
 .seg[role=group]{display:inline-flex;gap:0;flex-wrap:nowrap;padding:3px;border-radius:9px;background:var(--chrome);justify-self:start}
 .row-end{flex-wrap:wrap}
+/* Bookings (mock-up bookings.html) */
+.day{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.day .input{width:auto}
+.slots{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.slot{border:1px solid var(--line);border-radius:var(--r-s);padding:8px 12px;background:var(--paper);font:inherit;min-height:var(--ctl);cursor:pointer}
+.slot:hover:not(:disabled){border-color:var(--blue)}
+.slot.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.slot:disabled{color:var(--muted);background:var(--zebra);text-decoration:line-through;cursor:default}
+.brow{flex-wrap:wrap}
+.brow .token{min-width:72px;text-align:center}
+button.plain{border:0;background:none;padding:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.facts div{display:contents}
+@container (max-width:699px){.brow .row-end{width:100%;justify-content:flex-end}}
+/* Online booking for patients (/book/<company>) */
+.public{max-width:560px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+.public-head{display:flex;align-items:center;gap:12px}
+.public-head h1{font-size:var(--fs-l,20px);margin:0}
+.public .section{display:flex;flex-direction:column;gap:12px}
+.public h2{margin:0;font-size:18px}
+.otp-input{font-size:24px;letter-spacing:8px;text-align:center;max-width:220px}
+@media print{.rail,.toolbar,.row-end,.sheet-foot,.sheet-head button,.public-head{display:none!important}}
