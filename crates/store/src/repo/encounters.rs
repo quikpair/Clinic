@@ -178,7 +178,21 @@ pub async fn check_in(tx: &mut Tx, c: &CheckIn, user_id: Option<&str>) -> Result
         )
         .await?;
     }
-    row(tx, &id).await
+    let r = row(tx, &id).await?;
+    if let Some(t) = &r.token {
+        super::patient_messages::tell(
+            tx,
+            super::patient_messages::Tell {
+                event: "encounter.arrived",
+                patient_id: &c.patient_id,
+                clinic_id: Some(&clinic_id),
+                detail: format!("token {t} with {doctor_name}"),
+                key: id.clone(),
+            },
+        )
+        .await?;
+    }
+    Ok(r)
 }
 
 async fn history(tx: &mut Tx, encounter_id: &str, from: Option<EncounterStatus>, to: EncounterStatus, user_id: Option<&str>) -> Result<()> {

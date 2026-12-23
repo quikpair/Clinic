@@ -1008,6 +1008,23 @@ pub async fn sign(db: &Db, exam_id: &str, r: &ReportIn, user_id: &str) -> Result
     let (_, order_id, _) = status_of(&mut tx, exam_id).await?;
     close_order_if_done(&mut tx, &order_id).await?;
     tell_doctor(&mut tx, exam_id, if r.urgent { "Urgent scan report" } else { "Scan report ready" }, r.urgent).await?;
+    // General wording only: the scan's name stays off the patient's lock screen.
+    let (patient, clinic): (String, String) =
+        sqlx::query_as(&tx.sql("SELECT o.patient_id, o.clinic_id FROM scan_exams e JOIN scan_orders o ON o.id = e.scan_order_id WHERE e.id = ?"))
+            .bind(exam_id)
+            .fetch_one(&mut *tx.tx)
+            .await?;
+    super::patient_messages::tell(
+        &mut tx,
+        super::patient_messages::Tell {
+            event: "radiology.report_released",
+            patient_id: &patient,
+            clinic_id: Some(&clinic),
+            detail: "your scan".into(),
+            key: exam_id.to_owned(),
+        },
+    )
+    .await?;
     let out = report_in(&mut tx, &id).await?;
     tx.commit().await?;
     Ok(out)

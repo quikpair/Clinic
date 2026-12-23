@@ -4,7 +4,7 @@
 
 use super::encounters;
 use super::notifications::{self, New, To};
-use crate::{Db, Result, StoreError, Tx, now_ms, outbox, today};
+use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::billing::{self, Due, Line, Method};
 use clinicflow_domain::encounter::{EncounterStatus, ReadyReason};
 use clinicflow_domain::roles::Role;
@@ -615,21 +615,21 @@ pub(crate) async fn bill_for(
     Ok(out)
 }
 
-/// WhatsApp receipt (sent by the outbox worker when the tenant has a connected number).
+/// Tell the patient their payment came in (WhatsApp template; see patient_messages).
 pub(crate) async fn queue_receipt(tx: &mut Tx, patient_id: &str, receipt_no: &str, amount: i64) -> Result<()> {
-    let row: Option<(String, Option<String>)> =
-        sqlx::query_as(&tx.sql("SELECT full_name, phone_e164 FROM patients WHERE id = ?")).bind(patient_id).fetch_optional(&mut *tx.tx).await?;
-    if let Some((name, Some(phone))) = row {
-        let to = phone.trim_start_matches('+').to_owned();
-        outbox::enqueue(
-            tx,
-            "whatsapp.template",
-            &format!("receipt:{receipt_no}"),
-            &json!({"to": to, "event": "payment.received", "vars": [name, format!("{} (receipt {receipt_no})", Paise(amount)), "the clinic"]}),
-        )
-        .await?;
-    }
-    Ok(())
+    let clinic: Option<String> =
+        sqlx::query_scalar(&tx.sql("SELECT clinic_id FROM payments WHERE receipt_no = ?")).bind(receipt_no).fetch_optional(&mut *tx.tx).await?;
+    super::patient_messages::tell(
+        tx,
+        super::patient_messages::Tell {
+            event: "payment.received",
+            patient_id,
+            clinic_id: clinic.as_deref(),
+            detail: format!("{} (receipt {receipt_no})", Paise(amount)),
+            key: receipt_no.to_owned(),
+        },
+    )
+    .await
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]

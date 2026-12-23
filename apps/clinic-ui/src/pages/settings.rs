@@ -19,6 +19,7 @@ enum Part {
     Staff,
     Roles,
     Devices,
+    Messages,
     Plan,
     Sync,
 }
@@ -32,6 +33,7 @@ impl Part {
             Part::Staff => "Staff",
             Part::Roles => "Roles",
             Part::Devices => "TVs and kiosks",
+            Part::Messages => "Patient messages",
             Part::Plan => "Plan",
             Part::Sync => "Cloud sync",
         }
@@ -53,9 +55,9 @@ struct ClinicRow {
 #[component]
 pub fn Settings(company_admin: bool) -> impl IntoView {
     let parts: Vec<Part> = if company_admin {
-        vec![Part::Organisation, Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Devices, Part::Plan, Part::Sync]
+        vec![Part::Organisation, Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Devices, Part::Messages, Part::Plan, Part::Sync]
     } else {
-        vec![Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Devices, Part::Sync]
+        vec![Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Devices, Part::Messages, Part::Sync]
     };
     let part = RwSignal::new(parts[0]);
     view! {
@@ -75,6 +77,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Staff => view! { <StaffPart company_admin=company_admin/> }.into_any(),
                     Part::Roles => view! { <RolesPart/> }.into_any(),
                     Part::Devices => view! { <super::devices::DevicesPart/> }.into_any(),
+                    Part::Messages => view! { <super::messages::MessagesPart/> }.into_any(),
                     Part::Plan => view! { <PlanPart/> }.into_any(),
                     Part::Sync => view! { <super::sync::CloudSync/> }.into_any(),
                 }}

@@ -338,6 +338,19 @@ pub(crate) async fn refund_bill(tx: &mut Tx, id: &str, r: &RefundIn, user_id: &s
     )
     .await?;
     super::payouts::take_back(tx, id, &refund_id, refunded + r.amount).await?;
+    if let Some(p) = &patient_id {
+        super::patient_messages::tell(
+            tx,
+            super::patient_messages::Tell {
+                event: "payment.refunded",
+                patient_id: p,
+                clinic_id: Some(&clinic_id),
+                detail: format!("{} (refund {refund_no})", clinicflow_domain::Paise(r.amount)),
+                key: refund_no.clone(),
+            },
+        )
+        .await?;
+    }
     Ok(Refunded { refund_no, amount: r.amount, status: status.into() })
 }
 

@@ -1296,6 +1296,19 @@ pub async fn release(db: &Db, order_id: &str, conclusion: Option<&str>, user_id:
     update(&mut tx, "lab_orders", order_id, &[("status", V::T(Some("reported")))]).await?;
     let abnormal = report_abnormal(&mut tx, order_id).await?;
     tell_doctor(&mut tx, order_id, "lab.report", "Lab report ready", if abnormal.is_empty() { "All within range".into() } else { abnormal }, false).await?;
+    let (patient, clinic, no): (String, String, Option<String>) =
+        sqlx::query_as(&tx.sql("SELECT patient_id, clinic_id, order_no FROM lab_orders WHERE id = ?")).bind(order_id).fetch_one(&mut *tx.tx).await?;
+    super::patient_messages::tell(
+        &mut tx,
+        super::patient_messages::Tell {
+            event: "lab.report_released",
+            patient_id: &patient,
+            clinic_id: Some(&clinic),
+            detail: no.map(|n| format!("lab order {n}")).unwrap_or_else(|| "your lab tests".into()),
+            key: order_id.to_owned(),
+        },
+    )
+    .await?;
     tx.commit().await?;
     Ok(report)
 }

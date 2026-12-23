@@ -656,4 +656,8 @@ tr.muted td{color:var(--muted)}
 .order-head{gap:12px;margin:0 0 8px;flex-wrap:wrap}.order-head p{margin:0}
 .li .right{display:grid;justify-items:end;gap:4px}
 .section.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+/* Port step 8a: patient messages */
+.note-warn{color:var(--haldi-ink);background:var(--haldi-soft);border-radius:var(--r-s);padding:8px 10px;margin:0 0 12px}
+.switch-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0 16px}
+
 

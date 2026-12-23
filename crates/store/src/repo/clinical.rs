@@ -812,6 +812,18 @@ pub async fn complete(db: &Db, encounter_id: &str, c: &Complete, user: Option<&s
         .await?;
         tx.log("follow_ups", &id, "insert", &json!({"encounter_id": encounter_id, "due_date": due})).await?;
     }
+    let doctor = e.practitioner_name.clone().map(|d| format!(" with {d}")).unwrap_or_default();
+    super::patient_messages::tell(
+        &mut tx,
+        super::patient_messages::Tell {
+            event: "consultation.finalized",
+            patient_id: &e.patient_id,
+            clinic_id: Some(&e.clinic_id),
+            detail: format!("your visit on {}{doctor}", super::patient_messages::when(&crate::today())),
+            key: encounter_id.to_owned(),
+        },
+    )
+    .await?;
     tx.commit().await?;
     consultation(db, encounter_id).await
 }

@@ -239,8 +239,38 @@ pub async fn call_next(db: &Db, queue_id: &str, user: Option<&str>) -> Result<Do
     )
     .await?;
     set_current(&mut tx, queue_id, Some(&next)).await?;
+    tell_queue(&mut tx, queue_id, &next).await?;
     tx.commit().await?;
     one(db, queue_id).await
+}
+
+/// "It is your turn" to the called patient; "your turn is near" to those now 3 and 1 places from the front.
+async fn tell_queue(tx: &mut Tx, queue_id: &str, called: &str) -> Result<()> {
+    use super::patient_messages::{APPROACHING, Tell, tell};
+    let (clinic_id, doctor): (String, Option<String>) =
+        sqlx::query_as(&tx.sql("SELECT q.clinic_id, d.name FROM queues q LEFT JOIN practitioners d ON d.id = q.practitioner_id WHERE q.id = ?"))
+            .bind(queue_id)
+            .fetch_one(&mut *tx.tx)
+            .await?;
+    let with = doctor.map(|d| format!(" with {d}")).unwrap_or_default();
+    let q = tx.sql(&format!(
+        "SELECT t.id, t.token_no, e.patient_id FROM queue_tokens t JOIN encounters e ON e.id = t.encounter_id WHERE t.queue_id = ? \
+         AND (t.id = ? OR (t.status = 'waiting' AND e.status <> 'planned')) AND t.deleted_at IS NULL ORDER BY CASE WHEN t.id = ? THEN 0 ELSE 1 END, {LINE}"
+    ));
+    let line: Vec<(String, String, String)> = sqlx::query_as(&q).bind(queue_id).bind(called).bind(called).fetch_all(&mut *tx.tx).await?;
+    for (i, (id, token, patient)) in line.iter().enumerate() {
+        // Index 0 is the called token; a waiting token at index n has n - 1 people ahead of it.
+        let (event, key) = if i == 0 {
+            ("queue.token_called", format!("{id}:{}", now_ms()))
+        } else if APPROACHING.contains(&(i - 1)) && i > 1 {
+            ("queue.approaching", format!("{id}:{}", i - 1))
+        } else {
+            continue;
+        };
+        let detail = if i == 0 { format!("token {token}{with}") } else { format!("token {token}{with}, {} ahead of you", i - 1) };
+        tell(tx, Tell { event, patient_id: patient, clinic_id: Some(&clinic_id), detail, key }).await?;
+    }
+    Ok(())
 }
 
 /// Call the same token again.

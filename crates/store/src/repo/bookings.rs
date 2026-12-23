@@ -439,6 +439,7 @@ pub async fn book(db: &Db, b: &BookInput, user: Option<&str>) -> Result<Appointm
     let mut tx = db.begin().await?;
     let id = book_in(db, &mut tx, b, "reception", user, None, false).await?;
     let a = get_tx(&mut tx, &id).await?;
+    tell_patient(&mut tx, &a, "appointment.booked").await?;
     tx.commit().await?;
     Ok(a)
 }
@@ -480,6 +481,9 @@ pub async fn mark(db: &Db, id: &str, to: &str, user: Option<&str>) -> Result<App
     let mut tx = db.begin().await?;
     set_status(&mut tx, &a, to, user, None).await?;
     let a = get_tx(&mut tx, id).await?;
+    if to == "confirmed" {
+        tell_patient(&mut tx, &a, "appointment.confirmed").await?;
+    }
     tx.commit().await?;
     Ok(a)
 }
@@ -540,6 +544,7 @@ pub async fn cancel(db: &Db, id: &str, reason: &str, user: Option<&str>) -> Resu
         offer_freed(&mut tx, &a).await?;
     }
     let a = get_tx(&mut tx, id).await?;
+    tell_patient(&mut tx, &a, "appointment.cancelled").await?;
     tx.commit().await?;
     Ok(a)
 }
@@ -582,6 +587,7 @@ pub async fn reschedule(db: &Db, id: &str, m: &Move, user: Option<&str>) -> Resu
         offer_freed(&mut tx, &a).await?;
     }
     let n = get_tx(&mut tx, &new_id).await?;
+    tell_patient(&mut tx, &n, "appointment.rescheduled").await?;
     tx.commit().await?;
     Ok(n)
 }
@@ -1135,8 +1141,22 @@ pub async fn book_online(db: &Db, phone: &str, o: &OnlineBook) -> Result<Appoint
         },
     )
     .await?;
+    tell_patient(&mut tx, &a, "appointment.booked").await?;
     tx.commit().await?;
     Ok(a)
+}
+
+/// Tell the patient about their booking (WhatsApp template; see patient_messages).
+async fn tell_patient(tx: &mut Tx, a: &Appointment, event: &str) -> Result<()> {
+    let detail = match &a.token {
+        Some(t) => format!("token {t} on {} with {}", super::patient_messages::when(&a.starts_at[..10.min(a.starts_at.len())]), a.doctor_name),
+        None => format!("{} with {}", super::patient_messages::when(&a.starts_at), a.doctor_name),
+    };
+    super::patient_messages::tell(
+        tx,
+        super::patient_messages::Tell { event, patient_id: &a.patient_id, clinic_id: Some(&a.clinic_id), detail, key: a.id.clone() },
+    )
+    .await
 }
 
 /// The patient cancels their own online booking (phone checked by the caller).

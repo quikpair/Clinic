@@ -7,6 +7,7 @@ use crate::graph::{Graph, GraphError};
 use clinicflow_domain::roles::Role;
 use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
 use clinicflow_store::repo::notifications::{self, New, To};
+use clinicflow_store::repo::patient_messages;
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
@@ -560,6 +561,11 @@ impl WhatsApp {
                     {
                         wa::mark_sent(db, mid, None, "failed", Some(&e.to_string())).await?;
                     }
+                    if job.kind == "whatsapp.template"
+                        && let Some(mid) = p["message_id"].as_str()
+                    {
+                        patient_messages::mark(db, mid, "failed", Some(&e.to_string())).await?;
+                    }
                     outbox::fail(db, &job, &e.to_string(), true).await?;
                 }
             }
@@ -588,7 +594,11 @@ impl WhatsApp {
     /// Business messages (receipts, reminders) as approved templates: `{to, event, vars: [name, detail, clinic]}`.
     async fn job_template(&self, db: &Db, p: &Value) -> Result<()> {
         let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1) else {
-            return Ok(()); // no WhatsApp connected: nothing to send
+            // No WhatsApp connected: nothing to send.
+            if let Some(mid) = p["message_id"].as_str() {
+                patient_messages::mark(db, mid, "skipped", Some("WhatsApp is not connected")).await?;
+            }
+            return Ok(());
         };
         let (Some(to), Some(event)) = (p["to"].as_str(), p["event"].as_str()) else { return Err(WaError::Invalid("bad template job".into())) };
         let Some(name) = template_name(event) else { return Err(WaError::Invalid(format!("no template for {event}"))) };
@@ -618,6 +628,9 @@ impl WhatsApp {
         wa::update_conversation(&mut tx, &conv.id, &ConvUpdate { last_message_at: Some(now_ms()), preview: Some(preview.clone()), ..Default::default() })
             .await?;
         tx.commit().await?;
+        if let Some(mid) = p["message_id"].as_str() {
+            patient_messages::mark(db, mid, "sent", None).await?;
+        }
         Ok(())
     }
 
@@ -666,9 +679,12 @@ impl WhatsApp {
 pub fn template_name(event: &str) -> Option<&'static str> {
     Some(match event {
         "appointment.booked" => "cf_appointment_booked",
+        "appointment.confirmed" => "cf_appointment_confirmed",
+        "appointment.rescheduled" => "cf_appointment_rescheduled",
         "appointment.reminder" => "cf_appointment_reminder",
         "appointment.cancelled" => "cf_appointment_cancelled",
         "encounter.arrived" => "cf_token_issued",
+        "queue.approaching" => "cf_queue_approaching",
         "queue.token_called" => "cf_token_called",
         "consultation.finalized" => "cf_visit_summary",
         "lab.report_released" => "cf_lab_report",

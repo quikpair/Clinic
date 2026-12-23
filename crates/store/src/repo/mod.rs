@@ -14,6 +14,7 @@ pub mod encounters;
 pub mod lab;
 pub mod notifications;
 pub mod packages;
+pub mod patient_messages;
 pub mod patient_record;
 pub mod patients;
 pub mod payouts;
