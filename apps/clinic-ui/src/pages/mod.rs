@@ -14,6 +14,7 @@ pub mod patients;
 pub mod payouts;
 pub mod pharmacy;
 pub mod queue;
+pub mod reports;
 pub mod sale_returns;
 pub mod scans;
 pub mod settings;

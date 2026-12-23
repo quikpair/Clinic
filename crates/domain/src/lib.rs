@@ -12,6 +12,7 @@ pub mod lab;
 pub mod money;
 pub mod numbering;
 pub mod pharmacy;
+pub mod report;
 pub mod roles;
 pub mod share;
 pub mod vitals;

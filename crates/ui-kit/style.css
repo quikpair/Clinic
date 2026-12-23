@@ -659,6 +659,16 @@ tr.muted td{color:var(--muted)}
 /* Port step 8a: patient messages */
 .note-warn{color:var(--haldi-ink);background:var(--haldi-soft);border-radius:var(--r-s);padding:8px 10px;margin:0 0 12px}
 .switch-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0 16px}
+/* Port step 9a: reports */
+.reports h2,.reports h3,.reports p{margin:0}.reports .bill-filters{align-items:center}
+.figures{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:16px}
+.figures>div{display:grid;gap:2px;align-content:start}.figures b{font-size:22px;line-height:1.2}
+.report-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px}
+.bars{display:flex;align-items:stretch;height:120px;margin:10px 0 6px;border-bottom:1px solid var(--line)}
+.bar{flex:1;min-width:0;padding:0 1px;border:0;background:none;display:flex;align-items:flex-end;justify-content:center;cursor:default}
+.bar i{display:block;width:100%;max-width:24px;background:var(--blue);border-radius:4px 4px 0 0}
+.bar:hover i,.bar:focus-visible i{background:var(--blue-d)}
+@media print{.reports>.chips,.reports .bill-filters,.no-print{display:none!important}}
 /* Port step 8c: patient portal */
 .portal-form{display:grid;gap:12px}.portal-form p,.portal .section p{margin:0}
 .portal-token{font-size:34px;line-height:1.1}

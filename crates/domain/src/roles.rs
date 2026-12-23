@@ -52,6 +52,7 @@ pub enum Permission {
     BillingPayouts,
     BillingPackages,
     BillingApproveRefunds,
+    ReportsView,
     PharmacySell,
     PharmacyStock,
     PharmacySuppliers,
@@ -161,6 +162,7 @@ impl Role {
                         | BillingPayouts
                         | BillingPackages
                         | BillingApproveRefunds
+                        | ReportsView
                 )
             }
             Role::Nurse => matches!(p, PatientsView | EncountersCheckIn | VitalsRecord | ClinicalDocuments),
@@ -180,7 +182,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 29] = [
+    pub const ALL: [Permission; 30] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -204,6 +206,7 @@ impl Permission {
         Permission::BillingPayouts,
         Permission::BillingPackages,
         Permission::BillingApproveRefunds,
+        Permission::ReportsView,
         Permission::PharmacySell,
         Permission::PharmacyStock,
         Permission::PharmacySuppliers,
@@ -237,6 +240,7 @@ impl Permission {
             Permission::BillingPayouts => "billing.payouts",
             Permission::BillingPackages => "billing.packages",
             Permission::BillingApproveRefunds => "billing.approve_refunds",
+            Permission::ReportsView => "reports.view",
             Permission::PharmacySell => "pharmacy.sell",
             Permission::PharmacyStock => "pharmacy.stock",
             Permission::PharmacySuppliers => "pharmacy.suppliers",
@@ -276,6 +280,7 @@ impl Permission {
             Permission::BillingPayouts => "Set doctor shares and pay doctors",
             Permission::BillingPackages => "Keep health packages",
             Permission::BillingApproveRefunds => "Approve large refunds",
+            Permission::ReportsView => "See reports and trends",
             Permission::PharmacySell => "Sell at the pharmacy counter",
             Permission::PharmacyStock => "Pharmacy: receive goods and correct stock",
             Permission::PharmacySuppliers => "Pharmacy: pay suppliers and return goods",
@@ -298,7 +303,8 @@ impl Permission {
             | Permission::CashViewAll
             | Permission::BillingPayouts
             | Permission::BillingPackages
-            | Permission::BillingApproveRefunds => "Billing",
+            | Permission::BillingApproveRefunds
+            | Permission::ReportsView => "Billing",
             Permission::LabWork | Permission::LabVerify => "Laboratory",
             Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport => "Radiology",
             Permission::PharmacySell | Permission::PharmacyStock | Permission::PharmacySuppliers | Permission::PharmacyApproveOrders => "Pharmacy",

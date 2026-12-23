@@ -22,6 +22,7 @@ pub enum Page {
     Bills,
     Drawer,
     Payouts,
+    Reports,
     Pharmacy,
     Stock,
     WhatsApp,
@@ -45,6 +46,7 @@ impl Page {
             Page::Bills => "Bills",
             Page::Drawer => "Drawer",
             Page::Payouts => "Payouts",
+            Page::Reports => "Reports",
             Page::Pharmacy => "Pharmacy",
             Page::Stock => "Stock",
             Page::WhatsApp => "WhatsApp",
@@ -66,6 +68,7 @@ impl Page {
             Page::Bills => "receipt",
             Page::Drawer => "cash",
             Page::Payouts => "payout",
+            Page::Reports => "chart",
             Page::Pharmacy => "pharmacy",
             Page::Stock => "stock",
             Page::WhatsApp => "whatsapp",
@@ -120,6 +123,9 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     // Everyone who takes cash keeps a drawer.
     if s.is(&["receptionist", "billing_staff", "accountant", "pharmacist", "pharmacy_manager", "lab_manager", "radiologist"]) {
         v.push(Page::Drawer);
+    }
+    if s.is(&["accountant"]) || (s.has("pharmacy") && s.is(&["pharmacy_manager"])) {
+        v.push(Page::Reports);
     }
     if s.has("whatsapp") && s.is(&["receptionist", "booking_operator"]) {
         v.push(Page::WhatsApp);
@@ -355,6 +361,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Bills => view! { <pages::bills::BillsPage/> }.into_any(),
                     Page::Drawer => view! { <pages::drawer::DrawerPage/> }.into_any(),
                     Page::Payouts => view! { <pages::payouts::PayoutsPage/> }.into_any(),
+                    Page::Reports => view! { <pages::reports::ReportsPage/> }.into_any(),
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
                     Page::Stock => view! { <pages::stock::Stock/> }.into_any(),
                     Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),

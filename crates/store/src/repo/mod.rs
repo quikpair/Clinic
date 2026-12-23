@@ -24,6 +24,7 @@ pub mod purchasing;
 pub mod queue;
 pub mod radiology;
 pub mod reminders;
+pub mod reports;
 pub mod sale_returns;
 pub mod setup;
 pub mod stock;

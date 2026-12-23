@@ -17,6 +17,7 @@ mod portal;
 pub(crate) mod purchasing;
 pub(crate) mod queue;
 pub(crate) mod radiology;
+mod reports;
 mod setup;
 pub(crate) mod stock;
 mod sync;
@@ -58,6 +59,7 @@ pub fn router(state: AppState) -> Router {
         .merge(purchasing::routes())
         .merge(messages::routes())
         .merge(portal::routes())
+        .merge(reports::routes())
         .merge(bills::routes())
         .merge(cash::routes())
         .merge(payouts::routes());

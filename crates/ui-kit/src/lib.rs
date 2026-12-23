@@ -55,6 +55,7 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "today" => "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
         "queue" => "M3 5h18v6H3zM7 15h10M9 19h6",
         "cash" => "M3 6h18v12H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M6 9v6M18 9v6",
+        "chart" => "M4 20h16M7 20v-7M12 20V5M17 20v-10",
         "payout" => "M12 3v12M7 10l5 5 5-5M4 19h16",
         "receipt" => "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3",
         "billing" => "M7 4h10M7 8.5h10M7 4h3.5a4.5 4.5 0 0 1 0 9H7l7.5 7",
