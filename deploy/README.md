@@ -53,3 +53,16 @@ releases repository, [thamjeedpbr/Clinic-Flow-Release](https://github.com/thamje
 `RELEASES_REPO` in the env file to read another one. Links to share that always give the newest file:
 `/download/windows`, `/download/mac` (Apple chip), `/download/mac-intel`; `/download/latest` is the same as JSON.
 A new release shows within five minutes, without a deploy.
+
+## Backups
+
+`clinicflow2-backup.timer` runs `backup.sh` every night at 02:30 India time: every Postgres database owned by
+`clinicflow2` (pg_dump) and the data folder (uploaded documents, sealing key), compressed and encrypted to
+`backup-public.pem`. The 14 newest are kept in `/var/backups/clinicflow2/<time>/`; `history.log` lists each run.
+Run one now: `systemctl start clinicflow2-backup`.
+
+The server cannot read its own backups. The private key is on the owner's Mac at `~/.clinicflow/backup-private.pem`
+(not in git) — keep a copy in a password manager: without it the backups cannot be opened. To restore, copy a backup
+folder to that Mac and run `deploy/restore.sh <folder> <out>`; it prints the `pg_restore` steps.
+
+Backups stay on this server for now; copying them off it needs a storage bucket (Backblaze B2, S3, R2…).

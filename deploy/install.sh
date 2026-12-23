@@ -26,7 +26,13 @@ test -x "$DEST/clinicflow-server" && test -f "$DEST/dist/index.html"
 rm -f "$TARBALL"
 
 install -m 644 "$HERE/clinicflow2.service" /etc/systemd/system/clinicflow2.service
+# Nightly encrypted backups (backup.sh); the private key to open them is not on this server.
+install -m 700 "$HERE/backup.sh" "$ROOT/shared/backup.sh"
+install -m 644 "$HERE/backup-public.pem" "$ROOT/shared/backup-public.pem"
+install -m 644 "$HERE/clinicflow2-backup.service" /etc/systemd/system/clinicflow2-backup.service
+install -m 644 "$HERE/clinicflow2-backup.timer" /etc/systemd/system/clinicflow2-backup.timer
 systemctl daemon-reload
+systemctl enable --quiet --now clinicflow2-backup.timer
 if [ ! -f /etc/nginx/sites-available/clinic-dev ]; then
   install -m 644 "$HERE/nginx-clinic-dev.conf" /etc/nginx/sites-available/clinic-dev
   ln -sf /etc/nginx/sites-available/clinic-dev /etc/nginx/sites-enabled/clinic-dev

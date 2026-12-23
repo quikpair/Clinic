@@ -1,0 +1,11 @@
+# 02:30 India time every night (21:00 UTC); runs when the server comes back if it was off then.
+[Unit]
+Description=Nightly ClinicFlow 2 backup
+
+[Timer]
+OnCalendar=*-*-* 21:00:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

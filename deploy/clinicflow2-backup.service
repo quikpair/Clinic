@@ -1,0 +1,10 @@
+# Nightly encrypted backup of ClinicFlow 2 (deploy/backup.sh). Installed by deploy/install.sh.
+[Unit]
+Description=ClinicFlow 2 backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/www/clinicflow2/shared/backup.sh
+Nice=10
+IOSchedulingClass=idle
