@@ -1,14 +1,13 @@
 //! Patient portal API (port step 8c), under `/portal/{clinic}`. Its own sign-in: a phone code gives a `pat_…` token that
 //! opens only these routes; staff tokens never open them. Answers never say whether a number belongs to a patient.
 
-use super::bookings::company_any;
+use super::bookings::{company_any, shows_codes};
 use crate::error::ApiResult;
 use crate::{ApiError, AppState};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use clinicflow_notify::config::Driver;
 use clinicflow_store::Db;
 use clinicflow_store::repo::{patients, portal};
 use serde::Deserialize;
@@ -57,7 +56,7 @@ struct Phone {
 async fn code(State(s): State<AppState>, Path(slug): Path<String>, Json(p): Json<Phone>) -> ApiResult<Json<Value>> {
     let (t, db) = company_any(&s, &slug, MODULE).await?;
     // The page shows the code only for the made-up demo clinic. Real records always need a code sent to the phone.
-    let demo = t.slug == "demo" && s.whatsapp.cfg.driver == Driver::Fake;
+    let demo = shows_codes(&s, &t);
     if !demo && !s.whatsapp.can_send_codes(&db).await? {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "code_unavailable", "Sign-in codes cannot be sent yet. Please call the clinic."));
     }

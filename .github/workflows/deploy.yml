@@ -76,6 +76,8 @@ jobs:
             IdentitiesOnly yes
             StrictHostKeyChecking yes
             ServerAliveInterval 30
+            ConnectTimeout 15
+            ConnectionAttempts 12
           CONFIG
 
       - name: Upload and switch over

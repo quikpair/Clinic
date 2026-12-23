@@ -1,7 +1,7 @@
 //! The queue, TVs and kiosks (mock-up docs/mockups/queue-tv-kiosk.html, port step 4).
 //! Staff: `/queue…`, `/devices…`. Paired devices send `X-Device-Key: <company>.<secret>`: `/device/tv`, `/device/kiosk/…`.
 
-use super::bookings::{Verify, company_any, ticket_phone, verify_phone};
+use super::bookings::{Verify, company_any, phone_code, ticket_phone, verify_phone};
 use crate::error::ApiResult;
 use crate::{ApiError, AppState, Auth};
 use axum::extract::{Path, Query, State};
@@ -9,7 +9,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_notify::config::Driver;
 use clinicflow_store::repo::queue::{self as q, Device, DoctorStatus, NewDevice};
 use clinicflow_store::repo::{bookings as bk, doctors};
 use clinicflow_store::{Db, Tenant};
@@ -195,14 +194,8 @@ struct Phone {
 }
 
 async fn kiosk_otp(State(s): State<AppState>, h: HeaderMap, Json(p): Json<Phone>) -> ApiResult<Json<Value>> {
-    let (_, db, _) = device(&s, &h, "kiosk").await?;
-    // As online booking: codes go by WhatsApp/SMS from step 8; until then only the test setup shows them.
-    if s.whatsapp.cfg.driver == Driver::Meta {
-        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "otp_unavailable", "Please see the front desk to check in."));
-    }
-    let code = six_digits();
-    bk::otp_send(&db, &p.phone, &code).await?;
-    Ok(Json(json!({"sent": true, "test_code": code})))
+    let (t, db, _) = device(&s, &h, "kiosk").await?;
+    phone_code(&s, &t, &db, &p.phone, "Please see the front desk to check in.").await
 }
 
 async fn kiosk_verify(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Verify>) -> ApiResult<Json<Value>> {

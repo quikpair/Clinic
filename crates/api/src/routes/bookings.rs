@@ -230,15 +230,32 @@ struct Phone {
 }
 
 async fn public_otp(State(s): State<AppState>, Path(slug): Path<String>, Json(p): Json<Phone>) -> ApiResult<Json<Value>> {
-    let (_, db) = company(&s, &slug).await?;
-    // Codes go out by WhatsApp or SMS once those messages are ported (step 8). Until then only the test
-    // setup (WhatsApp stand-in) can book online, and it shows the code on the page.
-    if s.whatsapp.cfg.driver == Driver::Meta {
-        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "otp_unavailable", "Online booking codes cannot be sent yet. Please call the clinic."));
+    let (t, db) = company(&s, &slug).await?;
+    phone_code(&s, &t, &db, &p.phone, "Online booking codes cannot be sent yet. Please call the clinic.").await
+}
+
+/// The page shows codes only for the made-up demo clinic; everywhere else a code must reach the phone.
+pub(crate) fn shows_codes(s: &AppState, t: &Tenant) -> bool {
+    t.slug == "demo" && s.whatsapp.cfg.driver == Driver::Fake
+}
+
+/// Send a 6-digit code to a phone by WhatsApp (online booking, kiosk). `closed` is said when it cannot be sent.
+pub(crate) async fn phone_code(s: &AppState, t: &Tenant, db: &Db, phone: &str, closed: &str) -> ApiResult<Json<Value>> {
+    let unavailable = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "otp_unavailable", closed);
+    let demo = shows_codes(s, t);
+    if !demo && !s.whatsapp.can_send_codes(db).await? {
+        return Err(unavailable());
     }
     let code = format!("{:06}", rand::random::<u32>() % 1_000_000);
-    bk::otp_send(&db, &p.phone, &code).await?;
-    Ok(Json(json!({"sent": true, "test_code": code})))
+    bk::otp_send(db, phone, &code).await?;
+    if demo {
+        return Ok(Json(json!({"sent": true, "test_code": code})));
+    }
+    s.whatsapp.send_code(db, &patients::normalize_phone(phone), &code).await.map_err(|e| {
+        tracing::warn!("phone code not sent: {e}");
+        unavailable()
+    })?;
+    Ok(Json(json!({"sent": true})))
 }
 
 #[derive(Deserialize)]
