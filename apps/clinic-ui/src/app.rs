@@ -2,7 +2,7 @@ use crate::api;
 use crate::model::{Notification, Session};
 use crate::pages;
 use crate::util::{ago, today_text};
-use clinicflow_ui_kit::{CSS, Empty, Icon, initials};
+use clinicflow_ui_kit::{CSS, Empty, Icon, Logo, initials};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -181,7 +181,7 @@ fn Shell(session: Session) -> impl IntoView {
     view! {
         <div class="shell">
             <nav class="rail" aria-label="Main">
-                <div class="mark" aria-hidden="true">"CF"</div>
+                <Logo/>
                 {nav()}
                 <div class="rail-end">
                     <span class="avatar" title=who.clone()>{short}</span>

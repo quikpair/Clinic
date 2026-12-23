@@ -1,7 +1,7 @@
 use crate::api;
 use crate::app::Ctx;
 use crate::model::Session;
-use clinicflow_ui_kit::ErrorNote;
+use clinicflow_ui_kit::{ErrorNote, Logo};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -43,7 +43,7 @@ pub fn Login() -> impl IntoView {
     view! {
         <div class="signin">
             <div class="signin-art">
-                <div class="brand"><span class="mark" aria-hidden="true">"CF"</span>"ClinicFlow"</div>
+                <div class="brand"><Logo/>"ClinicFlow"</div>
                 <div>
                     <h2>"The whole clinic day at one desk."</h2>
                     <p>"Check in, call next, bill and pay. Everyone sees the same queue."</p>

@@ -3,7 +3,7 @@
 
 use crate::api::{self, Data};
 use crate::util::ago_text;
-use clinicflow_ui_kit::{Badge, CSS, Empty, ErrorNote, Icon, initials};
+use clinicflow_ui_kit::{Badge, CSS, Empty, ErrorNote, Icon, Logo, initials};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -194,7 +194,7 @@ fn SignIn() -> impl IntoView {
     view! {
         <div class="signin">
             <div class="signin-art">
-                <div class="brand"><span class="mark" aria-hidden="true">"CF"</span>"ClinicFlow"</div>
+                <div class="brand"><Logo/>"ClinicFlow"</div>
                 <div>
                     <h2>"Super admin"</h2>
                     <p>"Companies, where their data lives, and moving a company to its own database."</p>
@@ -268,7 +268,7 @@ fn Shell(me: Me) -> impl IntoView {
     view! {
         <div class="shell pf">
             <nav class="rail" aria-label="Super admin">
-                <div class="mark" aria-hidden="true">"SA"</div>
+                <Logo/>
                 {nav()}
                 <div class="rail-end">
                     <span class="avatar" title=who.clone()>{initials(&me.admin.name)}</span>

@@ -40,6 +40,15 @@ pub fn initials(name: &str) -> String {
 }
 
 /// A line icon (24 px grid, drawn with the text colour). Always decorative: the button carries the name.
+/// The ClinicFlow logo, the same artwork as today's ClinicFlow app (Quikpair's Q with a medical plus).
+pub const LOGO_SVG: &str = include_str!("../assets/clinicflow-mark.svg");
+
+/// The logo on its white tile. Decorative: the product name is always written next to it or in the page title.
+#[component]
+pub fn Logo() -> impl IntoView {
+    view! { <span class="mark" aria-hidden="true" inner_html=LOGO_SVG></span> }
+}
+
 #[component]
 pub fn Icon(name: &'static str) -> impl IntoView {
     let d = match name {
