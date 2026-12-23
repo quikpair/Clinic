@@ -20,6 +20,7 @@ pub mod sale_returns;
 pub mod scans;
 pub mod settings;
 pub mod setup;
+pub mod sharing;
 pub mod stock;
 pub mod sync;
 pub mod today;

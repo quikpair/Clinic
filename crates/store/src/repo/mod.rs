@@ -11,6 +11,7 @@ pub mod clinical;
 pub mod demo;
 pub mod doctors;
 pub mod encounters;
+pub mod fhir;
 pub mod imports;
 pub mod lab;
 pub mod notifications;

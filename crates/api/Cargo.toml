@@ -12,6 +12,8 @@ clinicflow-notify.workspace = true
 axum.workspace = true
 reqwest.workspace = true
 tower-http.workspace = true
+# Already in the tree through axum; reads and writes search links (FHIR).
+url = "2"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

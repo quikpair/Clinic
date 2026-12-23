@@ -6,6 +6,7 @@
 pub mod billing;
 pub mod booking;
 pub mod encounter;
+pub mod fhir;
 pub mod hlc;
 pub mod ids;
 pub mod import;

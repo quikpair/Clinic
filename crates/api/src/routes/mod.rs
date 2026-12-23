@@ -7,6 +7,7 @@ mod clinic;
 pub(crate) mod clinical;
 mod doctors;
 mod download;
+mod fhir;
 mod imports;
 pub(crate) mod lab;
 pub(crate) mod messages;
@@ -62,6 +63,7 @@ pub fn router(state: AppState) -> Router {
         .merge(portal::routes())
         .merge(reports::routes())
         .merge(imports::routes())
+        .merge(fhir::routes())
         .merge(bills::routes())
         .merge(cash::routes())
         .merge(payouts::routes());

@@ -3,6 +3,7 @@
 //! Company admins see everything; clinic admins their own clinics, staff and roles.
 
 use crate::api::{self, Data};
+use crate::app::Ctx;
 use crate::util::ago_text;
 use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon};
 use leptos::prelude::*;
@@ -21,6 +22,7 @@ enum Part {
     Devices,
     Messages,
     Import,
+    Sharing,
     Plan,
     Sync,
 }
@@ -36,6 +38,7 @@ impl Part {
             Part::Devices => "TVs and kiosks",
             Part::Messages => "Patient messages",
             Part::Import => "Import data",
+            Part::Sharing => "Data sharing",
             Part::Plan => "Plan",
             Part::Sync => "Cloud sync",
         }
@@ -57,10 +60,24 @@ struct ClinicRow {
 #[component]
 pub fn Settings(company_admin: bool) -> impl IntoView {
     let parts: Vec<Part> = if company_admin {
-        vec![Part::Organisation, Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Devices, Part::Messages, Part::Import, Part::Plan, Part::Sync]
+        vec![
+            Part::Organisation,
+            Part::Clinics,
+            Part::Doctors,
+            Part::Staff,
+            Part::Roles,
+            Part::Devices,
+            Part::Messages,
+            Part::Import,
+            Part::Sharing,
+            Part::Plan,
+            Part::Sync,
+        ]
     } else {
         vec![Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Devices, Part::Messages, Part::Import, Part::Sync]
     };
+    let shares = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("interoperability")));
+    let parts: Vec<Part> = parts.into_iter().filter(|p| *p != Part::Sharing || shares).collect();
     let part = RwSignal::new(parts[0]);
     view! {
         <div class="settings">
@@ -81,6 +98,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Devices => view! { <super::devices::DevicesPart/> }.into_any(),
                     Part::Messages => view! { <super::messages::MessagesPart/> }.into_any(),
                     Part::Import => view! { <super::imports::ImportPart/> }.into_any(),
+                    Part::Sharing => view! { <super::sharing::SharingPart/> }.into_any(),
                     Part::Plan => view! { <PlanPart/> }.into_any(),
                     Part::Sync => view! { <super::sync::CloudSync/> }.into_any(),
                 }}
