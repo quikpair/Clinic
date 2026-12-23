@@ -28,6 +28,24 @@ pub(crate) async fn put(tx: &mut Tx, table: &str, cols: &str, vals: Vec<serde_js
     tx.log(table, &id, "insert", &json!({"demo": true})).await
 }
 
+/// Logins added to the demo after it was first made (seed runs only on an empty database).
+pub async fn top_up(db: &Db) -> Result<()> {
+    let users: i64 = sqlx::query_scalar("SELECT CAST(COUNT(*) AS BIGINT) FROM users").fetch_one(db.pool()).await?;
+    if users == 0 {
+        return Ok(());
+    }
+    let clinic: String = sqlx::query_scalar("SELECT id FROM clinics ORDER BY code LIMIT 1").fetch_one(db.pool()).await?;
+    for (email, name, role) in [("lab@demo", "Sajna", Role::LabTechnician), ("labhead@demo", "Reshma", Role::LabManager)] {
+        let have: i64 = sqlx::query_scalar(&db.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM users WHERE email = ?")).bind(email).fetch_one(db.pool()).await?;
+        if have == 0 {
+            let mut tx = db.begin().await?;
+            auth::create_user(&mut tx, email, name, role, PASSWORD, Some(&clinic)).await?;
+            tx.commit().await?;
+        }
+    }
+    Ok(())
+}
+
 pub async fn seed(db: &Db) -> Result<bool> {
     let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(db.pool()).await?;
     if users > 0 {
@@ -64,6 +82,8 @@ pub async fn seed(db: &Db) -> Result<bool> {
         ("pharmacy@demo", "Shibu", Role::Pharmacist),
         ("doctor@demo", "Dr. Anu Mathew", Role::Doctor),
         ("nurse@demo", "Nisha", Role::Nurse),
+        ("lab@demo", "Sajna", Role::LabTechnician),
+        ("labhead@demo", "Reshma", Role::LabManager),
     ] {
         user_ids.insert(email, auth::create_user(&mut tx, email, name, role, PASSWORD, Some(&clinic)).await?);
     }

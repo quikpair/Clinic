@@ -970,7 +970,7 @@ pub async fn open_document(db: &Db, pid: &str, doc_id: &str, clinical_staff: boo
 // ---------------------------------------------------------------- merge
 
 /// Tables whose rows move to the record that is kept.
-const MOVES: [&str; 21] = [
+const MOVES: [&str; 23] = [
     "patient_identifiers",
     "patient_contacts",
     "patient_documents",
@@ -992,6 +992,8 @@ const MOVES: [&str; 21] = [
     "conditions",
     "allergies",
     "follow_ups",
+    "lab_orders",
+    "lab_reports",
 ];
 
 /// Details that can differ between the two records, with the words staff see.

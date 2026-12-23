@@ -37,6 +37,8 @@ pub enum Permission {
     BookingsManage,
     VitalsRecord,
     EncountersFinish,
+    LabWork,
+    LabVerify,
     InvoicesCreate,
     PaymentsCollect,
     InvoicesDiscountAny,
@@ -134,7 +136,9 @@ impl Role {
             Role::Nurse => matches!(p, PatientsView | EncountersCheckIn | VitalsRecord | ClinicalDocuments),
             Role::Doctor => matches!(p, PatientsView | PatientsEdit | VitalsRecord | EncountersFinish | ClinicalDocuments),
             Role::Pharmacist | Role::PharmacyManager => matches!(p, PatientsView | PharmacySell | PaymentsCollect),
-            Role::LabTechnician | Role::LabManager | Role::RadiologyTechnician | Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments),
+            Role::LabTechnician => matches!(p, PatientsView | ClinicalDocuments | LabWork),
+            Role::LabManager => matches!(p, PatientsView | ClinicalDocuments | LabWork | LabVerify | PaymentsCollect),
+            Role::RadiologyTechnician | Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments),
             Role::PurchaseOfficer | Role::InventoryManager | Role::WarehouseManager | Role::TvManager => false,
         }
     }
@@ -142,7 +146,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 14] = [
+    pub const ALL: [Permission; 16] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -151,6 +155,8 @@ impl Permission {
         Permission::BookingsManage,
         Permission::VitalsRecord,
         Permission::EncountersFinish,
+        Permission::LabWork,
+        Permission::LabVerify,
         Permission::InvoicesCreate,
         Permission::PaymentsCollect,
         Permission::InvoicesDiscountAny,
@@ -169,6 +175,8 @@ impl Permission {
             Permission::BookingsManage => "bookings.manage",
             Permission::VitalsRecord => "vitals.record",
             Permission::EncountersFinish => "encounters.finish",
+            Permission::LabWork => "lab.work",
+            Permission::LabVerify => "lab.verify",
             Permission::InvoicesCreate => "invoices.create",
             Permission::PaymentsCollect => "payments.collect",
             Permission::InvoicesDiscountAny => "invoices.discount_any",
@@ -193,6 +201,8 @@ impl Permission {
             Permission::BookingsManage => "Book, move and cancel appointments",
             Permission::VitalsRecord => "Take vitals",
             Permission::EncountersFinish => "Finish consultations",
+            Permission::LabWork => "Lab: register tests, collect samples, enter results",
+            Permission::LabVerify => "Lab: verify results and give reports",
             Permission::InvoicesCreate => "Make bills",
             Permission::PaymentsCollect => "Take payments",
             Permission::InvoicesDiscountAny => "Give discounts above the usual limit",
@@ -207,6 +217,7 @@ impl Permission {
             Permission::PatientsView | Permission::PatientsEdit | Permission::PatientsMerge | Permission::ClinicalDocuments => "Patients",
             Permission::EncountersCheckIn | Permission::BookingsManage | Permission::VitalsRecord | Permission::EncountersFinish => "Reception and doctor",
             Permission::InvoicesCreate | Permission::PaymentsCollect | Permission::InvoicesDiscountAny => "Billing",
+            Permission::LabWork | Permission::LabVerify => "Laboratory",
             Permission::PharmacySell => "Pharmacy",
             Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",
         }

@@ -14,6 +14,7 @@ pub enum Page {
     Queue,
     Vitals,
     Consult,
+    Lab,
     Bookings,
     Patients,
     Billing,
@@ -30,6 +31,7 @@ impl Page {
             Page::Queue => "Queue",
             Page::Vitals => "Vitals",
             Page::Consult => "Consult",
+            Page::Lab => "Lab",
             Page::Bookings => "Bookings",
             Page::Patients => "Patients",
             Page::TimeOff => "Time off",
@@ -45,6 +47,7 @@ impl Page {
             Page::Queue => "queue",
             Page::Vitals => "activity",
             Page::Consult => "overview",
+            Page::Lab => "lab",
             Page::Bookings => "calendar",
             Page::Patients => "patients",
             Page::TimeOff => "calendar",
@@ -80,6 +83,9 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("billing") && s.is(&["receptionist", "billing_staff", "accountant"]) {
         v.push(Page::Billing);
+    }
+    if s.has("laboratory") && s.is(&["lab_technician", "lab_manager"]) {
+        v.push(Page::Lab);
     }
     if s.has("pharmacy") && s.is(&["pharmacist", "pharmacy_manager"]) {
         v.push(Page::Pharmacy);
@@ -309,6 +315,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Queue => view! { <pages::queue::Queue doctor_view=doctor_view/> }.into_any(),
                     Page::Vitals => view! { <pages::vitals::Vitals/> }.into_any(),
                     Page::Consult => view! { <pages::consult::Consult/> }.into_any(),
+                    Page::Lab => view! { <pages::lab::Lab/> }.into_any(),
                     Page::Bookings => view! { <pages::bookings::Bookings/> }.into_any(),
                     Page::Patients => view! { <pages::patients::Patients/> }.into_any(),
                     Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),

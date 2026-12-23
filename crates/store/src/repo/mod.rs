@@ -8,6 +8,7 @@ pub mod clinical;
 pub mod demo;
 pub mod doctors;
 pub mod encounters;
+pub mod lab;
 pub mod notifications;
 pub mod patient_record;
 pub mod patients;

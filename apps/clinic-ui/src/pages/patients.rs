@@ -1225,6 +1225,7 @@ fn table_label(t: &str) -> &'static str {
         "conditions" => "Diagnoses",
         "allergies" => "Allergies",
         "follow_ups" => "Follow-ups",
+        "lab_orders" | "lab_reports" => "Lab",
         _ => "History",
     }
 }

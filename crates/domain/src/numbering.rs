@@ -65,6 +65,9 @@ pub const PRESCRIPTION: Series = Series { key: "prescription", template: "{CLINI
 pub const INVOICE: Series = Series { key: "invoice", template: "{CLINIC}/INV/{YY}{MM}/{SEQ:5}", per_clinic: true, reset: Reset::Monthly };
 pub const RECEIPT: Series = Series { key: "receipt", template: "{CLINIC}/RC/{YY}{MM}/{SEQ:5}", per_clinic: true, reset: Reset::Monthly };
 pub const APPOINTMENT: Series = Series { key: "appointment", template: "APT-{SEQ:6}", per_clinic: false, reset: Reset::Never };
+pub const LAB_ORDER: Series = Series { key: "lab_order", template: "{CLINIC}/LAB/{YY}{MM}{DD}/{SEQ:3}", per_clinic: true, reset: Reset::Daily };
+/// Also the barcode on the sample tube.
+pub const ACCESSION: Series = Series { key: "accession", template: "{CLINIC}{YY}{MM}{DD}{SEQ:4}", per_clinic: true, reset: Reset::Daily };
 pub const SALE: Series = Series { key: "sale", template: "{CLINIC}/S/{YY}{MM}{DD}/{SEQ:4}", per_clinic: true, reset: Reset::Daily };
 
 /// Fill a template. `day` is `YYYY-MM-DD` in the clinic's time zone.

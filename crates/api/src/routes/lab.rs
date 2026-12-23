@@ -1,0 +1,169 @@
+//! Laboratory (mock-up docs/mockups/laboratory.html, port step 6a).
+
+use crate::error::ApiResult;
+use crate::{ApiError, AppState, Auth};
+use axum::extract::{Path, Query, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clinicflow_domain::roles::Permission;
+use clinicflow_store::repo::{encounters, lab};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/lab/catalog", get(catalog))
+        .route("/lab/worklist", get(worklist))
+        .route("/lab/referring-doctors", get(referring))
+        .route("/lab/orders", post(register))
+        .route("/lab/orders/{id}", get(order))
+        .route("/lab/orders/{id}/collect", post(collect))
+        .route("/lab/orders/{id}/results", post(results))
+        .route("/lab/orders/{id}/verify", post(verify))
+        .route("/lab/orders/{id}/release", post(release))
+        .route("/lab/orders/{id}/amend", post(amend))
+        .route("/lab/specimens/{id}/reject", post(reject))
+        .route("/lab/reports/{id}", get(report))
+}
+
+fn ok<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": v})))
+}
+
+fn bench(a: &Auth) -> Result<(), ApiError> {
+    a.module("laboratory")?;
+    a.require(Permission::LabWork)
+}
+
+fn verifier(a: &Auth) -> Result<(), ApiError> {
+    a.module("laboratory")?;
+    a.require(Permission::LabVerify)
+}
+
+/// The lab, or a doctor reading results.
+fn reader(a: &Auth) -> Result<(), ApiError> {
+    a.module("laboratory")?;
+    if a.can(Permission::LabWork) || a.can(Permission::LabVerify) || a.can(Permission::EncountersFinish) || a.can(Permission::ClinicalDocuments) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("You cannot see lab work"))
+    }
+}
+
+async fn catalog(a: Auth) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    let tests = lab::catalog(&a.db).await?;
+    let out: Vec<Value> = tests
+        .iter()
+        .map(|t| {
+            json!({"id": t.id, "code": t.code, "name": t.name, "category": t.category, "price": t.price, "is_panel": t.is_panel == 1,
+                   "specimen_type": t.specimen_type, "container": t.container, "tat_hours": t.tat_hours})
+        })
+        .collect();
+    ok(out)
+}
+
+#[derive(Deserialize)]
+struct Wl {
+    #[serde(default)]
+    stage: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+}
+
+async fn worklist(a: Auth, Query(q): Query<Wl>) -> ApiResult<Json<Value>> {
+    if !(a.can(Permission::LabWork) || a.can(Permission::LabVerify)) {
+        return Err(ApiError::forbidden("You cannot see the lab work queue"));
+    }
+    a.module("laboratory")?;
+    let stage = q.stage.as_deref().unwrap_or("collect");
+    let (counts, cards) = lab::worklist(&a.db, stage, q.search.as_deref()).await?;
+    let stages: Vec<Value> =
+        lab::STAGES.iter().map(|(k, label)| json!({"key": k, "label": label, "count": counts.iter().find(|c| c.0 == *k).map(|c| c.1).unwrap_or(0)})).collect();
+    Ok(Json(json!({"data": cards, "stages": stages})))
+}
+
+async fn referring(a: Auth) -> ApiResult<Json<Value>> {
+    bench(&a)?;
+    ok(lab::referring_doctors(&a.db).await?)
+}
+
+async fn register(State(s): State<AppState>, a: Auth, Json(n): Json<lab::NewOrder>) -> ApiResult<Json<Value>> {
+    bench(&a)?;
+    if n.payment.is_some() {
+        a.require(Permission::PaymentsCollect)?;
+    }
+    let clinic = match a.user.clinic_id.clone() {
+        Some(c) => c,
+        None => encounters::clinic_ids(&a.db).await?.into_iter().next().ok_or_else(|| ApiError::invalid("Add a clinic first"))?,
+    };
+    let mut tx = a.db.begin().await?;
+    let out = lab::register(&mut tx, &n, &a.user.id, &clinic, a.can(Permission::InvoicesDiscountAny), s.max_discount_pct).await?;
+    tx.commit().await?;
+    ok(out)
+}
+
+async fn order(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    ok(lab::order(&a.db, &id).await?)
+}
+
+async fn collect(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    bench(&a)?;
+    ok(lab::collect(&a.db, &id, Some(&a.user.id)).await?)
+}
+
+#[derive(Deserialize)]
+struct Reason {
+    reason: String,
+}
+
+async fn reject(a: Auth, Path(id): Path<String>, Json(r): Json<Reason>) -> ApiResult<Json<Value>> {
+    bench(&a)?;
+    lab::reject(&a.db, &id, &r.reason, Some(&a.user.id)).await?;
+    ok(json!({"rejected": true}))
+}
+
+#[derive(Deserialize)]
+struct Values {
+    values: Vec<lab::ResultIn>,
+}
+
+async fn results(a: Auth, Path(id): Path<String>, Json(v): Json<Values>) -> ApiResult<Json<Value>> {
+    bench(&a)?;
+    ok(lab::save_results(&a.db, &id, &v.values, Some(&a.user.id)).await?)
+}
+
+async fn verify(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    verifier(&a)?;
+    ok(lab::verify(&a.db, &id, &a.user.id).await?)
+}
+
+#[derive(Deserialize, Default)]
+struct Release {
+    #[serde(default)]
+    conclusion: Option<String>,
+}
+
+async fn release(a: Auth, Path(id): Path<String>, Json(r): Json<Release>) -> ApiResult<Json<Value>> {
+    verifier(&a)?;
+    ok(lab::release(&a.db, &id, r.conclusion.as_deref(), Some(&a.user.id)).await?)
+}
+
+#[derive(Deserialize)]
+struct Amend {
+    values: Vec<lab::ResultIn>,
+    reason: String,
+}
+
+async fn amend(a: Auth, Path(id): Path<String>, Json(m): Json<Amend>) -> ApiResult<Json<Value>> {
+    verifier(&a)?;
+    ok(lab::amend(&a.db, &id, &m.values, &m.reason, &a.user.id).await?)
+}
+
+/// A given report as it was printed.
+async fn report(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    let (r, snapshot) = lab::report_snapshot(&a.db, &id).await?;
+    ok(json!({"report": r, "snapshot": snapshot}))
+}

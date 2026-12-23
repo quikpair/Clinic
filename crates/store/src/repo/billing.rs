@@ -445,6 +445,20 @@ pub struct ChargeQty {
 
 /// Reception's "Pay" / "Bill to account".
 pub async fn counter_bill(tx: &mut Tx, b: &CounterBill, user_id: &str, clinic_id: Option<&str>, is_admin: bool, max_discount_pct: i64) -> Result<InvoiceOut> {
+    bill_for(tx, b, user_id, clinic_id, is_admin, max_discount_pct, "reception").await
+}
+
+/// The counter bill, made by another desk (`module`: laboratory, radiology…).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn bill_for(
+    tx: &mut Tx,
+    b: &CounterBill,
+    user_id: &str,
+    clinic_id: Option<&str>,
+    is_admin: bool,
+    max_discount_pct: i64,
+    module: &'static str,
+) -> Result<InvoiceOut> {
     billing::check_discount(b.discount_pct, max_discount_pct, is_admin).map_err(|e| StoreError::Invalid(e.to_string()))?;
     let mut lines = Vec::new();
     for c in &b.charges {
@@ -505,7 +519,7 @@ pub async fn counter_bill(tx: &mut Tx, b: &CounterBill, user_id: &str, clinic_id
         }
     };
     let header = Header {
-        source_module: "reception",
+        source_module: module,
         clinic_id: &clinic,
         patient_id: Some(&b.patient_id),
         encounter_id: b.encounter_id.as_deref(),
@@ -539,7 +553,7 @@ pub async fn counter_bill(tx: &mut Tx, b: &CounterBill, user_id: &str, clinic_id
         billed_to: account.map(|a| a.0),
     };
     if let (Some(p), None) = (&b.payment, &b.credit_account_id) {
-        let paid = pay(tx, &clinic, Some(&b.patient_id), std::slice::from_ref(&invoice_id), b.collect_dues, p, user_id, "reception").await?;
+        let paid = pay(tx, &clinic, Some(&b.patient_id), std::slice::from_ref(&invoice_id), b.collect_dues, p, user_id, module).await?;
         let bal: i64 = sqlx::query_scalar(&tx.sql("SELECT balance FROM invoices WHERE id = ?")).bind(&invoice_id).fetch_one(&mut *tx.tx).await?;
         out.amount_paid = paid.amount;
         out.balance = bal;

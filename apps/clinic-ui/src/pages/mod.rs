@@ -3,6 +3,7 @@ pub mod bookings;
 pub mod consult;
 pub mod devices;
 pub mod doctors;
+pub mod lab;
 pub mod login;
 pub mod patients;
 pub mod pharmacy;

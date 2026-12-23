@@ -105,6 +105,16 @@ impl Tenants {
         Ok(t)
     }
 
+    /// Turn on one more module (demo clinics made before it existed).
+    pub async fn add_module(&self, t: &Tenant, module: &str) -> Result<Tenant> {
+        if !t.has_module(module) {
+            let c = self.control();
+            sqlx::query(&c.sql("UPDATE tenants SET modules = ? WHERE id = ?")).bind(format!("{},{module}", t.modules)).bind(&t.id).execute(c.pool()).await?;
+            self.forget(&t.id).await;
+        }
+        self.by_id(&t.id).await
+    }
+
     pub async fn by_slug(&self, slug: &str) -> Result<Tenant> {
         sqlx::query_as(&self.control.sql(&format!("SELECT {TENANT_COLS} FROM tenants WHERE slug = ?")))
             .bind(slug)
