@@ -970,7 +970,7 @@ pub async fn open_document(db: &Db, pid: &str, doc_id: &str, clinical_staff: boo
 // ---------------------------------------------------------------- merge
 
 /// Tables whose rows move to the record that is kept.
-const MOVES: [&str; 23] = [
+const MOVES: [&str; 26] = [
     "patient_identifiers",
     "patient_contacts",
     "patient_documents",
@@ -994,7 +994,14 @@ const MOVES: [&str; 23] = [
     "follow_ups",
     "lab_orders",
     "lab_reports",
+    "scan_orders",
+    "refunds",
+    "patient_messages",
 ];
+
+/// Tables the merge brings together in their own way: one row per clinic, and both ends of a family link.
+#[cfg(test)]
+const MERGED_SPECIALLY: [&str; 2] = ["patient_clinics", "patient_relationships"];
 
 /// Details that can differ between the two records, with the words staff see.
 const FIELDS: [(&str, &str); 8] = [
@@ -1293,4 +1300,26 @@ pub async fn by_number(db: &Db, number: &str) -> Result<Option<String>> {
         .bind(number.trim())
         .fetch_optional(db.pool())
         .await?)
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::{MERGED_SPECIALLY, MOVES};
+
+    /// A new table about patients must move with them: forgetting one would leave records on a removed patient.
+    #[test]
+    fn every_patient_table_is_merged() {
+        let mut seen = 0;
+        for (_, sql) in crate::migrate::TENANT {
+            for part in sql.split("CREATE TABLE IF NOT EXISTS ").skip(1) {
+                let (name, body) = part.split_once(" (").unwrap();
+                let body = body.split_once("\n);").map(|b| b.0).unwrap_or(body);
+                if body.lines().any(|l| l.trim_start().starts_with("patient_id ")) {
+                    seen += 1;
+                    assert!(MOVES.contains(&name) || MERGED_SPECIALLY.contains(&name), "{name} has a patient but is not merged");
+                }
+            }
+        }
+        assert_eq!(seen, MOVES.len() + MERGED_SPECIALLY.len());
+    }
 }
