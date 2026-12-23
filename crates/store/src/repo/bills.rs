@@ -305,11 +305,14 @@ pub async fn refund(tx: &mut Tx, id: &str, r: &RefundIn, user_id: &str) -> Resul
         "paid"
     };
     update(tx, "invoices", id, &[("amount_refunded", V::N(Some(refunded + r.amount))), ("status", V::T(Some(status)))]).await?;
+    let refund_id = new_id();
+    let drawer = if r.method == Method::Cash { super::cash::open_shift(tx, user_id).await? } else { None };
     insert(
         tx,
         "refunds",
-        &new_id(),
+        &refund_id,
         &[
+            ("cash_shift_id", V::T(drawer.as_deref())),
             ("refund_no", V::T(Some(&refund_no))),
             ("clinic_id", V::T(Some(&clinic_id))),
             ("invoice_id", V::T(Some(id))),
@@ -324,6 +327,7 @@ pub async fn refund(tx: &mut Tx, id: &str, r: &RefundIn, user_id: &str) -> Resul
         ],
     )
     .await?;
+    super::payouts::take_back(tx, id, &refund_id, refunded + r.amount).await?;
     Ok(Refunded { refund_no, amount: r.amount, status: status.into() })
 }
 

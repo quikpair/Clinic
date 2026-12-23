@@ -368,9 +368,11 @@ pub(crate) async fn pay(
     };
     let receipt_no = tx.issue_number(numbering::RECEIPT, clinic_id).await?;
     let pay_id = clinicflow_domain::new_id();
+    // Cash goes into the collector's open drawer.
+    let drawer = if p.method == Method::Cash { super::cash::open_shift(tx, user_id).await? } else { None };
     let q = tx.sql(
-        "INSERT INTO payments (id, receipt_no, clinic_id, patient_id, method_code, amount, amount_refunded, charge_amount, tendered, reference, status, source_module, collected_by_user_id, paid_at, version, updated_at, updated_by_device) \
-         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'completed', ?, ?, ?, 1, ?, ?)",
+        "INSERT INTO payments (id, receipt_no, clinic_id, patient_id, method_code, amount, amount_refunded, charge_amount, tendered, reference, status, source_module, collected_by_user_id, cash_shift_id, paid_at, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'completed', ?, ?, ?, ?, 1, ?, ?)",
     );
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&q)
@@ -384,6 +386,7 @@ pub(crate) async fn pay(
         .bind(&p.reference)
         .bind(source_module)
         .bind(user_id)
+        .bind(&drawer)
         .bind(now_ms())
         .bind(hlc)
         .bind(dev)
@@ -404,6 +407,10 @@ pub(crate) async fn pay(
         let (hlc, dev) = (tx.hlc(), tx.device());
         sqlx::query(&q).bind(a.amount.0).bind(a.amount.0).bind(a.amount.0).bind(hlc).bind(dev).bind(&a.invoice_id).execute(&mut *tx.tx).await?;
         tx.log("invoices", &a.invoice_id, "update", &json!({"paid_more": a.amount.0})).await?;
+        let status: String = sqlx::query_scalar(&tx.sql("SELECT status FROM invoices WHERE id = ?")).bind(&a.invoice_id).fetch_one(&mut *tx.tx).await?;
+        if status == "paid" {
+            super::payouts::earn(tx, &a.invoice_id).await?;
+        }
     }
     Ok(Paid { receipt_no, amount: amount.0, change })
 }

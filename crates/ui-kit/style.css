@@ -642,3 +642,9 @@ dialog.sheet:has(.sheet-body.wide){width:min(980px,100%)}
 @container app (max-width:699px){.collect-grid{grid-template-columns:minmax(0,1fr)}.inline-field{flex:1}.inline-field .input{flex:1}}
 .bill-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px}
 .bill-filters .grow{flex:1 1 260px}
+
+/* Cash drawer and payouts (port step 7c) */
+.drawer-open{display:grid;gap:12px;max-width:520px}
+.collect-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+@container app (max-width:899px){.collect-grid.two{grid-template-columns:minmax(0,1fr)}}
+tr.muted td{color:var(--muted)}

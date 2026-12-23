@@ -13,6 +13,7 @@ pub mod money;
 pub mod numbering;
 pub mod pharmacy;
 pub mod roles;
+pub mod share;
 pub mod vitals;
 pub mod whatsapp;
 

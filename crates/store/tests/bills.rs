@@ -105,7 +105,7 @@ async fn void_refund_settle_and_collections() {
     assert!(receipt.contains("/RC/"));
     assert_eq!(bills::account(&db, &account).await.unwrap().owed, 0);
     let paid_by: Option<String> =
-        sqlx::query_scalar("SELECT credit_account_id FROM payments WHERE receipt_no = ?").bind(&receipt).fetch_one(db.pool()).await.unwrap();
+        sqlx::query_scalar(&db.sql("SELECT credit_account_id FROM payments WHERE receipt_no = ?")).bind(&receipt).fetch_one(db.pool()).await.unwrap();
     assert_eq!(paid_by.as_deref(), Some(account.as_str()));
 
     // Today's money: ₹550 cash in, ₹550 cash back, the insurer's transfer.

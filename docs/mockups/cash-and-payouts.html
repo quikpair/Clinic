@@ -1,0 +1,149 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClinicFlow cash drawer and doctor payouts — mock-up</title><style>
+:root{--ink:#1B2430;--muted:#5D6B74;--line:#DCE2E0;--paper:#fff;--bg:#F4F6F5;--blue:#1767A8;--blue-soft:#E4EEF7;--ok:#246546;--ok-soft:#E2F1E8;--warn:#8A5A00;--warn-soft:#FCF1DA;--bad:#A83A2C;--chrome:#E8ECEA}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;color:var(--ink);background:#D9DFDC}
+.intro{max-width:1180px;margin:24px auto 8px;padding:0 16px}.intro h1{margin:0 0 4px;font-size:22px}.intro p{margin:0;color:var(--muted);max-width:75ch}
+.screen-name{max-width:1180px;margin:28px auto 8px;padding:0 16px;font-weight:700;font-size:16px}
+.screen-name small{font-weight:400;color:var(--muted)}
+.frame{max-width:1180px;margin:0 auto;border-radius:12px;overflow:hidden;box-shadow:0 2px 10px rgba(27,36,48,.18);background:var(--bg);display:grid;grid-template-columns:76px 210px 1fr;min-height:560px;position:relative}
+.rail{background:var(--ink);color:#AFC0C8;display:flex;flex-direction:column;align-items:center;gap:16px;padding:14px 0;font-size:11px}
+.rail .logo{width:40px;height:40px;border-radius:10px;background:#fff}
+.rail span{display:block;text-align:center;padding:6px 4px;border-radius:8px;width:62px}.rail .on{background:#2B3744;color:#fff;box-shadow:inset 3px 0 0 #E3A21A}
+.side{background:var(--paper);border-right:1px solid var(--line);padding:16px 10px}
+.side h2{font-size:13px;color:var(--muted);margin:2px 8px 10px;font-weight:700}
+.side a{display:block;padding:9px 10px;border-radius:8px;color:var(--ink);text-decoration:none}.side a.on{background:var(--blue-soft);color:var(--blue);font-weight:700}
+.main{display:flex;flex-direction:column;min-width:0}
+.top{background:var(--paper);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.top h3{margin:0;font-size:19px}.top p{margin:0;color:var(--muted)}
+.content{padding:18px 20px;display:grid;gap:14px;align-content:start}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.sec{padding:14px 16px;border-bottom:1px solid var(--line)}.sec:last-child{border-bottom:0}
+.sec-title{font-weight:700;margin-bottom:8px}
+.btn{border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:8px 14px;font:inherit;font-weight:700;color:var(--ink)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.danger{color:var(--bad);border-color:#E6C3BD}
+.toolbar{display:flex;gap:10px}.toolbar .search{flex:1;border:1px solid #C9D2CF;border-radius:8px;padding:8px 12px;color:var(--muted);background:#fff}
+.li{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid var(--line)}.li:first-child{border-top:0}
+.li .grow{flex:1;min-width:0}.sub{color:var(--muted);font-size:13px}
+.av{width:34px;height:34px;border-radius:50%;background:var(--chrome);display:grid;place-items:center;font-weight:700;font-size:12px}
+.badge{border-radius:99px;padding:2px 9px;font-weight:700;font-size:12px;white-space:nowrap;background:var(--chrome)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}.badge.info{background:var(--blue-soft);color:#134F80}.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.form2{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.f label{display:block;font-weight:700;margin-bottom:4px;font-size:13px}.f .in{border:1px solid #C9D2CF;border-radius:7px;padding:8px 10px;background:#fff;min-height:36px}.f .hint{color:var(--muted);font-size:12px;margin-top:3px}
+.f.wide{grid-column:1/-1}
+.radio{border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin-top:6px}.radio.on{border-color:var(--blue);background:var(--blue-soft)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:430px;background:var(--paper);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(27,36,48,.16);display:flex;flex-direction:column}
+.sheet .head{padding:16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}.sheet .head b{font-size:17px}
+.sheet .body{padding:16px;display:grid;gap:12px;overflow:auto;flex:1;align-content:start}.sheet .foot{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.dim::after{content:"";position:absolute;inset:0 430px 0 0;background:rgba(27,36,48,.25)}
+.rolerow{display:grid;grid-template-columns:1fr 1fr 28px;gap:8px;align-items:center}
+.perm{display:flex;gap:8px;align-items:flex-start;padding:5px 0}.perm .box{width:16px;height:16px;border:1.5px solid #8A979E;border-radius:4px;margin-top:2px;flex:none}.perm .box.on{background:var(--blue);border-color:var(--blue)}.perm.off{color:#9AA6AC}
+.meter{height:8px;border-radius:9px;background:var(--chrome);overflow:hidden;margin-top:6px}.meter i{display:block;height:100%;background:var(--blue)}.meter i.warn{background:#D99A1E}
+.mods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.mod{border:1px solid var(--line);border-radius:8px;padding:9px 12px;display:flex;justify-content:space-between}
+.phone{width:375px;margin:0 auto;border-radius:28px;border:10px solid var(--ink);background:var(--bg);overflow:hidden;min-height:640px;display:flex;flex-direction:column}
+.phone .top{padding:12px 14px}.phone .content{padding:12px}
+.tabsb{margin-top:auto;background:var(--paper);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:8px 0;font-size:11px;color:var(--muted)}.tabsb .on{color:var(--blue);font-weight:700}
+.notes{max-width:1180px;margin:10px auto 0;padding:0 16px;color:var(--muted);font-size:13px}
+.notes li{margin:3px 0}
+.pair{display:grid;grid-template-columns:375px 1fr;gap:28px;max-width:1180px;margin:0 auto;padding:0 16px;align-items:start}
+.frame{min-width:1100px}.scroller{max-width:1180px;margin:0 auto;overflow-x:auto}
+@media (max-width:1200px){.scroller{zoom:.72}}
+@media (max-width:860px){.scroller{zoom:.5}.pair{grid-template-columns:1fr}}
+
+.chips{display:flex;gap:6px}.chip{border:1px solid #C9D2CF;border-radius:99px;padding:5px 13px;font-weight:700;font-size:13px;background:#fff}.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.bigsearch{border:2px solid var(--blue);border-radius:9px;padding:10px 12px;font-size:17px;background:#fff;display:flex;justify-content:space-between}
+.mrn{font-family:"Atkinson Hyperlegible Mono",ui-monospace,monospace;font-size:12.5px;color:var(--muted)}
+.ptabs{display:flex;gap:4px;border-bottom:1px solid var(--line);padding:0 16px;background:var(--paper)}.ptabs span{padding:10px 12px;color:var(--muted);font-weight:700;border-bottom:3px solid transparent}.ptabs .on{color:var(--ink);border-color:var(--blue)}
+.why{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}.why span{font-size:11.5px;border-radius:99px;padding:1px 8px;background:var(--blue-soft);color:#134F80;font-weight:700}.why span.diff{background:var(--warn-soft);color:var(--warn)}
+.match{border:1px solid var(--line);border-radius:9px;padding:10px 12px;display:flex;gap:10px;align-items:center}
+.drop{border:2px dashed #B9C5C1;border-radius:10px;padding:22px;text-align:center;color:var(--muted)}
+.cmp{display:grid;grid-template-columns:120px 1fr 1fr;gap:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;font-size:13px}.cmp>div{padding:8px 10px;border-top:1px solid var(--line)}.cmp>div:nth-child(-n+3){border-top:0;font-weight:700;background:var(--chrome)}.cmp .pick{background:var(--blue-soft);font-weight:700}
+.week{display:grid;grid-template-columns:70px 1fr;gap:0;border:1px solid var(--line);border-radius:9px;overflow:hidden}.week>div{padding:9px 12px;border-top:1px solid var(--line)}.week>div:nth-child(-n+2){border-top:0}.week .d{font-weight:700;background:var(--chrome)}
+.sess{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:4px 10px;margin:2px 6px 2px 0;background:#fff;font-size:13px}.sess.tok{border-color:#E8C77A;background:var(--warn-soft)}
+.fee{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr 1fr auto;gap:0;font-size:13px}.fee>div{padding:10px 12px;border-top:1px solid var(--line)}.fee .h{font-weight:700;color:var(--muted);border-top:0}
+.two{display:grid;grid-template-columns:300px 1fr;gap:14px}.side{border-right:1px solid #DCE2E0;padding-right:14px}
+.vit{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.vit div{border:1px solid #DCE2E0;border-radius:8px;padding:6px 8px}.vit b{display:block;font-size:18px}
+.hi{color:#9B2C1C}.tag{display:inline-block;border:1px solid #DCE2E0;border-radius:999px;padding:2px 10px;margin:2px;font-size:13px}
+textarea{width:100%;min-height:54px;border:1px solid #DCE2E0;border-radius:8px;padding:6px;font:inherit}
+.stages{display:flex;gap:6px;flex-wrap:wrap}.stage{border:1px solid #C9D2CF;border-radius:99px;padding:5px 12px;font-weight:700;font-size:13px;background:#fff}.stage.on{background:var(--ink);border-color:var(--ink);color:#fff}.stage b{margin-left:6px;opacity:.75}
+.split{display:grid;grid-template-columns:360px 1fr;gap:14px;align-items:start}
+.acc{font-family:"Atkinson Hyperlegible Mono",ui-monospace,monospace;font-size:12.5px}
+.res{width:100%;border-collapse:collapse;font-size:13.5px}.res th{text-align:left;color:var(--muted);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--line)}.res td{padding:7px 8px;border-bottom:1px solid var(--line)}
+.res .in{border:1px solid #C9D2CF;border-radius:6px;padding:5px 8px;background:#fff;width:90px;display:inline-block}
+.res .sect td{background:var(--chrome);font-weight:700;font-size:12.5px}
+.flag{font-weight:700;border-radius:6px;padding:1px 7px;font-size:12px}.flag.h{background:#F7E3DF;color:var(--bad)}.flag.hh{background:var(--bad);color:#fff}.flag.n{color:var(--muted)}
+.steps{display:flex;gap:0;font-size:12.5px;font-weight:700}.steps span{padding:5px 10px;border:1px solid var(--line);margin-left:-1px;color:var(--muted);background:#fff}.steps span.done{color:var(--ok);background:var(--ok-soft)}.steps span.now{color:#fff;background:var(--blue);border-color:var(--blue)}
+
+.money{font-family:"Atkinson Hyperlegible Mono",ui-monospace,monospace}
+.sum{display:flex;gap:28px;flex-wrap:wrap}.sum b{display:block;font-size:22px}.sum span{color:var(--muted);font-size:13px}
+.calc{display:grid;grid-template-columns:1fr auto;gap:6px 18px;max-width:420px}.calc .t{border-top:2px solid var(--line);padding-top:6px;font-weight:700}
+.diff{color:var(--bad);font-weight:700}
+</style></head><body>
+<div class="intro"><h1>Cash drawer and doctor payouts</h1>
+<p>Port step 7c. Everyone who takes cash opens a drawer with the float, notes petty cash, and closes it by counting. The accountant pays each doctor their share of what they billed.</p></div>
+
+<div class="screen-name">1 · Drawer — counter staff, desktop <small>(Reception, billing staff, pharmacist)</small></div>
+<div class="scroller"><div class="frame">
+ <div class="rail"><div class="logo"></div><span>Billing</span><span>Bills</span><span class="on">Drawer</span></div>
+ <div class="side"><h2>Drawer</h2><a class="on">My drawer</a><a>All drawers today</a></div>
+ <div class="main">
+  <div class="top"><div><h3>My drawer</h3><p>Open since 08:45 · Reception</p></div><button class="btn primary">Close drawer…</button></div>
+  <div class="content">
+   <div class="panel sec"><div class="sum">
+    <div><b class="money">₹1,000.00</b><span>Float</span></div><div><b class="money">₹6,850.00</b><span>Cash taken · 14 receipts</span></div>
+    <div><b class="money">− ₹300.00</b><span>Cash given back</span></div><div><b class="money">− ₹420.00</b><span>Petty cash</span></div>
+    <div><b class="money">₹7,130.00</b><span>Should be in the drawer</span></div></div></div>
+   <div class="cols">
+    <div class="panel"><div class="sec"><div class="sec-title">Petty cash</div>
+      <div class="form2"><div class="f"><label>Amount</label><div class="in">₹</div></div><div class="f"><label>For</label><div class="in">Tea and snacks ▾</div></div>
+      <div class="f wide"><label>Note</label><div class="in">Paid to</div></div></div><div style="margin-top:10px;text-align:right"><button class="btn">Add</button></div></div>
+     <div class="li"><div class="grow">Courier<div class="sub">Lab samples to Kochi · 11:20</div></div><b class="money">₹300.00</b></div>
+     <div class="li"><div class="grow">Tea and snacks<div class="sub">10:05</div></div><b class="money">₹120.00</b></div></div>
+    <div class="panel"><div class="sec"><div class="sec-title">Cash in this drawer</div></div>
+     <div class="li"><div class="grow">PMN/RC/2612/0042<div class="sub">Abdul Salam · 12:40</div></div><b class="money">₹550.00</b></div>
+     <div class="li"><div class="grow">PMN/RF/2612/0003<div class="sub">Given back · ECG not done</div></div><b class="money">− ₹300.00</b></div>
+     <div class="li"><div class="grow">PMN/RC/2612/0039<div class="sub">Sreejith P. · 11:02</div></div><b class="money">₹1,200.00</b></div></div>
+   </div>
+  </div>
+ </div>
+ <div class="sheet"><div class="head"><b>Close drawer</b><span>✕</span></div><div class="body">
+  <div class="calc"><span>Should be in the drawer</span><b class="money">₹7,130.00</b><span>You counted</span><b class="money">₹7,100.00</b><span class="t">Short by</span><span class="t diff money">₹30.00</span></div>
+  <div class="f"><label>Counted cash</label><div class="in">7,100</div></div>
+  <div class="f"><label>Why is it different?</label><div class="in">Gave change twice to one patient</div><div class="hint">Needed when the count is not exact.</div></div></div>
+  <div class="foot"><button class="btn">Cancel</button><button class="btn primary">Close drawer</button></div></div>
+</div></div>
+<ul class="notes"><li>No drawer open: the page shows "Open drawer" with the float. Cash taken at Billing, Pharmacy, Lab or Scans goes into the open drawer of whoever takes it.</li>
+<li>The accountant and admins also see All drawers today: who, opened, closed, expected, counted, short or over.</li></ul>
+
+<div class="screen-name">2 · Payouts — accountant, desktop</div>
+<div class="scroller"><div class="frame">
+ <div class="rail"><div class="logo"></div><span>Bills</span><span class="on">Payouts</span></div>
+ <div class="side"><h2>Payouts</h2><a class="on">Owed to doctors</a><a>Paid</a><a>Shares</a></div>
+ <div class="main">
+  <div class="top"><div><h3>Owed to doctors</h3><p>Shares of paid bills up to Wed 23 Dec</p></div><div class="chips"><span class="chip">Up to <b>23/12/2026</b></span></div></div>
+  <div class="content"><div class="panel">
+   <div class="li"><div class="av">AM</div><div class="grow"><b>Dr. Anu Mathew</b><div class="sub">42 lines · from 1 Dec</div></div><b class="money">₹18,900.00</b></div>
+   <div class="li"><div class="av">HK</div><div class="grow"><b>Dr. Hari Krishnan</b><div class="sub">17 lines · less ₹150.00 taken back</div></div><b class="money">₹6,650.00</b></div>
+   <div class="li"><div class="av">SI</div><div class="grow"><b>Dr. Sana Ibrahim</b><div class="sub">9 lines</div></div><b class="money">₹2,700.00</b></div>
+  </div></div>
+ </div>
+ <div class="sheet"><div class="head"><b>Dr. Hari Krishnan</b><span>✕</span></div><div class="body">
+  <div class="panel">
+   <div class="li"><div class="grow">Consultation<div class="sub">PMN/INV/2612/0031 · Joseph Varghese · 70% of ₹500</div></div><b class="money">₹350.00</b></div>
+   <div class="li"><div class="grow">ECG<div class="sub">PMN/INV/2612/0028 · Abdul Salam · fixed</div></div><b class="money">₹100.00</b></div>
+   <div class="li"><div class="grow">Taken back<div class="sub">PMN/RF/2612/0003 · refund after last payout</div></div><b class="money">− ₹150.00</b></div></div>
+  <div class="form2"><div class="f"><label>Paid by</label><div class="in">Bank transfer ▾</div></div><div class="f"><label>Reference</label><div class="in">NEFT no.</div></div></div></div>
+  <div class="foot"><button class="btn">Print statement</button><button class="btn primary">Pay ₹6,650.00</button></div></div>
+</div></div>
+<ul class="notes"><li>Shares: per doctor, a percent or a fixed amount, for all services or one service, from a date. The most specific rule wins.</li>
+<li>A share is earned when its bill is fully paid. A refund takes back the same part of the share; if the share was already paid out, it comes off the next payout.</li>
+<li>Paid: payout number (…/PO/…), doctor, date, amount, method — with its statement.</li></ul>
+
+<div class="screen-name">3 · Phone</div>
+<div class="pair"><div class="phone"><div class="top"><div><h3>My drawer</h3><p>Open since 08:45</p></div></div>
+ <div class="content"><div class="panel sec"><div class="sum"><div><b class="money">₹7,130.00</b><span>Should be in the drawer</span></div></div></div>
+ <div class="panel sec"><div class="sec-title">Petty cash</div><div class="f"><div class="in">₹ amount</div></div></div>
+ <button class="btn primary">Close drawer…</button></div>
+ <div class="tabsb"><span>Billing</span><span class="on">Drawer</span></div></div>
+<ul class="notes"><li>One column. Close drawer opens a full-screen sheet.</li></ul></div>
+<div style="height:40px"></div></body></html>

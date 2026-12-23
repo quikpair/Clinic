@@ -141,11 +141,11 @@ struct Collections {
     refunds: Vec<Refund>,
 }
 
-fn role(roles: &[&str]) -> bool {
+pub(crate) fn role(roles: &[&str]) -> bool {
     expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.is(roles)))
 }
 
-fn today() -> String {
+pub(crate) fn today() -> String {
     let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(js_sys::Date::now() + 19_800_000.0));
     format!("{:04}-{:02}-{:02}", d.get_utc_full_year(), d.get_utc_month() + 1, d.get_utc_date())
 }
@@ -154,7 +154,7 @@ fn first_of_month() -> String {
     format!("{}-01", &today()[..7])
 }
 
-fn method_label(m: &str) -> &'static str {
+pub(crate) fn method_label(m: &str) -> &'static str {
     match m {
         "cash" => "Cash",
         "upi" => "UPI",

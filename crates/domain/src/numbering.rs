@@ -73,6 +73,7 @@ pub const SCAN_ORDER: Series = Series { key: "scan_order", template: "{CLINIC}/R
 pub const SCAN_EXAM: Series = Series { key: "scan_exam", template: "{CLINIC}R{YY}{MM}{DD}{SEQ:3}", per_clinic: true, reset: Reset::Daily };
 pub const REFUND: Series = Series { key: "refund", template: "{CLINIC}/RF/{YY}{MM}/{SEQ:4}", per_clinic: true, reset: Reset::Monthly };
 pub const GOODS_RECEIPT: Series = Series { key: "goods_receipt", template: "{CLINIC}/GRN/{YY}{MM}/{SEQ:4}", per_clinic: true, reset: Reset::Monthly };
+pub const PAYOUT: Series = Series { key: "payout", template: "{ORG}/PO/{YY}{MM}/{SEQ:4}", per_clinic: false, reset: Reset::Monthly };
 pub const SALE: Series = Series { key: "sale", template: "{CLINIC}/S/{YY}{MM}{DD}/{SEQ:4}", per_clinic: true, reset: Reset::Daily };
 
 /// Fill a template. `day` is `YYYY-MM-DD` in the clinic's time zone.

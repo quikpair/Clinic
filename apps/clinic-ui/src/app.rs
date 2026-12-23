@@ -20,6 +20,8 @@ pub enum Page {
     Patients,
     Billing,
     Bills,
+    Drawer,
+    Payouts,
     Pharmacy,
     Stock,
     WhatsApp,
@@ -41,6 +43,8 @@ impl Page {
             Page::TimeOff => "Time off",
             Page::Billing => "Billing",
             Page::Bills => "Bills",
+            Page::Drawer => "Drawer",
+            Page::Payouts => "Payouts",
             Page::Pharmacy => "Pharmacy",
             Page::Stock => "Stock",
             Page::WhatsApp => "WhatsApp",
@@ -60,6 +64,8 @@ impl Page {
             Page::TimeOff => "calendar",
             Page::Billing => "billing",
             Page::Bills => "receipt",
+            Page::Drawer => "cash",
+            Page::Payouts => "payout",
             Page::Pharmacy => "pharmacy",
             Page::Stock => "stock",
             Page::WhatsApp => "whatsapp",
@@ -96,6 +102,9 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     if s.has("billing") && s.is(&["billing_staff", "accountant"]) {
         v.push(Page::Bills);
     }
+    if s.has("billing") && s.is(&["accountant"]) {
+        v.push(Page::Payouts);
+    }
     if s.has("laboratory") && s.is(&["lab_technician", "lab_manager"]) {
         v.push(Page::Lab);
     }
@@ -107,6 +116,10 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("pharmacy") && s.is(&["pharmacist", "pharmacy_manager", "purchase_officer", "inventory_manager", "warehouse_manager"]) {
         v.push(Page::Stock);
+    }
+    // Everyone who takes cash keeps a drawer.
+    if s.is(&["receptionist", "billing_staff", "accountant", "pharmacist", "pharmacy_manager", "lab_manager", "radiologist"]) {
+        v.push(Page::Drawer);
     }
     if s.has("whatsapp") && s.is(&["receptionist", "booking_operator"]) {
         v.push(Page::WhatsApp);
@@ -340,6 +353,8 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
                     Page::Bills => view! { <pages::bills::BillsPage/> }.into_any(),
+                    Page::Drawer => view! { <pages::drawer::DrawerPage/> }.into_any(),
+                    Page::Payouts => view! { <pages::payouts::PayoutsPage/> }.into_any(),
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
                     Page::Stock => view! { <pages::stock::Stock/> }.into_any(),
                     Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),
