@@ -69,6 +69,7 @@ What is *not* identical everywhere, and why:
 | [17-build-plan.md](17-build-plan.md) | What is built, what is checked, and the order for porting today's whole app |
 | [research-existing-app.md](research-existing-app.md) | Today's app: every feature, route, table, FHIR mapping, number series and state machine |
 | [15-notifications.md](15-notifications.md) | Notifications: bell, pop-up, push, WhatsApp; who is told at each hand-over |
+| [mockups/patients-doctors.html](mockups/patients-doctors.html) | Port step 2: Patients (phone-first search, register with "Already registered?", Family, Documents, Merge), Settings › Doctors (clinics & fees, hours with slots or token sessions, time off and requests), phone views |
 | [mockups/patient.html](mockups/patient.html) | Patient page: tabs under the name, General tab, medicine search with free text, fixed action bar, history sheet, new patient |
 | [mockups/reception-billing.html](mockups/reception-billing.html) | Reception billing counter, same layout: patients ready to bill in the sidebar, bill, collect payment |
 | [mockups/pharmacy-counter.html](mockups/pharmacy-counter.html) | Pharmacy counter like the Billing app: prescriptions sidebar, bill, collect payment |

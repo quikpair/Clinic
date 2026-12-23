@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<!-- Patients, doctors and their hours (build plan, port step 2). Fills the gaps around patient.html (agreed earlier:
+     the patient page inside a visit, New patient, the admin's General / Visits / Bills / Who opened tabs).
+     Fields and words follow today's ClinicFlow (PatientsView, PatientProfileView, PatientFormSheet,
+     RelationshipSheet, UploadDocumentSheet, MergePatientSheet, booking/DoctorDetailView, TimeOffSheet). -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClinicFlow patients and doctors — mock-up</title>
+<style>
+:root{--ink:#1B2430;--muted:#5D6B74;--line:#DCE2E0;--paper:#fff;--bg:#F4F6F5;--blue:#1767A8;--blue-soft:#E4EEF7;--ok:#246546;--ok-soft:#E2F1E8;--warn:#8A5A00;--warn-soft:#FCF1DA;--bad:#A83A2C;--chrome:#E8ECEA}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;color:var(--ink);background:#D9DFDC}
+.intro{max-width:1180px;margin:24px auto 8px;padding:0 16px}.intro h1{margin:0 0 4px;font-size:22px}.intro p{margin:0;color:var(--muted);max-width:75ch}
+.screen-name{max-width:1180px;margin:28px auto 8px;padding:0 16px;font-weight:700;font-size:16px}
+.screen-name small{font-weight:400;color:var(--muted)}
+.frame{max-width:1180px;margin:0 auto;border-radius:12px;overflow:hidden;box-shadow:0 2px 10px rgba(27,36,48,.18);background:var(--bg);display:grid;grid-template-columns:76px 210px 1fr;min-height:560px;position:relative}
+.rail{background:var(--ink);color:#AFC0C8;display:flex;flex-direction:column;align-items:center;gap:16px;padding:14px 0;font-size:11px}
+.rail .logo{width:40px;height:40px;border-radius:10px;background:#fff}
+.rail span{display:block;text-align:center;padding:6px 4px;border-radius:8px;width:62px}.rail .on{background:#2B3744;color:#fff;box-shadow:inset 3px 0 0 #E3A21A}
+.side{background:var(--paper);border-right:1px solid var(--line);padding:16px 10px}
+.side h2{font-size:13px;color:var(--muted);margin:2px 8px 10px;font-weight:700}
+.side a{display:block;padding:9px 10px;border-radius:8px;color:var(--ink);text-decoration:none}.side a.on{background:var(--blue-soft);color:var(--blue);font-weight:700}
+.main{display:flex;flex-direction:column;min-width:0}
+.top{background:var(--paper);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.top h3{margin:0;font-size:19px}.top p{margin:0;color:var(--muted)}
+.content{padding:18px 20px;display:grid;gap:14px;align-content:start}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.sec{padding:14px 16px;border-bottom:1px solid var(--line)}.sec:last-child{border-bottom:0}
+.sec-title{font-weight:700;margin-bottom:8px}
+.btn{border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:8px 14px;font:inherit;font-weight:700;color:var(--ink)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.danger{color:var(--bad);border-color:#E6C3BD}
+.toolbar{display:flex;gap:10px}.toolbar .search{flex:1;border:1px solid #C9D2CF;border-radius:8px;padding:8px 12px;color:var(--muted);background:#fff}
+.li{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid var(--line)}.li:first-child{border-top:0}
+.li .grow{flex:1;min-width:0}.sub{color:var(--muted);font-size:13px}
+.av{width:34px;height:34px;border-radius:50%;background:var(--chrome);display:grid;place-items:center;font-weight:700;font-size:12px}
+.badge{border-radius:99px;padding:2px 9px;font-weight:700;font-size:12px;white-space:nowrap;background:var(--chrome)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}.badge.info{background:var(--blue-soft);color:#134F80}.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.form2{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.f label{display:block;font-weight:700;margin-bottom:4px;font-size:13px}.f .in{border:1px solid #C9D2CF;border-radius:7px;padding:8px 10px;background:#fff;min-height:36px}.f .hint{color:var(--muted);font-size:12px;margin-top:3px}
+.f.wide{grid-column:1/-1}
+.radio{border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin-top:6px}.radio.on{border-color:var(--blue);background:var(--blue-soft)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:430px;background:var(--paper);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(27,36,48,.16);display:flex;flex-direction:column}
+.sheet .head{padding:16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}.sheet .head b{font-size:17px}
+.sheet .body{padding:16px;display:grid;gap:12px;overflow:auto;flex:1;align-content:start}.sheet .foot{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.dim::after{content:"";position:absolute;inset:0 430px 0 0;background:rgba(27,36,48,.25)}
+.rolerow{display:grid;grid-template-columns:1fr 1fr 28px;gap:8px;align-items:center}
+.perm{display:flex;gap:8px;align-items:flex-start;padding:5px 0}.perm .box{width:16px;height:16px;border:1.5px solid #8A979E;border-radius:4px;margin-top:2px;flex:none}.perm .box.on{background:var(--blue);border-color:var(--blue)}.perm.off{color:#9AA6AC}
+.meter{height:8px;border-radius:9px;background:var(--chrome);overflow:hidden;margin-top:6px}.meter i{display:block;height:100%;background:var(--blue)}.meter i.warn{background:#D99A1E}
+.mods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.mod{border:1px solid var(--line);border-radius:8px;padding:9px 12px;display:flex;justify-content:space-between}
+.phone{width:375px;margin:0 auto;border-radius:28px;border:10px solid var(--ink);background:var(--bg);overflow:hidden;min-height:640px;display:flex;flex-direction:column}
+.phone .top{padding:12px 14px}.phone .content{padding:12px}
+.tabsb{margin-top:auto;background:var(--paper);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:8px 0;font-size:11px;color:var(--muted)}.tabsb .on{color:var(--blue);font-weight:700}
+.notes{max-width:1180px;margin:10px auto 0;padding:0 16px;color:var(--muted);font-size:13px}
+.notes li{margin:3px 0}
+.pair{display:grid;grid-template-columns:375px 1fr;gap:28px;max-width:1180px;margin:0 auto;padding:0 16px;align-items:start}
+.frame{min-width:1100px}.scroller{max-width:1180px;margin:0 auto;overflow-x:auto}
+@media (max-width:1200px){.scroller{zoom:.72}}
+@media (max-width:860px){.scroller{zoom:.5}.pair{grid-template-columns:1fr}}
+
+.chips{display:flex;gap:6px}.chip{border:1px solid #C9D2CF;border-radius:99px;padding:5px 13px;font-weight:700;font-size:13px;background:#fff}.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.bigsearch{border:2px solid var(--blue);border-radius:9px;padding:10px 12px;font-size:17px;background:#fff;display:flex;justify-content:space-between}
+.mrn{font-family:"Atkinson Hyperlegible Mono",ui-monospace,monospace;font-size:12.5px;color:var(--muted)}
+.ptabs{display:flex;gap:4px;border-bottom:1px solid var(--line);padding:0 16px;background:var(--paper)}.ptabs span{padding:10px 12px;color:var(--muted);font-weight:700;border-bottom:3px solid transparent}.ptabs .on{color:var(--ink);border-color:var(--blue)}
+.why{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}.why span{font-size:11.5px;border-radius:99px;padding:1px 8px;background:var(--blue-soft);color:#134F80;font-weight:700}.why span.diff{background:var(--warn-soft);color:var(--warn)}
+.match{border:1px solid var(--line);border-radius:9px;padding:10px 12px;display:flex;gap:10px;align-items:center}
+.drop{border:2px dashed #B9C5C1;border-radius:10px;padding:22px;text-align:center;color:var(--muted)}
+.cmp{display:grid;grid-template-columns:120px 1fr 1fr;gap:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;font-size:13px}.cmp>div{padding:8px 10px;border-top:1px solid var(--line)}.cmp>div:nth-child(-n+3){border-top:0;font-weight:700;background:var(--chrome)}.cmp .pick{background:var(--blue-soft);font-weight:700}
+.week{display:grid;grid-template-columns:70px 1fr;gap:0;border:1px solid var(--line);border-radius:9px;overflow:hidden}.week>div{padding:9px 12px;border-top:1px solid var(--line)}.week>div:nth-child(-n+2){border-top:0}.week .d{font-weight:700;background:var(--chrome)}
+.sess{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:4px 10px;margin:2px 6px 2px 0;background:#fff;font-size:13px}.sess.tok{border-color:#E8C77A;background:var(--warn-soft)}
+.fee{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr 1fr auto;gap:0;font-size:13px}.fee>div{padding:10px 12px;border-top:1px solid var(--line)}.fee .h{font-weight:700;color:var(--muted);border-top:0}
+</style></head><body>
+
+<div class="intro">
+  <h1>Patients and doctors — mock-up</h1>
+  <p>Port step 2. A new <b>Patients</b> item in the rail for reception, doctors, nurses and admins. Admins set up doctors under <b>Settings › Doctors</b>. One patient record serves every clinic of the company; families can share one phone.</p>
+</div>
+
+<!-- 1 -->
+<div class="screen-name">1 · Patients — search by phone first <small>reception, nurse, doctor, admins</small></div>
+<div class="scroller"><div class="frame" style="grid-template-columns:76px 1fr">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Patients</span><span>Billing</span><span>Settings</span></nav>
+  <div class="main">
+    <div class="top"><div><h3>Patients</h3><p>One record per person across all your clinics. Search by phone first.</p></div><button class="btn primary">Register patient</button></div>
+    <div class="content" style="max-width:820px">
+      <div class="chips"><span class="chip on">Phone</span><span class="chip">Name or MRN</span></div>
+      <div><div class="bigsearch"><span>98950 22334</span><span class="sub">✕</span></div><div class="sub" style="margin-top:4px">Everyone registered on this number is listed — families often share one phone.</div></div>
+      <div class="panel">
+        <div class="sec" style="display:flex;justify-content:space-between;align-items:center"><span class="sec-title" style="margin:0">Patients on this number (3)</span><button class="btn">New patient on this number</button></div>
+        <div class="li"><span class="av">AH</span><span class="grow"><b>Ahmed K</b> <span class="mrn">ASC-000245</span><div class="sub">M · 36 y · Perinthalmanna, Manjeri · last visit 12 Dec</div></span><button class="btn">Check in</button></div>
+        <div class="li"><span class="av">AM</span><span class="grow"><b>Amina</b> <span class="mrn">ASC-000246</span><div class="sub">F · 33 y · Spouse of Ahmed K · last visit 2 Nov</div></span><button class="btn">Check in</button></div>
+        <div class="li"><span class="av">YU</span><span class="grow"><b>Yusuf</b> <span class="mrn">ASC-000247</span><div class="sub">M · 8 y · Child of Ahmed K · last visit 20 Dec</div></span><button class="btn">Check in</button></div>
+      </div>
+      <div class="toolbar"><button class="btn">Continue without phone</button><button class="btn">Unknown patient</button></div>
+    </div>
+  </div>
+</div></div>
+<ul class="notes"><li>Empty search shows <b>Recently registered</b>. "Name or MRN" also finds old file numbers. Tapping a row opens the record; <b>Check in</b> opens the Check-in sheet already on Today.</li>
+<li>Archived and merged patients are hidden; a merged MRN still opens the record it was merged into ("ASC-000301 was merged into ASC-000245 — showing that record").</li></ul>
+
+<!-- 2 -->
+<div class="screen-name">2 · Register patient, with "Already registered?"</div>
+<div class="scroller"><div class="frame dim" style="grid-template-columns:76px 1fr">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Patients</span><span>Billing</span><span>Settings</span></nav>
+  <div class="main"><div class="top"><div><h3>Patients</h3><p>One record per person across all your clinics.</p></div></div><div class="content"></div></div>
+  <div class="sheet">
+    <div class="head"><b>Register patient</b><span>✕</span></div>
+    <div class="body">
+      <div class="sub">Only what you know — every field is optional.</div>
+      <div class="f"><label>Mobile number</label><div class="in">+91 98950 22334</div><div class="hint">It's fine if family members use the same number.</div></div>
+      <div class="form2"><div class="f"><label>First name</label><div class="in">Amina</div></div><div class="f"><label>Last name</label><div class="in"></div></div></div>
+      <div class="form2"><div class="f"><label>Gender</label><div class="chips"><span class="chip">Male</span><span class="chip on">Female</span><span class="chip">Other</span></div></div>
+        <div class="f"><label>Date of birth or age</label><div class="in">33 y</div><div class="hint">We store an estimated date of birth.</div></div></div>
+      <div style="border:1px solid #E8C77A;background:var(--warn-soft);border-radius:10px;padding:12px;display:grid;gap:8px">
+        <b>This person may already be registered</b><div class="sub" style="color:var(--warn)">Pick the existing record, or register a new patient if this is a different person.</div>
+        <div class="match" style="background:#fff"><span class="grow"><b>Amina</b> <span class="mrn">ASC-000246</span><div class="why"><span>same phone</span><span>same name</span><span>similar age</span></div></span><button class="btn">Use this patient</button></div>
+      </div>
+      <div class="sub">More details: email, address, district, preferred language, old file no.</div>
+    </div>
+    <div class="foot"><button class="btn">Cancel</button><button class="btn primary">Register as new patient</button></div>
+  </div>
+</div></div>
+<ul class="notes"><li>Matches come from phone, name, date of birth and gender together; nothing is ever merged by itself. With no name the record is saved as "Unknown Patient" and the name can be added later.</li>
+<li>Saving shows "Registered · ASC-000248" and offers <b>Check in</b>. The MRN comes from the company's series (PCs use their reserved block).</li></ul>
+
+<!-- 3 -->
+<div class="screen-name">3 · A patient's record — Family, with "Add family member" open</div>
+<div class="scroller"><div class="frame dim" style="grid-template-columns:76px 1fr">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Patients</span><span>Billing</span><span>Settings</span></nav>
+  <div class="main">
+    <div class="top"><div><h3>Ahmed K <span class="mrn">ASC-000245</span></h3><p>M · 36 y · +91 98950 22334 · Perinthalmanna, Manjeri</p></div><span class="btn">More ▾</span></div>
+    <div class="ptabs"><span>General</span><span>Visits</span><span class="on">Family</span><span>Documents</span><span>Bills</span><span>Who opened</span></div>
+    <div class="content" style="max-width:760px">
+      <div class="panel">
+        <div class="sec" style="display:flex;justify-content:space-between;align-items:center"><span class="sec-title" style="margin:0">Family</span><button class="btn">Add family member</button></div>
+        <div class="li"><span class="av">AM</span><span class="grow"><b>Amina</b> <span class="mrn">ASC-000246</span><div class="sub">Spouse · Uses the same phone</div></span><span class="badge warn">Emergency</span></div>
+        <div class="li"><span class="av">YU</span><span class="grow"><b>Yusuf</b> <span class="mrn">ASC-000247</span><div class="sub">Child · Uses the same phone</div></span></div>
+        <div class="li"><span class="av">KM</span><span class="grow"><b>Khadeeja</b><div class="sub">Mother · Not a patient · +91 94470 11223</div></span></div>
+      </div>
+      <div class="panel"><div class="sec"><div class="sec-title">Same phone number</div><div class="sub">Also registered on +91 98950 22334: Amina, Yusuf.</div></div></div>
+    </div>
+  </div>
+  <div class="sheet">
+    <div class="head"><b>Add family member</b><span>✕</span></div>
+    <div class="body">
+      <div class="sub">Link someone to Ahmed K.</div>
+      <div class="chips"><span class="chip on">A patient</span><span class="chip">Someone else</span></div>
+      <div class="f"><label>Search</label><div class="in">Maryam</div></div>
+      <div class="match"><span class="grow"><b>Maryam</b> <span class="mrn">ASC-000301</span><div class="sub">F · 5 y · +91 98950 22334</div></span><span class="badge info">Picked</span></div>
+      <div class="f"><label>Relationship</label><div class="in">Child</div><div class="hint">Who they are to Ahmed K. Mother, Father, Spouse, Child, Sibling, Grandparent, Grandchild, Guardian, Family, Friend, Other.</div></div>
+      <div class="perm"><span class="box on"></span>Emergency contact</div>
+    </div>
+    <div class="foot"><button class="btn">Cancel</button><button class="btn primary">Add</button></div>
+  </div>
+</div></div>
+<ul class="notes"><li>"Someone else" asks for their name and phone instead (stored as a related person, FHIR RelatedPerson). Removing a link keeps both records.</li>
+<li>Tabs follow patient.html: <b>General</b> (details, other numbers and contacts, ABHA, possible duplicate with Compare / Merge / Not the same), <b>Visits</b> (clinics with first and last visit, then the timeline), Family, Documents, Bills, Who opened. <b>More</b>: Edit patient, Merge a duplicate, Archive.</li>
+<li>Tablet and phone: the name stays in the top bar and these tabs scroll sideways under it, as in patient.html.</li></ul>
+
+<!-- 4 -->
+<div class="screen-name">4 · Documents, with Upload open</div>
+<div class="scroller"><div class="frame dim" style="grid-template-columns:76px 1fr">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Patients</span><span>Billing</span><span>Settings</span></nav>
+  <div class="main">
+    <div class="top"><div><h3>Ahmed K <span class="mrn">ASC-000245</span></h3><p>M · 36 y · +91 98950 22334</p></div></div>
+    <div class="ptabs"><span>General</span><span>Visits</span><span>Family</span><span class="on">Documents</span><span>Bills</span><span>Who opened</span></div>
+    <div class="content" style="max-width:760px">
+      <div class="panel">
+        <div class="sec" style="display:flex;justify-content:space-between;align-items:center"><span class="sub">Files open through short-lived private links, and each opening is logged.</span><button class="btn">Upload document</button></div>
+        <div class="li"><span class="grow"><b>Lipid profile</b><div class="sub">Lab report · 4 Dec 2026 · PDF</div></span><span class="badge info">Clinical</span></div>
+        <div class="li"><span class="grow"><b>Chest X-ray report</b><div class="sub">Scan report · 18 Oct 2026 · Image</div></span><span class="badge info">Clinical</span></div>
+        <div class="li"><span class="grow"><b>Aadhaar</b><div class="sub">ID proof · 2 Jan 2026 · Image</div></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="sheet">
+    <div class="head"><b>Upload document</b><span>✕</span></div>
+    <div class="body">
+      <div class="drop"><b>Choose a file or take a photo</b><div class="sub">PDF or image, up to 20 MB</div></div>
+      <div class="f"><label>Type</label><div class="in">Old medical record</div></div>
+      <div class="f"><label>Title</label><div class="in">Discharge — KIMS 2024</div></div>
+      <div class="f"><label>Date on document</label><div class="in">14 Mar 2024</div></div>
+      <div class="sub">Clinical document — only clinical staff can open it.</div>
+    </div>
+    <div class="foot"><button class="btn">Cancel</button><button class="btn primary">Upload</button></div>
+  </div>
+</div></div>
+<ul class="notes"><li>On a clinic PC files are kept on the PC and copied up when online; until then other clinics see "On the PMN PC, not copied yet".</li></ul>
+
+<!-- 5 -->
+<div class="screen-name">5 · Merge a duplicate <small>staff with "Merge duplicate patients"</small></div>
+<div class="scroller"><div class="frame dim" style="grid-template-columns:76px 1fr">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span class="on">Patients</span><span>Billing</span><span>Settings</span></nav>
+  <div class="main"><div class="top"><div><h3>Ahmed K <span class="mrn">ASC-000245</span></h3><p>M · 36 y</p></div></div><div class="content"></div></div>
+  <div class="sheet" style="width:560px">
+    <div class="head"><b>Merge duplicate records</b><span>✕</span></div>
+    <div class="body">
+      <div class="sub">Everything moves to one record. The duplicate is kept as "merged" and its MRN keeps working.</div>
+      <div class="f"><label>Duplicate record</label><div class="match"><span class="grow"><b>Ahamed</b> <span class="mrn">ASC-000312</span><div class="sub">Registered at Manjeri · 9 Dec</div></span></div></div>
+      <div class="f"><label>Which record do you keep?</label><div class="radio on"><b>Keep this one (ASC-000245)</b></div><div class="radio">Keep the other one</div></div>
+      <div class="f"><label>Choose what to keep</label>
+        <div class="cmp"><div></div><div>Keeps · ASC-000245</div><div>Duplicate · ASC-000312</div>
+          <div>First name</div><div class="pick">Ahmed</div><div>Ahamed</div>
+          <div>Date of birth</div><div>—</div><div class="pick">3 Apr 1990</div>
+          <div>Phone</div><div class="pick">+91 98950 22334</div><div>+91 98950 22334</div></div>
+        <div class="hint">Filled in from the duplicate: date of birth.</div></div>
+      <div class="f"><label>What moves (7)</label><div class="sub">Visits 2 · Bills 1 · Numbers 1 · Clinics 1 · Contacts 1 · Documents 1</div></div>
+      <div class="f"><label>Reason</label><div class="in">Registered twice at Manjeri and Perinthalmanna</div></div>
+    </div>
+    <div class="foot"><button class="btn">Cancel</button><button class="btn primary">Merge</button></div>
+  </div>
+</div></div>
+<ul class="notes"><li>Merge asks once more ("Ahamed ASC-000312 will be merged into Ahmed K ASC-000245. This is recorded in the audit log.") and syncs as one change. A merge done offline on a PC waits for the cloud first if the duplicate was changed elsewhere.</li></ul>
+
+<!-- 6 -->
+<div class="screen-name">6 · Settings › Doctors — one doctor, Clinics &amp; fees <small>admins</small></div>
+<div class="scroller"><div class="frame">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span>Patients</span><span>Billing</span><span class="on">Settings</span></nav>
+  <aside class="side"><h2>Settings</h2><a>Organisation</a><a>Clinics</a><a class="on">Doctors</a><a>Staff</a><a>Roles</a><a>Plan</a><a>Cloud sync</a></aside>
+  <div class="main">
+    <div class="top"><div><h3>Dr. Anu Mathew</h3><p>‹ Doctors · MBBS, MD · General medicine · Reg. TCMC 45123</p></div><button class="btn">Edit doctor</button></div>
+    <div class="ptabs"><span class="on">Clinics &amp; fees</span><span>Hours</span><span>Time off</span></div>
+    <div class="content">
+      <div class="panel">
+        <div class="sec" style="display:flex;justify-content:space-between;align-items:center"><span class="sub">Where this doctor consults, the department and the consultation fee at each clinic.</span><button class="btn">Add clinic</button></div>
+        <div class="fee">
+          <div class="h">Clinic</div><div class="h">Department</div><div class="h">Consultation fee</div><div class="h">Follow-up fee</div><div class="h">Follow-up within</div><div class="h"></div>
+          <div><b>Perinthalmanna</b></div><div>General Medicine</div><div>₹300</div><div>₹150</div><div>7 days</div><div><span class="badge ok">Bookable online</span></div>
+          <div><b>Manjeri</b></div><div>General Medicine</div><div>₹350</div><div>₹150</div><div>10 days</div><div><span class="badge">Desk only</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div></div>
+<ul class="notes"><li>The Doctors list before this: search, <b>Add doctor</b>, one row per doctor (name, speciality, clinics and fees). Edit doctor: title, name, qualification, speciality, registration no. and council (HPR-ready), about, and the doctor's own staff login (optional).</li>
+<li>The fee here is what check-in adds (built already: the "Follow-up visit" tick uses the follow-up fee). A <b>Revenue share</b> tab comes with billing in port step 7.</li></ul>
+
+<!-- 7 -->
+<div class="screen-name">7 · Hours — time slots or token sessions, per clinic</div>
+<div class="scroller"><div class="frame">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span>Patients</span><span>Billing</span><span class="on">Settings</span></nav>
+  <aside class="side"><h2>Settings</h2><a>Organisation</a><a>Clinics</a><a class="on">Doctors</a><a>Staff</a><a>Roles</a><a>Plan</a><a>Cloud sync</a></aside>
+  <div class="main">
+    <div class="top"><div><h3>Dr. Anu Mathew</h3><p>Times are in clinic time (Asia/Kolkata).</p></div><button class="btn primary">Save hours</button></div>
+    <div class="ptabs"><span>Clinics &amp; fees</span><span class="on">Hours</span><span>Time off</span></div>
+    <div class="content">
+      <div class="chips"><span class="chip on">Perinthalmanna</span><span class="chip">Manjeri</span></div>
+      <div class="week">
+        <div class="d">Mon</div><div><span class="sess">9:00 am – 1:00 pm · Time slots · 10 min each</span><span class="sess tok">5:00 – 8:00 pm · Evening token session · up to 40 · Tokens E1, E2…</span> <span class="sub">+ Add session</span></div>
+        <div class="d">Tue</div><div><span class="sess">9:00 am – 1:00 pm · Time slots · 10 min each</span></div>
+        <div class="d">Wed</div><div><span class="sess tok">9:00 am – 1:00 pm · Morning token session · up to 50 · Tokens M1, M2…</span></div>
+        <div class="d">Thu</div><div><span class="sess">9:00 am – 1:00 pm · Time slots · 10 min each</span></div>
+        <div class="d">Fri</div><div><span class="sub">Off</span></div>
+        <div class="d">Sat</div><div><span class="sess">9:00 am – 1:00 pm · Time slots · 10 min each</span></div>
+        <div class="d">Sun</div><div><span class="sub">Off</span></div>
+      </div>
+      <div class="toolbar"><button class="btn">Copy Monday to Mon–Sat</button></div>
+      <div class="panel"><div class="sec"><div class="sec-title">Editing a session</div>
+        <div class="form2"><div class="f"><label>From · To</label><div class="in">5:00 pm · 8:00 pm</div></div>
+          <div class="f"><label>Booking</label><div class="chips"><span class="chip">Time slots</span><span class="chip on">Token</span></div></div>
+          <div class="f"><label>Max tokens</label><div class="in">40</div></div><div class="f"><label>Min / patient</label><div class="in">5</div></div></div>
+        <div class="hint">Token sessions: patients pick Morning or Evening, not a time. Each booking gets the next token (M1, M2… for morning, E1, E2… for evening), valid for the session's hours.</div>
+      </div></div>
+    </div>
+  </div>
+</div></div>
+<ul class="notes"><li>A doctor's hours never overlap across clinics; saving says which clinic clashes. Hours only show the doctor's clinics the admin may change.</li></ul>
+
+<!-- 8 -->
+<div class="screen-name">8 · Time off, with a doctor's request open for review</div>
+<div class="scroller"><div class="frame dim">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span>Patients</span><span>Billing</span><span class="on">Settings</span></nav>
+  <aside class="side"><h2>Settings</h2><a>Organisation</a><a>Clinics</a><a class="on">Doctors</a><a>Staff</a><a>Roles</a><a>Plan</a><a>Cloud sync</a></aside>
+  <div class="main">
+    <div class="top"><div><h3>Dr. Anu Mathew</h3><p>Leave and blocked time remove slots; extra sessions add them.</p></div><button class="btn">Add time off</button></div>
+    <div class="ptabs"><span>Clinics &amp; fees</span><span>Hours</span><span class="on">Time off</span></div>
+    <div class="content">
+      <div class="panel"><div class="sec"><div class="sec-title">Requests</div></div>
+        <div class="li"><span class="grow"><b>Leave · 2–4 Jan</b><div class="sub">All clinics · Asked 21 Dec</div></span><span class="badge warn">Waiting for approval</span><button class="btn">Review</button></div></div>
+      <div class="panel"><div class="sec"><div class="sec-title">Coming up</div></div>
+        <div class="li"><span class="grow"><b>Blocked · 27 Dec, 9:00–11:00 am</b><div class="sub">Perinthalmanna · Conference</div></span></div>
+        <div class="li"><span class="grow"><b>Extra session · 28 Dec, 5:00–8:00 pm</b><div class="sub">Manjeri</div></span></div></div>
+    </div>
+  </div>
+  <div class="sheet">
+    <div class="head"><b>Time off request</b><span>✕</span></div>
+    <div class="body">
+      <div class="f"><label>Dr. Anu Mathew asks for</label><div class="in">Leave · 2 Jan – 4 Jan · All clinics</div><div class="hint">Reason: family function (only the doctor and doctor managers see this).</div></div>
+      <div class="f"><label>Bookings in this period (3)</label>
+        <div class="li" style="padding:6px 0"><span class="grow">Amina <span class="mrn">ASC-000246</span><div class="sub">2 Jan, 9:30 am · Perinthalmanna</div></span></div>
+        <div class="li" style="padding:6px 0"><span class="grow">Rajan M <span class="mrn">ASC-000118</span><div class="sub">3 Jan, token M4 · Perinthalmanna</div></span></div>
+        <div class="hint">Approving removes the doctor's slots in this period. Patients are told on WhatsApp; move or cancel their bookings from Bookings.</div></div>
+      <div class="f"><label>Note to the doctor</label><div class="in">Optional — e.g. please arrange cover</div></div>
+    </div>
+    <div class="foot"><button class="btn danger">Decline</button><button class="btn primary">Approve</button></div>
+  </div>
+</div></div>
+
+<!-- 9 -->
+<div class="screen-name">9 · Phone — finding a patient, and a doctor asking for time off</div>
+<div class="pair" style="grid-template-columns:375px 375px">
+  <div class="phone">
+    <div class="top"><div><h3>Patients</h3></div><span class="btn primary">Register</span></div>
+    <div class="content">
+      <div class="chips"><span class="chip on">Phone</span><span class="chip">Name or MRN</span></div>
+      <div class="bigsearch"><span>98950 22334</span><span class="sub">✕</span></div>
+      <div class="panel">
+        <div class="li"><span class="grow"><b>Ahmed K</b><div class="sub"><span class="mrn">ASC-000245</span> · M · 36 y</div></span><span class="btn">Check in</span></div>
+        <div class="li"><span class="grow"><b>Amina</b><div class="sub"><span class="mrn">ASC-000246</span> · F · 33 y · Spouse</div></span><span class="btn">Check in</span></div>
+        <div class="li"><span class="grow"><b>Yusuf</b><div class="sub"><span class="mrn">ASC-000247</span> · M · 8 y · Child</div></span><span class="btn">Check in</span></div>
+      </div>
+      <button class="btn">New patient on this number</button>
+    </div>
+    <div class="tabsb"><span>Today</span><span class="on">Patients</span><span>Billing</span><span>WhatsApp</span></div>
+  </div>
+  <div class="phone">
+    <div class="top"><div><h3>My time off</h3></div></div>
+    <div class="content">
+      <div class="panel"><div class="li"><span class="grow"><b>Leave · 2–4 Jan</b><div class="sub">All clinics · Asked 21 Dec</div></span><span class="badge warn">Waiting</span></div>
+        <div class="li"><span class="grow"><b>Leave · 10 Nov</b><div class="sub">Approved by Riyas K</div></span><span class="badge ok">Approved</span></div></div>
+      <div class="panel"><div class="sec"><div class="sec-title">Request time off</div>
+        <div class="f"><label>From · To</label><div class="in">15 Jan · 15 Jan</div></div>
+        <div class="f" style="margin-top:8px"><label>Reason</label><div class="in">Conference</div><div class="hint">Only you and doctor managers see the reason.</div></div>
+        <div class="hint" style="margin-top:8px">The front desk reviews your request. Your slots stay open until it is approved.</div>
+        <button class="btn primary" style="margin-top:10px;width:100%">Send request</button></div></div>
+    </div>
+    <div class="tabsb"><span>Today</span><span>Patients</span><span class="on">Time off</span><span>WhatsApp</span></div>
+  </div>
+</div>
+<ul class="notes"><li>Tablet: as desktop without the side list; Settings sections and patient tabs become a row of chips / tabs that scroll sideways (same as the built Settings).</li>
+<li>Not in this step: bookings, availability and the waitlist (step 3), and the doctor's revenue share (step 7).</li></ul>
+<div style="height:40px"></div>
+</body></html>
