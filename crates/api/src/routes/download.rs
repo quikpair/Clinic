@@ -209,7 +209,11 @@ const ANDROID: Card = Card {
     name: "Android",
     note: "Phones and tablets",
     links: &[("android", "Download for Android")],
-    steps: &["Open the download on the phone or tablet.", "If Android asks, allow <b>Install unknown apps</b>, then tap <b>Install</b>."],
+    steps: &[
+        "Open the download on the phone or tablet.",
+        "If Android asks, allow <b>Install unknown apps</b>, then tap <b>Install</b>.",
+        "Open ClinicFlow and sign in.",
+    ],
 };
 
 fn render(release: Option<&Release>, agent: &str) -> String {
@@ -258,10 +262,13 @@ fn render(release: Option<&Release>, agent: &str) -> String {
             }
             body.push_str("</div>");
             body.push_str(if r.updates {
-                r#"<p><b>Updates:</b> ClinicFlow downloads new versions by itself and installs them when you close it.</p>"#
+                r#"<p><b>Updates:</b> on a computer, ClinicFlow downloads new versions by itself and installs them when you close it.</p>"#
             } else {
                 r#"<p><b>Updates:</b> download the new version here and install it over the old one. Your data stays.</p>"#
             });
+            if r.android.is_some() {
+                body.push_str("<p>On Android, download the new version here and install it over the old one.</p>");
+            }
             if !r.notes.is_empty() {
                 let _ = write!(body, "<details><summary>What changed in {}</summary><pre>{}</pre></details>", escape(&r.version), escape(&r.notes));
             }
@@ -282,7 +289,7 @@ fn render(release: Option<&Release>, agent: &str) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="{BRAND}">
 <title>Download ClinicFlow</title>
-<meta name="description" content="ClinicFlow for Windows and Mac">
+<meta name="description" content="ClinicFlow for Windows, Mac and Android">
 <link rel="icon" type="image/svg+xml" href="/clinicflow-mark.svg">
 <style>{STYLE}</style>
 </head>
@@ -290,9 +297,9 @@ fn render(release: Option<&Release>, agent: &str) -> String {
 <main>
 <a class="brand" href="/"><img src="/clinicflow-mark.svg" alt="" width="36" height="36">ClinicFlow</a>
 <h1>Download ClinicFlow</h1>
-<p>For the clinic's computers. It keeps working when the internet is down.</p>
+<p>On the clinic's computers it keeps working when the internet is down.</p>
 {phone_note}{body}
-<p><b>First start:</b> choose <b>Set up this clinic</b> and follow the steps. To use an online account, <a href="/">open ClinicFlow in the browser</a>.</p>
+<p><b>First start on a computer:</b> choose <b>Set up this clinic</b> and follow the steps. To use an online account, <a href="/">open ClinicFlow in the browser</a>.</p>
 <p><a href="{releases}">All versions</a></p>
 </main>
 </body>
@@ -389,6 +396,9 @@ mod tests {
         assert!(mac.find("<h2>Mac").unwrap() < mac.find("<h2>Windows").unwrap());
         assert!(windows.contains("23 Dec 2026") && windows.contains(r#"href="/download/mac-intel""#));
         assert!(windows.contains("Faster &lt;b&gt;billing") && !windows.contains("<h2>Android"));
+        let with_app = Release { android: Some(File { url: "https://github.com/o/r/a.apk".into(), size: None }), ..r };
+        let phone = render(Some(&with_app), "Mozilla/5.0 (Linux; Android 15; Pixel 9)");
+        assert!(phone.find("<h2>Android").unwrap() < phone.find("<h2>Windows").unwrap() && !phone.contains("On this phone or tablet"));
         assert!(render(None, "").contains("could not be loaded"));
         assert_eq!(day("nonsense"), None);
     }

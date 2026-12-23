@@ -11,8 +11,12 @@ use serde_json::json;
 #[component]
 pub fn Login() -> impl IntoView {
     // None: still waiting for the server.
-    let setup = RwSignal::new(None::<bool>);
+    // The phone app has no server to wait for, and must offer "Change server" when the saved one is not there.
+    let setup = RwSignal::new(api::in_phone_app().then_some(false));
     spawn_local(async move {
+        if setup.get_untracked().is_some() {
+            return;
+        }
         for attempt in 0..180 {
             match api::get::<serde_json::Value>("/setup").await {
                 Ok(v) => {

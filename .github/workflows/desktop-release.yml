@@ -2,6 +2,7 @@
 #   git tag -a desktop-v2.0.1 -m "What changed" && git push origin desktop-v2.0.1
 # or "Run workflow" on the Actions tab with a version. A plain push to main only runs the checks (ci.yml).
 #
+# The Android app is built in the same release (android.yml, which lists its signing secrets).
 # What it makes, per version: ClinicFlow-Setup-<v>.exe (Windows), ClinicFlow-<v>-mac-arm64.dmg and
 # ClinicFlow-<v>-mac-x64.dmg, the signed update files, and latest.json, which installed apps read to update
 # themselves. They are published as release v<v> in the releases repository (vars.RELEASES_REPO, public, no source
@@ -119,8 +120,15 @@ jobs:
           name: ${{ matrix.name }}
           path: out/*
 
+  android:
+    needs: version
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit
+
   publish:
-    needs: [version, build]
+    needs: [version, build, android]
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -132,6 +140,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{windows,darwin,android}*"
           path: out
           merge-multiple: true
       - name: Update feed (latest.json)
@@ -146,7 +155,7 @@ jobs:
         run: |
           prev=$(git tag --list 'desktop-v*' --sort=-v:refname | grep -vx "desktop-v$VERSION" | head -1)
           { git tag -l --format='%(contents)' "desktop-v$VERSION" 2>/dev/null
-            echo; echo "Windows: ClinicFlow-Setup-$VERSION.exe · Mac (Apple chip): …-mac-arm64.dmg · Mac (Intel): …-mac-x64.dmg"
+            echo; echo "Windows: ClinicFlow-Setup-$VERSION.exe · Mac (Apple chip): …-mac-arm64.dmg · Mac (Intel): …-mac-x64.dmg · Android: ClinicFlow-$VERSION.apk"
             if [ -n "$prev" ]; then echo; echo "Changes since $prev:"; git log --format='- %s' "$prev..HEAD" | head -50; fi; } > notes.md
           cat notes.md
       - name: Publish
