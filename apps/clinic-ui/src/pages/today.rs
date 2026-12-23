@@ -136,11 +136,16 @@ pub fn Today() -> impl IntoView {
     }
 }
 
+/// The Check-in sheet; `start` when it opens from a patient (Patients › Check in).
 #[component]
-fn CheckIn(doctors: RwSignal<Vec<Practitioner>>, on_done: impl Fn() + Clone + Send + Sync + 'static) -> impl IntoView {
+pub fn CheckIn(
+    doctors: RwSignal<Vec<Practitioner>>,
+    #[prop(optional)] start: Option<Patient>,
+    on_done: impl Fn() + Clone + Send + Sync + 'static,
+) -> impl IntoView {
     let search = RwSignal::new(String::new());
     let found = RwSignal::new(Vec::<Patient>::new());
-    let picked = RwSignal::new(None::<Patient>);
+    let picked = RwSignal::new(start);
     let new_name = RwSignal::new(String::new());
     let new_phone = RwSignal::new(String::new());
     let new_age = RwSignal::new(String::new());

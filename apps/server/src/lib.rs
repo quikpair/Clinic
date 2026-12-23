@@ -139,7 +139,15 @@ pub async fn run(a: Options) -> std::io::Result<()> {
     }
 
     let max_discount_pct = std::env::var("MAX_DISCOUNT_PCT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
-    let app = router(AppState { tenants, whatsapp, max_discount_pct, ui_dir: a.ui, first_run_setup: a.first_run_setup });
+    let app = router(AppState {
+        tenants,
+        whatsapp,
+        max_discount_pct,
+        ui_dir: a.ui,
+        first_run_setup: a.first_run_setup,
+        files_dir: a.data.join("files"),
+        links: Default::default(),
+    });
     let listener = tokio::net::TcpListener::bind(&a.listen).await?;
     tracing::info!("ClinicFlow listening on http://{}", a.listen);
     axum::serve(listener, app)

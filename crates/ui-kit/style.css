@@ -403,3 +403,46 @@ label.check.muted{cursor:not-allowed}
   .grant.two{grid-template-columns:minmax(0,1fr)}
   .row-end .btn{flex:1}
 }
+/* ---------- patients and doctors (docs/mockups/patients-doctors.html) ---------- */
+.pfind{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pfind .input{min-width:220px;flex:1}
+.prow{gap:12px}
+.plink{border:0;background:none;padding:0;text-align:left;min-width:0;cursor:pointer}
+.plink:hover strong{color:var(--blue-d);text-decoration:underline}
+.avatar.big{width:48px;height:48px;font-size:16px}
+.phead{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.pname{margin:0;font-size:20px;line-height:1.25}
+.more{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:200px;display:grid;padding:4px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-s);box-shadow:var(--lift)}
+.menu button{border:0;background:none;text-align:left;padding:9px 12px;border-radius:5px;min-height:var(--ctl)}
+.menu button:hover{background:var(--zebra)}
+.ptabs{display:flex;gap:2px;padding:0 12px;border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.ptab{border:0;background:none;padding:12px 12px 10px;font-weight:700;color:var(--muted);border-bottom:3px solid transparent;white-space:nowrap;min-height:var(--ctl)}
+.ptab.on{color:var(--ink);border-bottom-color:var(--blue)}
+.btn.left{justify-self:start;text-align:left;white-space:normal}
+.mgrid{display:grid;grid-template-columns:max-content minmax(0,1fr) minmax(0,1fr);gap:8px 14px;align-items:center}
+.mgrid .check{overflow-wrap:anywhere}
+.drop-file{display:grid;gap:4px;place-items:center;text-align:center;padding:22px 16px;border:2px dashed var(--edge);border-radius:var(--r);background:var(--zebra);cursor:pointer}
+.drop-file input{position:absolute;opacity:0;width:1px;height:1px}
+.drop-file:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+.week .wday{align-items:flex-start}
+.wname{width:44px;flex:none;padding-top:6px}
+.wsessions{display:grid;gap:6px}
+.wsession{justify-self:start;text-align:left;border:1px solid var(--line);background:var(--paper);border-radius:var(--r-s);padding:7px 11px;font-size:var(--fs-s)}
+.wsession.on{border-color:var(--blue);background:var(--blue-soft)}
+.editor{display:grid;gap:12px;border-top:1px solid var(--line);background:var(--zebra)}
+.editor .fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+@container app (max-width:699px){
+  .phead{gap:6px 10px}
+  .phead .avatar.big{display:none}
+  .phead .more{order:1;margin-left:auto}
+  .phead .grow{order:2;flex-basis:100%}
+  .pname{font-size:18px}
+  .mgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .mgrid>span:first-child{display:none}
+  .mgrid>span.small:not(.muted){grid-column:1/-1;font-weight:700;margin-top:6px}
+  .prow .avatar{display:none}
+  .wname{width:36px}
+}
+.seg[role=group]{display:inline-flex;gap:0;flex-wrap:nowrap;padding:3px;border-radius:9px;background:var(--chrome);justify-self:start}
+.row-end{flex-wrap:wrap}

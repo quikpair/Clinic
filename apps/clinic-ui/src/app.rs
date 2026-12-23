@@ -11,9 +11,11 @@ use serde_json::json;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Today,
+    Patients,
     Billing,
     Pharmacy,
     WhatsApp,
+    TimeOff,
     Settings,
 }
 
@@ -21,6 +23,8 @@ impl Page {
     fn label(self) -> &'static str {
         match self {
             Page::Today => "Today",
+            Page::Patients => "Patients",
+            Page::TimeOff => "Time off",
             Page::Billing => "Billing",
             Page::Pharmacy => "Pharmacy",
             Page::WhatsApp => "WhatsApp",
@@ -30,6 +34,8 @@ impl Page {
     fn icon(self) -> &'static str {
         match self {
             Page::Today => "today",
+            Page::Patients => "patients",
+            Page::TimeOff => "calendar",
             Page::Billing => "billing",
             Page::Pharmacy => "pharmacy",
             Page::WhatsApp => "whatsapp",
@@ -43,6 +49,7 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     let mut v = Vec::new();
     if s.is(&["receptionist", "booking_operator", "nurse", "doctor"]) {
         v.push(Page::Today);
+        v.push(Page::Patients);
     }
     if s.has("billing") && s.is(&["receptionist", "billing_staff", "accountant"]) {
         v.push(Page::Billing);
@@ -52,6 +59,10 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("whatsapp") && s.is(&["receptionist", "booking_operator"]) {
         v.push(Page::WhatsApp);
+    }
+    // Doctors ask for their own time off (shown only once their login is linked to a doctor).
+    if s.user.role == "doctor" || s.user.roles.iter().any(|r| r == "doctor") {
+        v.push(Page::TimeOff);
     }
     if s.is_admin() {
         v.push(Page::Settings);
@@ -256,6 +267,8 @@ fn Shell(session: Session) -> impl IntoView {
             <main class="content">
                 {move || match page.get() {
                     Page::Today => view! { <pages::today::Today/> }.into_any(),
+                    Page::Patients => view! { <pages::patients::Patients/> }.into_any(),
+                    Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
                     Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),

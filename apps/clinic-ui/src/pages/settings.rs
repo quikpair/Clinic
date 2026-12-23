@@ -15,6 +15,7 @@ use std::cell::Cell;
 enum Part {
     Organisation,
     Clinics,
+    Doctors,
     Staff,
     Roles,
     Plan,
@@ -26,6 +27,7 @@ impl Part {
         match self {
             Part::Organisation => "Organisation",
             Part::Clinics => "Clinics",
+            Part::Doctors => "Doctors",
             Part::Staff => "Staff",
             Part::Roles => "Roles",
             Part::Plan => "Plan",
@@ -49,9 +51,9 @@ struct ClinicRow {
 #[component]
 pub fn Settings(company_admin: bool) -> impl IntoView {
     let parts: Vec<Part> = if company_admin {
-        vec![Part::Organisation, Part::Clinics, Part::Staff, Part::Roles, Part::Plan, Part::Sync]
+        vec![Part::Organisation, Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Plan, Part::Sync]
     } else {
-        vec![Part::Clinics, Part::Staff, Part::Roles, Part::Sync]
+        vec![Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Sync]
     };
     let part = RwSignal::new(parts[0]);
     view! {
@@ -67,6 +69,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                 {move || match part.get() {
                     Part::Organisation => view! { <OrganisationPart/> }.into_any(),
                     Part::Clinics => view! { <ClinicsPart company_admin=company_admin/> }.into_any(),
+                    Part::Doctors => view! { <super::doctors::DoctorsPart/> }.into_any(),
                     Part::Staff => view! { <StaffPart company_admin=company_admin/> }.into_any(),
                     Part::Roles => view! { <RolesPart/> }.into_any(),
                     Part::Plan => view! { <PlanPart/> }.into_any(),
@@ -83,14 +86,14 @@ thread_local! {
     static NEXT: Cell<u32> = const { Cell::new(0) };
 }
 
-fn next_id() -> String {
+pub(crate) fn next_id() -> String {
     NEXT.with(|n| {
         n.set(n.get() + 1);
         format!("set-f{}", n.get())
     })
 }
 
-fn get_str(form: RwSignal<Value>, key: &str) -> String {
+pub(crate) fn get_str(form: RwSignal<Value>, key: &str) -> String {
     form.with(|f| match &f[key] {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -98,11 +101,18 @@ fn get_str(form: RwSignal<Value>, key: &str) -> String {
     })
 }
 
-fn text(label: &'static str, form: RwSignal<Value>, key: &'static str) -> impl IntoView {
+pub(crate) fn text(label: &'static str, form: RwSignal<Value>, key: &'static str) -> impl IntoView {
     text_with(label, form, key, "text", "", Signal::derive(|| false))
 }
 
-fn text_with(label: &'static str, form: RwSignal<Value>, key: &'static str, kind: &'static str, hint: &'static str, locked: Signal<bool>) -> impl IntoView {
+pub(crate) fn text_with(
+    label: &'static str,
+    form: RwSignal<Value>,
+    key: &'static str,
+    kind: &'static str,
+    hint: &'static str,
+    locked: Signal<bool>,
+) -> impl IntoView {
     let id = next_id();
     view! {
         <div class="field">
@@ -114,7 +124,7 @@ fn text_with(label: &'static str, form: RwSignal<Value>, key: &'static str, kind
     }
 }
 
-fn select(label: &'static str, form: RwSignal<Value>, key: &'static str, options: Vec<(String, String)>) -> impl IntoView {
+pub(crate) fn select(label: &'static str, form: RwSignal<Value>, key: &'static str, options: Vec<(String, String)>) -> impl IntoView {
     let id = next_id();
     view! {
         <div class="field">
@@ -129,7 +139,7 @@ fn select(label: &'static str, form: RwSignal<Value>, key: &'static str, options
     }
 }
 
-fn tick(label: &'static str, form: RwSignal<Value>, key: &'static str) -> impl IntoView {
+pub(crate) fn tick(label: &'static str, form: RwSignal<Value>, key: &'static str) -> impl IntoView {
     view! {
         <label class="check">
             <input type="checkbox" prop:checked=move || form.with(|f| f[key].as_bool().unwrap_or(false))
@@ -139,7 +149,7 @@ fn tick(label: &'static str, form: RwSignal<Value>, key: &'static str) -> impl I
     }
 }
 
-fn opts(v: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(crate) fn opts(v: &[(&str, &str)]) -> Vec<(String, String)> {
     v.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect()
 }
 
@@ -147,7 +157,7 @@ const IN_USE: [(&str, &str); 2] = [("active", "In use"), ("inactive", "Not in us
 
 /// A side sheet (a real dialog: focus stays inside and Esc closes it).
 #[component]
-fn Sheet(#[prop(into)] title: String, on_close: Callback<()>, children: Children) -> impl IntoView {
+pub(crate) fn Sheet(#[prop(into)] title: String, on_close: Callback<()>, children: Children) -> impl IntoView {
     let sheet = NodeRef::<leptos::html::Dialog>::new();
     Effect::new(move |_| {
         if let Some(d) = sheet.get() {
@@ -168,7 +178,7 @@ fn Sheet(#[prop(into)] title: String, on_close: Callback<()>, children: Children
 }
 
 /// Post a form; on success call `done` with the answer's data.
-fn save(path: String, body: Value, busy: RwSignal<bool>, error: RwSignal<Option<String>>, done: impl FnOnce(Value) + 'static) {
+pub(crate) fn save(path: String, body: Value, busy: RwSignal<bool>, error: RwSignal<Option<String>>, done: impl FnOnce(Value) + 'static) {
     busy.set(true);
     error.set(None);
     spawn_local(async move {
@@ -180,7 +190,7 @@ fn save(path: String, body: Value, busy: RwSignal<bool>, error: RwSignal<Option<
     });
 }
 
-fn load<T: for<'de> Deserialize<'de> + Send + Sync + 'static>(path: &'static str, into: RwSignal<Option<T>>, error: RwSignal<Option<String>>) {
+pub(crate) fn load<T: for<'de> Deserialize<'de> + Send + Sync + 'static>(path: &'static str, into: RwSignal<Option<T>>, error: RwSignal<Option<String>>) {
     spawn_local(async move {
         match api::get::<Data<T>>(path).await {
             Ok(d) => into.set(Some(d.data)),
@@ -189,7 +199,7 @@ fn load<T: for<'de> Deserialize<'de> + Send + Sync + 'static>(path: &'static str
     });
 }
 
-fn loading() -> AnyView {
+pub(crate) fn loading() -> AnyView {
     view! { <p class="section muted">"Loading…"</p> }.into_any()
 }
 

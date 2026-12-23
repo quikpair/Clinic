@@ -46,7 +46,7 @@ impl From<Row> for Patient {
             mrn: r.mrn,
             given_name: r.given_name,
             family_name: r.family_name,
-            name: r.full_name,
+            name: shown_name(&r.full_name),
             gender: r.gender,
             birth_date: r.birth_date,
             age,
@@ -72,6 +72,41 @@ pub struct NewPatient {
     pub gender: Option<String>,
     #[serde(default)]
     pub flags: Vec<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    /// Address parts, kept as JSON like today's app.
+    #[serde(default)]
+    pub line1: Option<String>,
+    #[serde(default)]
+    pub city: Option<String>,
+    #[serde(default)]
+    pub district: Option<String>,
+    #[serde(default)]
+    pub postal_code: Option<String>,
+    /// en | ml | ar | hi | ta
+    #[serde(default)]
+    pub preferred_language: Option<String>,
+    /// The file number in the old system (found by search as "Old file no.").
+    #[serde(default)]
+    pub file_no: Option<String>,
+    /// No name known: saved as "Unknown Patient"; the name can be added later.
+    #[serde(default)]
+    pub unknown: bool,
+}
+
+/// The address JSON from its parts (`None` when all are empty).
+pub fn address_json(line1: &Option<String>, city: &Option<String>, district: &Option<String>, postal_code: &Option<String>) -> Option<String> {
+    let t = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let a = json!({"line1": t(line1), "city": t(city), "district": t(district), "postal_code": t(postal_code)});
+    a.as_object().is_some_and(|o| o.values().any(|v| !v.is_null())).then(|| a.to_string())
+}
+
+/// Preferred languages offered at registration.
+pub const LANGUAGES: [&str; 5] = ["en", "ml", "ar", "hi", "ta"];
+
+/// The name staff see.
+pub fn shown_name(full: &str) -> String {
+    if full.trim().is_empty() { "Unknown Patient".into() } else { full.to_owned() }
 }
 
 const COLS: &str = "id, mrn, given_name, family_name, full_name, gender, birth_date, phone_e164, flags";
@@ -117,9 +152,16 @@ pub async fn create(tx: &mut Tx, p: &NewPatient, clinic_id: Option<&str>, user_i
         gf => gf,
     };
     let full = [given.as_deref(), family.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-    if full.is_empty() {
-        return Err(StoreError::Invalid("Name is needed".into()));
+    if full.is_empty() && !p.unknown {
+        return Err(StoreError::Invalid("Fill in the name, or choose Unknown patient".into()));
     }
+    let name_status = if full.is_empty() { "unknown" } else { "known" };
+    let email = trim(&p.email);
+    if email.as_deref().is_some_and(|e| !e.contains('@')) {
+        return Err(StoreError::Invalid("Email is not valid".into()));
+    }
+    let address = address_json(&p.line1, &p.city, &p.district, &p.postal_code);
+    let language = p.preferred_language.as_deref().filter(|l| LANGUAGES.contains(l)).unwrap_or("en");
     let (birth_date, estimated) = match (&p.birth_date, p.age) {
         (Some(b), _) if age_on(b, &today()).is_some() => (Some(b.clone()), false),
         (_, Some(a)) if (0..=130).contains(&a) => {
@@ -135,8 +177,8 @@ pub async fn create(tx: &mut Tx, p: &NewPatient, clinic_id: Option<&str>, user_i
     let phone = raw_phone.as_deref().map(normalize_phone).filter(|s| !s.is_empty());
     let flags = serde_json::to_string(&p.flags).unwrap_or_else(|_| "[]".into());
     let q = tx.sql(
-        "INSERT INTO patients (id, mrn, given_name, family_name, full_name, name_status, gender, birth_date, birth_date_estimated, phone, phone_e164, preferred_language, flags, status, registered_clinic_id, created_by, created_at, version, updated_at, updated_by_device) \
-         VALUES (?, ?, ?, ?, ?, 'known', ?, ?, ?, ?, ?, 'en', ?, 'active', ?, ?, ?, 1, ?, ?)",
+        "INSERT INTO patients (id, mrn, given_name, family_name, full_name, name_status, gender, birth_date, birth_date_estimated, phone, phone_e164, email, address, preferred_language, flags, status, registered_clinic_id, created_by, created_at, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, 1, ?, ?)",
     );
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&q)
@@ -145,11 +187,15 @@ pub async fn create(tx: &mut Tx, p: &NewPatient, clinic_id: Option<&str>, user_i
         .bind(&given)
         .bind(&family)
         .bind(&full)
+        .bind(name_status)
         .bind(gender)
         .bind(&birth_date)
         .bind(super::flag(estimated))
         .bind(&raw_phone)
         .bind(&phone)
+        .bind(&email)
+        .bind(&address)
+        .bind(language)
         .bind(&flags)
         .bind(clinic_id)
         .bind(user_id)
@@ -178,11 +224,36 @@ pub async fn create(tx: &mut Tx, p: &NewPatient, clinic_id: Option<&str>, user_i
     .execute(&mut *tx.tx)
     .await?;
     tx.log("patient_identifiers", &iid, "insert", &json!({"patient_id": id, "system": "mrn", "value": mrn})).await?;
+    if let Some(f) = trim(&p.file_no) {
+        add_identifier(tx, &id, "local_legacy", &f).await?;
+    }
     if let Some(c) = clinic_id {
         link_clinic(tx, &id, c).await?;
     }
     let row = Row { id, mrn, given_name: given, family_name: family, full_name: full, gender: gender.map(String::from), birth_date, phone_e164: phone, flags };
     Ok(row.into())
+}
+
+/// Another number for the patient (old file no., ABHA…). A number already used by someone else is refused.
+pub async fn add_identifier(tx: &mut Tx, patient_id: &str, system: &str, value: &str) -> Result<()> {
+    let iid = clinicflow_domain::new_id();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&tx.sql(
+        "INSERT INTO patient_identifiers (id, patient_id, system, value, is_primary, version, updated_at, updated_by_device) VALUES (?, ?, ?, ?, 0, 1, ?, ?)",
+    ))
+    .bind(&iid)
+    .bind(patient_id)
+    .bind(system)
+    .bind(value)
+    .bind(hlc)
+    .bind(dev)
+    .execute(&mut *tx.tx)
+    .await
+    .map_err(|e| {
+        let e = StoreError::from(e);
+        if e.is_unique_violation() { StoreError::Conflict(format!("{value} is already used by another patient")) } else { e }
+    })?;
+    tx.log("patient_identifiers", &iid, "insert", &json!({"patient_id": patient_id, "system": system, "value": value})).await
 }
 
 /// Record that the patient visits this clinic (first and last visit).
@@ -220,11 +291,13 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Patient>> {
         let digits: String = t.chars().filter(char::is_ascii_digit).collect();
         let phone_like = if digits.len() >= 4 { format!("%{digits}%") } else { "~".into() };
         sqlx::query_as(&db.sql(&format!(
-            "SELECT {COLS} FROM patients WHERE deleted_at IS NULL AND status = 'active' AND (LOWER(full_name) LIKE ? OR LOWER(mrn) LIKE ? OR phone_e164 LIKE ?) ORDER BY id DESC LIMIT ?"
+            "SELECT {COLS} FROM patients WHERE deleted_at IS NULL AND status = 'active' AND (LOWER(full_name) LIKE ? OR LOWER(mrn) LIKE ? OR phone_e164 LIKE ? \
+             OR id IN (SELECT patient_id FROM patient_identifiers WHERE LOWER(value) LIKE ? AND deleted_at IS NULL)) ORDER BY id DESC LIMIT ?"
         )))
         .bind(&like)
         .bind(&like)
         .bind(phone_like)
+        .bind(&like)
         .bind(limit)
         .fetch_all(db.pool())
         .await?
@@ -234,10 +307,14 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Patient>> {
 
 /// Patients sharing a phone (a family can share one).
 pub async fn by_phone(db: &Db, phone: &str) -> Result<Vec<Patient>> {
-    let rows: Vec<Row> = sqlx::query_as(&db.sql(&format!("SELECT {COLS} FROM patients WHERE phone_e164 = ? AND deleted_at IS NULL AND status = 'active'")))
-        .bind(normalize_phone(phone))
-        .fetch_all(db.pool())
-        .await?;
+    let rows: Vec<Row> = sqlx::query_as(&db.sql(&format!(
+        "SELECT {COLS} FROM patients WHERE (phone_e164 = ? OR id IN (SELECT patient_id FROM patient_contacts WHERE value_e164 = ? AND deleted_at IS NULL)) \
+         AND deleted_at IS NULL AND status = 'active' ORDER BY mrn"
+    )))
+    .bind(normalize_phone(phone))
+    .bind(normalize_phone(phone))
+    .fetch_all(db.pool())
+    .await?;
     Ok(rows.into_iter().map(Patient::from).collect())
 }
 

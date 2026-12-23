@@ -21,6 +21,10 @@ pub struct AppState {
     pub ui_dir: Option<std::path::PathBuf>,
     /// Desktop app: offer "Set up this clinic" (`/api/setup`) while no company exists yet.
     pub first_run_setup: bool,
+    /// Uploaded files (patient documents) on this server: `<files_dir>/<company>/<id>`.
+    pub files_dir: std::path::PathBuf,
+    /// Short-lived private links to open a file (token → what it opens). Kept in memory: a restart ends them.
+    pub links: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, routes::patients::FileLink>>>,
 }
 
 pub fn router(state: AppState) -> axum::Router {

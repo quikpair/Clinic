@@ -111,3 +111,35 @@ pub struct Data<T> {
 pub fn q(s: &str) -> String {
     js_sys::encode_uri_component(s).into()
 }
+
+/// Send a file as the request body (patient documents). `path` carries the other fields as a query.
+pub async fn upload<T: DeserializeOwned>(path: &str, file: &web_sys::File) -> Result<T, String> {
+    let url = format!("{}/api{path}", base());
+    let mut rb = Request::post(&url).header("Content-Type", &file.type_());
+    if let Some(t) = TOKEN.with(|c| c.borrow().clone()) {
+        rb = rb.header("Authorization", &format!("Bearer {t}"));
+    }
+    let blob: &wasm_bindgen::JsValue = file.as_ref();
+    let res = rb
+        .body(blob.clone())
+        .map_err(|e| e.to_string())?
+        .send()
+        .await
+        .map_err(|_| "Cannot reach ClinicFlow. Check the internet or the clinic hub, then try again.".to_string())?;
+    let status = res.status();
+    let v: Value = res.json().await.unwrap_or(Value::Null);
+    if status == 401 {
+        return Err(SIGNED_OUT.into());
+    }
+    if status >= 400 {
+        return Err(v["error"]["message"].as_str().unwrap_or("Could not upload. Please try again.").to_owned());
+    }
+    serde_json::from_value(v).map_err(|e| format!("Unexpected answer from the server ({e})"))
+}
+
+/// Open an address from the API (a private document link) in a new tab.
+pub fn open(url: &str) {
+    if let Some(w) = web_sys::window() {
+        let _ = w.open_with_url_and_target(&format!("{}{url}", base()), "_blank");
+    }
+}

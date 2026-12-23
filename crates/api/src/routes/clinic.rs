@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/practitioners", get(practitioners))
-        .route("/patients", get(search).post(create))
         .route("/patients/{id}", get(patient))
         .route("/encounters", post(check_in))
         .route("/encounters/today", get(today))
@@ -25,25 +24,6 @@ pub fn routes() -> Router<AppState> {
 
 async fn practitioners(a: Auth) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"data": encounters::practitioners(&a.db, a.user.clinic_id.as_deref()).await?})))
-}
-
-#[derive(Deserialize)]
-struct Q {
-    #[serde(default)]
-    q: String,
-}
-
-async fn search(a: Auth, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
-    a.require(Permission::PatientsView)?;
-    Ok(Json(json!({"data": patients::search(&a.db, &q.q, 30).await?})))
-}
-
-async fn create(a: Auth, Json(p): Json<patients::NewPatient>) -> ApiResult<Json<Value>> {
-    a.require(Permission::PatientsEdit)?;
-    let mut tx = a.db.begin().await?;
-    let p = patients::create(&mut tx, &p, a.user.clinic_id.as_deref(), Some(&a.user.id)).await?;
-    tx.commit().await?;
-    Ok(Json(json!({"data": p})))
 }
 
 async fn patient(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
