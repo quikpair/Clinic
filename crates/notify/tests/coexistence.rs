@@ -26,12 +26,13 @@ impl Drop for Dir {
 async fn world(refuse_sync: bool) -> World {
     let p = std::env::temp_dir().join(format!("cf-wa-{}", clinicflow_domain::new_id()));
     std::fs::create_dir_all(&p).unwrap();
-    let control = Db::connect(&format!("sqlite://{}/control.db", p.display()), "cloud").await.unwrap();
+    let url = |n: &'static str| clinicflow_store::testing::database_url(&p, n);
+    let control = Db::connect(&url("control").await.unwrap(), "cloud").await.unwrap();
     control.migrate_control().await.unwrap();
     let tenants = Tenants::new(control, Sealer::from_base64(&Sealer::generate_base64()).unwrap());
-    tenants.create("alshifa", "Al Shifa", &format!("sqlite://{}/alshifa.db", p.display()), "booking,billing,whatsapp", 1).await.unwrap();
-    tenants.create("care", "Care Clinic", &format!("sqlite://{}/care.db", p.display()), "booking,whatsapp", 1).await.unwrap();
-    tenants.create("nowa", "No WhatsApp", &format!("sqlite://{}/nowa.db", p.display()), "booking", 1).await.unwrap();
+    tenants.create("alshifa", "Al Shifa", &url("alshifa").await.unwrap(), "booking,billing,whatsapp", 1).await.unwrap();
+    tenants.create("care", "Care Clinic", &url("care").await.unwrap(), "booking,whatsapp", 1).await.unwrap();
+    tenants.create("nowa", "No WhatsApp", &url("nowa").await.unwrap(), "booking", 1).await.unwrap();
     let graph = Arc::new(FakeGraph { refuse_sync, ..Default::default() });
     World { wa: WhatsApp::new(Config::fake(), graph.clone(), tenants.clone()), graph, tenants, _dir: Dir(p) }
 }

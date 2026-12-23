@@ -19,6 +19,15 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The cloud runs on Postgres: the store and WhatsApp tests run a second time against it.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -30,7 +39,11 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets
-      - name: Tests (rules, SQLite store, WhatsApp against fake Meta)
+      - name: Tests on SQLite (rules, store, WhatsApp against fake Meta)
         run: cargo test --workspace
+      - name: Tests on Postgres (store, WhatsApp)
+        env:
+          CF_TEST_POSTGRES: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        run: cargo test -p clinicflow-store -p clinicflow-notify
       - name: Web app builds for the browser
         run: cargo check -p clinicflow-clinic-ui --target wasm32-unknown-unknown

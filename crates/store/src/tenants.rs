@@ -3,6 +3,7 @@
 
 use crate::{Db, Result, Sealer, StoreError, now_ms};
 use serde::Serialize;
+use sqlx::Executor;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -137,5 +138,49 @@ impl Tenants {
     pub async fn wa_unregister(&self, phone_number_id: &str) -> Result<()> {
         sqlx::query(&self.control.sql("DELETE FROM wa_directory WHERE phone_number_id = ?")).bind(phone_number_id).execute(self.control.pool()).await?;
         Ok(())
+    }
+}
+
+/// URL of a Postgres server's database `name` (same user, host and options as `server`).
+pub fn postgres_database_url(server: &str, name: &str) -> String {
+    let (base, query) = match server.split_once('?') {
+        Some((b, q)) => (b, format!("?{q}")),
+        None => (server, String::new()),
+    };
+    // postgres://user@host:port/db -> keep everything before the database name.
+    let base = match base.find("://").map(|i| i + 3) {
+        Some(start) => match base[start..].find('/') {
+            Some(slash) => &base[..start + slash],
+            None => base,
+        },
+        None => base,
+    };
+    format!("{base}/{name}{query}")
+}
+
+/// Creates database `name` (letters, digits, `_`) on the Postgres server at `server` when it is missing, and returns
+/// its URL. Used for a tenant database on our own Postgres.
+pub async fn create_postgres_database(server: &str, name: &str) -> Result<String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+        return Err(StoreError::Invalid(format!("database name {name:?}: use a-z, 0-9 and _")));
+    }
+    let admin = Db::connect(server, "provision").await?;
+    let exists: Option<i32> = sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1").bind(name).fetch_optional(admin.pool()).await?;
+    if exists.is_none() {
+        admin.pool().execute(format!("CREATE DATABASE {name}").as_str()).await?;
+    }
+    admin.pool().close().await;
+    Ok(postgres_database_url(server, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::postgres_database_url;
+
+    #[test]
+    fn database_urls() {
+        assert_eq!(postgres_database_url("postgres://u:p@h:5432/postgres", "t1"), "postgres://u:p@h:5432/t1");
+        assert_eq!(postgres_database_url("postgres://u@h/postgres?sslmode=require", "t1"), "postgres://u@h/t1?sslmode=require");
+        assert_eq!(postgres_database_url("postgres://u@h:5432", "t1"), "postgres://u@h:5432/t1");
     }
 }

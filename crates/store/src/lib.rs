@@ -9,6 +9,7 @@ pub mod outbox;
 pub mod repo;
 mod seal;
 pub mod tenants;
+pub mod testing;
 
 pub use db::{Backend, Db, Tx, now_ms, today};
 pub use seal::Sealer;

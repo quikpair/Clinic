@@ -49,6 +49,8 @@ fn device_id(data: &std::path::Path) -> String {
     })
 }
 
+/// Databases: `CONTROL_DATABASE_URL` (default: SQLite in the data folder). New tenant databases go on the Postgres
+/// server `TENANT_DATABASE_SERVER` when set (e.g. `postgres://clinicflow2@127.0.0.1/postgres`), else SQLite files.
 pub async fn run(a: Options) -> std::io::Result<()> {
     std::fs::create_dir_all(&a.data).expect("create data folder");
     let device = device_id(&a.data);
@@ -64,7 +66,10 @@ pub async fn run(a: Options) -> std::io::Result<()> {
                 .create(
                     "demo",
                     "Al Shifa Clinic (demo)",
-                    &format!("sqlite://{}/tenant-demo.db", a.data.display()),
+                    &match std::env::var("TENANT_DATABASE_SERVER").ok().filter(|s| !s.is_empty()) {
+                        Some(server) => clinicflow_store::tenants::create_postgres_database(&server, "clinicflow_t_demo").await.expect("create demo database"),
+                        None => format!("sqlite://{}/tenant-demo.db", a.data.display()),
+                    },
                     "booking,reception,billing,pharmacy,whatsapp",
                     2,
                 )

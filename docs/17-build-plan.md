@@ -41,7 +41,7 @@ Nothing here is used by a clinic yet.
 |---|---|---|
 | 1 | Workspace, CI (fmt, clippy, tests, WASM check) | built; all checks pass locally, the first GitHub run is still to be watched |
 | 2 | Domain rules + unit tests | built (19 tests) |
-| 3 | Store: migrations, change log, outbox, tenant directory, sealed secrets | built; tests run on **SQLite only** — the Postgres path compiles but no test runs it yet |
+| 3 | Store: migrations, change log, outbox, tenant directory, sealed secrets | built; store and WhatsApp tests run on **SQLite and Postgres** (CI runs both; locally set `CF_TEST_POSTGRES`) |
 | 4 | API: sign in, patients, check in + tokens, today's list with doctor filter, notifications | built; called over HTTP against the demo |
 | 5 | Billing counter: ready to bill, services, bill + pay, earlier dues, bill to insurance / company | built; checked in a browser |
 | 6 | Pharmacy counter: prescriptions queue, typed medicines, FEFO batches, schedule H rule, sale | built; checked in a browser (phone layout) |

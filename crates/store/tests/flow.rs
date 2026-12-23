@@ -6,7 +6,8 @@ use clinicflow_store::{Db, Sealer, Tenants, outbox};
 
 async fn fresh() -> (Db, tempdir::Dir) {
     let dir = tempdir::Dir::new();
-    let db = Db::connect(&format!("sqlite://{}/t.db", dir.path()), "test-device").await.unwrap();
+    let url = clinicflow_store::testing::database_url(dir.0.as_path(), "t").await.unwrap();
+    let db = Db::connect(&url, "test-device").await.unwrap();
     db.migrate_tenant().await.unwrap();
     db.migrate_tenant().await.unwrap(); // running twice is harmless
     assert!(demo::seed(&db).await.unwrap());
@@ -15,15 +16,12 @@ async fn fresh() -> (Db, tempdir::Dir) {
 }
 
 mod tempdir {
-    pub struct Dir(std::path::PathBuf);
+    pub struct Dir(pub std::path::PathBuf);
     impl Dir {
         pub fn new() -> Dir {
             let p = std::env::temp_dir().join(format!("cf-test-{}", clinicflow_domain::new_id()));
             std::fs::create_dir_all(&p).unwrap();
             Dir(p)
-        }
-        pub fn path(&self) -> String {
-            self.0.display().to_string()
         }
     }
     impl Drop for Dir {
@@ -243,11 +241,14 @@ async fn whatsapp_messages_store_once_and_tenants_route() {
     assert!(whatsapp::inbox_insert(&db, "msg:wamid.9", "message", &payload).await.unwrap());
     assert!(!whatsapp::inbox_insert(&db, "msg:wamid.9", "message", &payload).await.unwrap());
 
-    let control = Db::connect(&format!("sqlite://{}/control.db", d.path()), "dev").await.unwrap();
+    let control = Db::connect(&clinicflow_store::testing::database_url(d.0.as_path(), "control").await.unwrap(), "dev").await.unwrap();
     control.migrate_control().await.unwrap();
     let tenants = Tenants::new(control, Sealer::from_base64(&Sealer::generate_base64()).unwrap());
-    let a = tenants.create("alshifa", "Al Shifa", &format!("sqlite://{}/a.db", d.path()), "booking,billing,pharmacy,whatsapp", 2).await.unwrap();
-    let b = tenants.create("care", "Care", &format!("sqlite://{}/b.db", d.path()), "booking", 1).await.unwrap();
+    let a = tenants
+        .create("alshifa", "Al Shifa", &clinicflow_store::testing::database_url(d.0.as_path(), "a").await.unwrap(), "booking,billing,pharmacy,whatsapp", 2)
+        .await
+        .unwrap();
+    let b = tenants.create("care", "Care", &clinicflow_store::testing::database_url(d.0.as_path(), "b").await.unwrap(), "booking", 1).await.unwrap();
     tenants.wa_register(&a.id, "pn1", "waba1").await.unwrap();
     assert_eq!(tenants.wa_tenant("pn1").await.unwrap().as_deref(), Some(a.id.as_str()));
     assert!(tenants.wa_taken_elsewhere(&b.id, "pn2", "waba1").await.unwrap(), "same business account");
