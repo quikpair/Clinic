@@ -14,6 +14,7 @@ pub enum Page {
     Billing,
     Pharmacy,
     WhatsApp,
+    Sync,
 }
 
 impl Page {
@@ -23,6 +24,7 @@ impl Page {
             Page::Billing => "Billing",
             Page::Pharmacy => "Pharmacy",
             Page::WhatsApp => "WhatsApp",
+            Page::Sync => "Cloud sync",
         }
     }
     fn icon(self) -> &'static str {
@@ -31,6 +33,7 @@ impl Page {
             Page::Billing => "billing",
             Page::Pharmacy => "pharmacy",
             Page::WhatsApp => "whatsapp",
+            Page::Sync => "database",
         }
     }
 }
@@ -49,6 +52,9 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("whatsapp") && s.is(&["receptionist", "booking_operator"]) {
         v.push(Page::WhatsApp);
+    }
+    if s.is_admin() {
+        v.push(Page::Sync);
     }
     v
 }
@@ -252,6 +258,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
                     Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),
+                    Page::Sync => view! { <pages::sync::CloudSync/> }.into_any(),
                 }}
             </main>
             <footer class="status">

@@ -133,6 +133,11 @@ pub async fn run(a: Options) -> std::io::Result<()> {
         }
     });
 
+    // Desktop app: keep a connected clinic PC in step with ClinicFlow online (doc 03).
+    if a.first_run_setup {
+        tokio::spawn(clinicflow_api::sync::forever(tenants.clone()));
+    }
+
     let max_discount_pct = std::env::var("MAX_DISCOUNT_PCT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
     let app = router(AppState { tenants, whatsapp, max_discount_pct, ui_dir: a.ui, first_run_setup: a.first_run_setup });
     let listener = tokio::net::TcpListener::bind(&a.listen).await?;

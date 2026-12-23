@@ -3,7 +3,7 @@
 //! Cloud:  CONTROL_DATABASE_URL=postgres://… CLINICFLOW_SEAL_KEY=… clinicflow-server
 //! Hub / demo on this machine (SQLite in ./data): clinicflow-server --demo
 //!
-//! Options: --listen 0.0.0.0:7420   --data ./data   --ui ./dist   --demo
+//! Options: --listen 0.0.0.0:7420   --data ./data   --ui ./dist   --demo   --first-run (as the desktop app)
 
 use clinicflow_server::{Options, run};
 use std::path::PathBuf;
@@ -24,8 +24,10 @@ fn args() -> Options {
             "--data" => a.data = it.next().map(PathBuf::from).unwrap_or(a.data),
             "--ui" => a.ui = it.next().map(PathBuf::from),
             "--demo" => a.demo = true,
+            // Act like the desktop app: "Set up this clinic" / "Connect this PC" while empty, and sync with the cloud.
+            "--first-run" => a.first_run_setup = true,
             "-h" | "--help" => {
-                println!("clinicflow-server [--listen ADDR] [--data DIR] [--ui DIR] [--demo]");
+                println!("clinicflow-server [--listen ADDR] [--data DIR] [--ui DIR] [--demo] [--first-run]");
                 std::process::exit(0);
             }
             other => eprintln!("ignoring unknown option {other}"),

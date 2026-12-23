@@ -13,7 +13,7 @@ use std::time::Duration;
 
 pub const SESSION_MS: i64 = 8 * 3600 * 1000;
 /// Account names that are not companies.
-const RESERVED: &[&str] = &["platform", "admin", "api", "www", "app", "static", "superadmin"];
+const RESERVED: &[&str] = &["platform", "admin", "api", "www", "app", "static", "superadmin", "node"];
 
 // ---------- super admin logins ----------
 
@@ -397,8 +397,21 @@ impl Tenants {
 
     /// Super admin › New company. Nothing is left half-made when a step fails.
     pub async fn create_company(&self, slug: &str, modules: &str, wa_limit: i64, place: &Place, company: &Company, admin_id: Option<&str>) -> Result<Tenant> {
-        check_slug(slug)?;
         company.check()?;
+        let t =
+            self.create_with(slug, company.name.trim(), modules, wa_limit, place, |db: Db| async move { setup::company(&db, company).await.map(drop) }).await?;
+        audit(self.control(), admin_id, "company.create", Some(&t.id), &format!("{slug} · {}", t.database_label.clone().unwrap_or_default())).await?;
+        Ok(t)
+    }
+
+    /// Make a company's database, then fill it with `fill` (a new company's first clinic and owner, or a clinic PC's
+    /// first copy from the cloud). If anything fails, the company and what was made for it are removed again.
+    pub async fn create_with<F, Fut>(&self, slug: &str, name: &str, modules: &str, wa_limit: i64, place: &Place, fill: F) -> Result<Tenant>
+    where
+        F: FnOnce(Db) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        check_slug(slug)?;
         let taken: i64 =
             sqlx::query_scalar(&self.control().sql("SELECT COUNT(*) FROM tenants WHERE slug = ?")).bind(slug).fetch_one(self.control().pool()).await?;
         if taken > 0 {
@@ -416,7 +429,7 @@ impl Tenants {
         ))
         .bind(&id)
         .bind(slug)
-        .bind(company.name.trim())
+        .bind(name.trim())
         .bind(sealed)
         .bind(modules)
         .bind(wa_limit)
@@ -433,7 +446,7 @@ impl Tenants {
         let setup = async {
             let t = self.tenant_by_id(&id).await?;
             let db = self.db(&t).await?;
-            setup::company(&db, company).await?;
+            fill(db).await?;
             sqlx::query(&self.control().sql("UPDATE tenants SET status = 'active' WHERE id = ?")).bind(&id).execute(self.control().pool()).await?;
             Ok::<_, StoreError>(())
         }
@@ -444,7 +457,6 @@ impl Tenants {
             self.unprepare(&prepared).await;
             return Err(e);
         }
-        audit(self.control(), admin_id, "company.create", Some(&id), &format!("{slug} · {}", prepared.label)).await?;
         self.tenant_by_id(&id).await
     }
 

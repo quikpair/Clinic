@@ -1,10 +1,11 @@
-//! First run of the desktop app (D-10): this computer has no clinic yet. Create the company, its first clinic and
-//! the owner login in this computer's own database, then sign the owner in.
+//! First run of the desktop app (D-10): this computer has no clinic yet. Either create the company, its first clinic
+//! and the owner login in this computer's own database, or connect to a company that already works in ClinicFlow
+//! online (its data is copied here and kept in step, doc 03). Then sign in.
 
 use crate::api;
 use crate::app::Ctx;
 use crate::model::Session;
-use clinicflow_ui_kit::{ErrorNote, Logo};
+use clinicflow_ui_kit::{Chips, ErrorNote, Logo};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
@@ -15,6 +16,8 @@ pub fn Setup() -> impl IntoView {
     let f = || RwSignal::new(String::new());
     let (name, slug, code, clinic_name, clinic_code) = (f(), f(), f(), f(), f());
     let (owner_name, owner_email, owner_password) = (f(), f(), f());
+    let (cloud, account, admin_email, admin_password, pc_name) = (f(), f(), f(), f(), f());
+    let mode = RwSignal::new("new".to_owned());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
 
@@ -51,6 +54,35 @@ pub fn Setup() -> impl IntoView {
         });
     };
 
+    let connect = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        if busy.get() {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        let (email, password) = (admin_email.get_untracked().trim().to_owned(), admin_password.get_untracked());
+        let body = json!({
+            "cloud": cloud.get_untracked(), "clinic": account.get_untracked().trim().to_lowercase(),
+            "email": email, "password": password, "name": pc_name.get_untracked(),
+        });
+        spawn_local(async move {
+            let done = async {
+                let r = api::post::<Value>("/setup/connect", body).await?;
+                let slug = r["clinic"].as_str().unwrap_or_default().to_owned();
+                api::post::<Session>("/auth/login", json!({"clinic": slug, "email": email, "password": password})).await
+            };
+            match done.await {
+                Ok(s) => {
+                    api::set_token(Some(s.token.clone()));
+                    ctx.session.set(Some(s));
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+
     let input = move |id: &'static str, label: &'static str, sig: RwSignal<String>, ty: &'static str, hint: &'static str| {
         view! {
             <div class="field">
@@ -68,24 +100,52 @@ pub fn Setup() -> impl IntoView {
                 <div>
                     <h2>"Set up this clinic"</h2>
                     <p>"Everything is kept on this computer and works without internet. Other computers and tablets in the clinic can use it over the clinic network."</p>
+                    <p>"Already on ClinicFlow online? Connect this PC and it keeps both in step."</p>
                 </div>
             </div>
             <div class="signin-form">
+                <h1>{move || if mode.get() == "new" { "Set up this clinic" } else { "Connect to ClinicFlow online" }}</h1>
+                <div class="seg setup-way">
+                    <Chips options=vec![("new".into(), "New clinic".into()), ("connect".into(), "Connect to ClinicFlow online".into())] selected=mode label="How to set up"/>
+                </div>
+                {move || if mode.get() == "new" {
+                    view! {
                 <form on:submit=submit>
-                    <h1>"Set up this clinic"</h1>
-                    {input("su-name", "Clinic or company name", name, "text", "")}
-                    {input("su-slug", "Account name", slug, "text", "Staff type this to sign in, e.g. alshifa")}
-                    {input("su-code", "Company code", code, "text", "2–6 capitals, used in patient numbers (ASC)")}
-                    {input("su-clinic", "First clinic", clinic_name, "text", "")}
-                    {input("su-ccode", "Clinic code", clinic_code, "text", "2–6 capitals, used in bill numbers (PMN)")}
-                    {input("su-oname", "Your name", owner_name, "text", "")}
-                    {input("su-oemail", "Your email", owner_email, "email", "")}
-                    {input("su-opass", "Password", owner_password, "password", "At least 8 characters")}
-                    <ErrorNote error=error/>
-                    <button class="btn primary wide" type="submit" disabled=move || busy.get()>
-                        {move || if busy.get() { "Setting up…" } else { "Set up and sign in" }}
-                    </button>
-                </form>
+                            {input("su-name", "Clinic or company name", name, "text", "")}
+                            {input("su-slug", "Account name", slug, "text", "Staff type this to sign in, e.g. alshifa")}
+                            {input("su-code", "Company code", code, "text", "2–6 capitals, used in patient numbers (ASC)")}
+                            {input("su-clinic", "First clinic", clinic_name, "text", "")}
+                            {input("su-ccode", "Clinic code", clinic_code, "text", "2–6 capitals, used in bill numbers (PMN)")}
+                            {input("su-oname", "Your name", owner_name, "text", "")}
+                            {input("su-oemail", "Your email", owner_email, "email", "")}
+                            {input("su-opass", "Password", owner_password, "password", "At least 8 characters")}
+                            <ErrorNote error=error/>
+                            <button class="btn primary wide" type="submit" disabled=move || busy.get()>
+                                {move || if busy.get() { "Setting up…" } else { "Set up and sign in" }}
+                            </button>
+                        </form>
+                    }.into_any()
+                } else {
+                    view! {
+                        <form on:submit=connect>
+                            <p class="muted">"For a clinic that already uses ClinicFlow online. Its data is copied to this PC, works without internet, and syncs by itself."</p>
+                            {input("cn-cloud", "ClinicFlow online address", cloud, "text", "e.g. clinic-portal.quikpair.com")}
+                            {input("cn-account", "Account name", account, "text", "The name staff type to sign in online")}
+                            {input("cn-email", "Clinic admin email", admin_email, "email", "")}
+                            {input("cn-pass", "Password", admin_password, "password", "")}
+                            <div class="field">
+                                <label for="cn-name">"Name for this PC"</label>
+                                <input id="cn-name" class="input" type="text" autocomplete="off" placeholder="Front desk" prop:value=move || pc_name.get() on:input=move |ev| pc_name.set(event_target_value(&ev))/>
+                                <span class="hint">"Shown in ClinicFlow online's list of PCs"</span>
+                            </div>
+                            <ErrorNote error=error/>
+                            <button class="btn primary wide" type="submit" disabled=move || busy.get()>
+                                {move || if busy.get() { "Connecting and copying…" } else { "Connect and copy" }}
+                            </button>
+                            <p class="hint">"Copying can take a minute."</p>
+                        </form>
+                    }.into_any()
+                }}
             </div>
         </div>
     }

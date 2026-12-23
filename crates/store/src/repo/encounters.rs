@@ -224,12 +224,15 @@ async fn issue_token(tx: &mut Tx, clinic_id: &str, practitioner_id: &str, prefix
     if made.rows_affected() == 1 {
         tx.log("queues", &qid, "insert", &json!({"clinic_id": clinic_id, "practitioner_id": practitioner_id, "date": day})).await?;
     }
-    let (queue_id, prefix): (String, String) = sqlx::query_as(&tx.sql("SELECT id, prefix FROM queues WHERE clinic_id = ? AND date = ? AND owner_key = ?"))
-        .bind(clinic_id)
-        .bind(&day)
-        .bind(&owner)
-        .fetch_one(&mut *tx.tx)
-        .await?;
+    let (queue_id, prefix, last): (String, String, i64) =
+        sqlx::query_as(&tx.sql("SELECT id, prefix, last_sequence FROM queues WHERE clinic_id = ? AND date = ? AND owner_key = ?"))
+            .bind(clinic_id)
+            .bind(&day)
+            .bind(&owner)
+            .fetch_one(&mut *tx.tx)
+            .await?;
+    // Tokens given elsewhere (the cloud, before this PC synced) count too: carry on after the queue's last one.
+    tx.number_at_least("token", &queue_id, "", last + 1).await?;
     let n = tx.next_number("token", &queue_id, "").await?;
     let (hlc, dev) = (tx.hlc(), tx.device());
     let q = tx.sql("UPDATE queues SET last_sequence = CASE WHEN last_sequence < ? THEN ? ELSE last_sequence END, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");

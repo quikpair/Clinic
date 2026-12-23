@@ -9,6 +9,7 @@ pub mod outbox;
 pub mod platform;
 pub mod repo;
 mod seal;
+pub mod sync;
 pub mod tenants;
 pub mod testing;
 
@@ -30,6 +31,9 @@ pub enum StoreError {
     Invalid(String),
     #[error("secret: {0}")]
     Seal(String),
+    /// The other side of a sync could not be reached or refused (shown to staff as is).
+    #[error("{0}")]
+    Remote(String),
 }
 
 impl StoreError {

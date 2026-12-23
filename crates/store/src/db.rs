@@ -120,6 +120,13 @@ impl Db {
         self.clock.lock().map(|mut c| c.tick(now_ms()).0).unwrap_or_else(|_| now_ms() << 16)
     }
 
+    /// Move this clock past a timestamp that came from another device (sync), so later local changes order after it.
+    pub fn observe(&self, remote: i64) {
+        if let Ok(mut c) = self.clock.lock() {
+            c.observe(clinicflow_domain::hlc::Hlc(remote), now_ms());
+        }
+    }
+
     /// One write transaction. On SQLite it takes the write lock up front (`BEGIN IMMEDIATE`): a transaction that reads
     /// first and writes later would otherwise fail at once with "database is locked" when another write landed in
     /// between (busy_timeout does not help there). Writers then simply wait their turn.
@@ -198,6 +205,16 @@ impl Tx {
         Ok(())
     }
 
+    /// Make sure a series hands out nothing below `next` (numbers already used on another device).
+    pub async fn number_at_least(&mut self, key: &str, scope: &str, period: &str, next: i64) -> Result<()> {
+        let q = self.sql(
+            "INSERT INTO number_sequences (key, scope, period, next_value, last_value) VALUES (?, ?, ?, ?, 999999999) \
+             ON CONFLICT (key, scope, period) DO UPDATE SET next_value = CASE WHEN number_sequences.next_value < excluded.next_value THEN excluded.next_value ELSE number_sequences.next_value END",
+        );
+        sqlx::query(&q).bind(key).bind(scope).bind(period).bind(next).execute(&mut *self.tx).await?;
+        Ok(())
+    }
+
     /// Next number in a series (`number_sequences`, today's key/scope/period). Creates the series at 1 when new.
     pub async fn next_number(&mut self, key: &str, scope: &str, period: &str) -> Result<i64> {
         let ins = self.sql("INSERT INTO number_sequences (key, scope, period, next_value, last_value) VALUES (?, ?, ?, 1, 999999999) ON CONFLICT (key, scope, period) DO NOTHING");
@@ -209,12 +226,29 @@ impl Tx {
 
     /// A human number from one of today's series, e.g. `PMN/INV/2612/00418`. The template can be overridden in
     /// `organization_settings` under `numbering.<key>`.
+    ///
+    /// On a clinic PC connected to the cloud (D-4) the PC's code goes into the number and the PC counts on its own
+    /// (`PMN/INV/2612/S1/00001`), except MRNs, which come from the block the cloud reserved for this PC
+    /// (`ASC-000123`); only when that block is used up offline does the MRN carry the PC code (`ASC-S1-000001`).
     pub async fn issue_number(&mut self, series: clinicflow_domain::numbering::Series, clinic_id: &str) -> Result<String> {
         let day = crate::today();
         let scope = if series.per_clinic { clinic_id } else { "" };
-        let seq = self.next_number(series.key, scope, &series.reset.period(&day)).await?;
+        let period = series.reset.period(&day);
+        let node = crate::sync::node_code(self).await?;
+        let (seq, node_in_number) = match &node {
+            None => (self.next_number(series.key, scope, &period).await?, None),
+            Some(code) if series.key == clinicflow_domain::numbering::MRN.key => match crate::sync::take_mrn(self).await? {
+                Some(n) => (n, None),
+                None => (self.next_number(series.key, &format!("{scope}@{code}"), &period).await?, Some(code.clone())),
+            },
+            Some(code) => (self.next_number(series.key, &format!("{scope}@{code}"), &period).await?, Some(code.clone())),
+        };
         let org = self.setting("organization.code").await?.unwrap_or_else(|| "CF".into());
         let template = self.setting(&format!("numbering.{}", series.key)).await?.unwrap_or_else(|| series.template.into());
+        let template = match &node_in_number {
+            Some(code) => clinicflow_domain::numbering::with_node(&template, code),
+            None => template,
+        };
         let clinic: Option<String> =
             sqlx::query_scalar(&self.sql("SELECT code FROM clinics WHERE id = ?")).bind(clinic_id).fetch_optional(&mut *self.tx).await?;
         Ok(clinicflow_domain::numbering::format(&template, seq, &day, &org, &clinic.unwrap_or_else(|| "C".into())))

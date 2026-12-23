@@ -48,7 +48,7 @@ Nothing here is used by a clinic yet.
 | 7 | WhatsApp: Embedded Signup + coexistence, signed webhooks, inbox, bot hand-over, phone-app echoes, history, sending (doc 16) | built; end-to-end tests against a fake Meta; connect checked in a browser with the fake driver; **not yet tried against real Meta** |
 | 8 | Leptos UI: shell, sign-in, Today, Check in, billing, pharmacy, WhatsApp | built; desktop / tablet / phone checked in a browser |
 | 9 | Desktop app (Tauri) with PostgreSQL inside, first-run setup, quiet auto-update, Windows + Mac release workflow (D-10, doc 19) | built; run on this Mac (setup, sign-in, restart after a crash); installers are built on a `desktop-v*` tag |
-| 10 | Sync push/pull between hub and cloud, LAN discovery | next |
+| 10 | Sync between a clinic PC and ClinicFlow online: "Connect to ClinicFlow online" at first run, push/pull every 20 s and on Sync now, newest change wins, reserved MRN blocks and PC codes in numbers (D-4), Cloud sync page (doc 03 §10) | built; tested on SQLite and Postgres and with two servers on this Mac. Still to do: LAN discovery, per-device scopes, WhatsApp sending from a PC |
 | 11 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app

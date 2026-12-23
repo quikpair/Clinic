@@ -4,6 +4,7 @@ mod download;
 mod pharmacy;
 pub mod platform;
 mod setup;
+mod sync;
 mod whatsapp;
 
 use crate::error::ApiResult;
@@ -28,7 +29,8 @@ pub fn router(state: AppState) -> Router {
         .merge(pharmacy::routes())
         .merge(whatsapp::routes())
         .merge(platform::routes())
-        .merge(setup::routes());
+        .merge(setup::routes())
+        .merge(sync::routes());
 
     let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes()).merge(download::routes());
     if let Some(dir) = &state.ui_dir {

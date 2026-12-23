@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<!-- Cloud sync (doc 03, D-4, D-10). First run: "Connect to ClinicFlow online" next to "New clinic".
+     Admins: a Cloud sync page. On a clinic PC: is it in step, PC code, MRNs left, rows that need a person.
+     In the cloud: the PCs connected to the company, with Disconnect. Phone: one column, same order. -->
+<html lang="en"><head><meta charset="utf-8"><title>ClinicFlow cloud sync — mock-up</title>
+<style>
+body{margin:0;font:14px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;color:#1B2430;background:#F4F6F5}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:24px;max-width:1150px}
+.panel{background:#fff;border:1px solid #DCE2E0;border-radius:10px;padding:16px}.seg{display:flex;border:1px solid #DCE2E0;border-radius:8px;overflow:hidden;margin-bottom:12px}
+.seg span{flex:1;text-align:center;padding:8px}.seg .on{background:#1767A8;color:#fff;font-weight:700}
+label{display:block;font-weight:700;margin-top:10px}input{width:100%;box-sizing:border-box;padding:9px;border:1px solid #C9D2CF;border-radius:7px}small{color:#5D6B74}
+.btn{display:block;width:100%;margin-top:14px;padding:10px;border-radius:8px;border:0;background:#1767A8;color:#fff;font-weight:700}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px}.badge{border-radius:99px;padding:2px 9px;font-weight:700;font-size:12px}.ok{background:#E2F1E8;color:#246546}.warn{background:#FCF1DA;color:#8A5A00}
+.li{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid #DCE2E0}
+</style></head><body>
+<div class="row">
+<div class="panel"><h2>First run</h2>
+<div class="seg"><span>New clinic</span><span class="on">Connect to ClinicFlow online</span></div>
+<p><small>For a clinic that already uses ClinicFlow online. Its data is copied to this PC, works without internet, and syncs by itself.</small></p>
+<label>ClinicFlow online address</label><input value="clinic-portal.quikpair.com">
+<label>Account name</label><input value="alshifa">
+<label>Clinic admin email</label><input value="admin@alshifa.in"><label>Password</label><input type="password" value="........">
+<label>Name for this PC</label><input value="Front desk"><small>Shown in ClinicFlow online's list of PCs</small>
+<button class="btn">Connect and copy</button><small>Copying can take a minute.</small></div>
+
+<div class="panel"><h2>Cloud sync <small>(admin, on the PC)</small></h2>
+<p><span class="badge ok">In step</span> Last synced 12 seconds ago · checks every 20 seconds</p>
+<div class="facts"><b>ClinicFlow online</b><span>clinic-portal.quikpair.com</span><b>This PC</b><span>S1 — bills read PMN/INV/2612/S1/00042</span><b>Patient numbers left</b><span>188 reserved for this PC</span></div>
+<button class="btn">Sync now</button>
+<h3>Needs a person <span class="badge warn">1</span></h3>
+<div class="li"><span><b>services HOLTER</b><br><small>The same code was made here and online while apart. Keep one, rename the other.</small></span><button>Done</button></div>
+<p><small>Offline: "Cannot reach ClinicFlow online. Work carries on here and syncs later."</small></p>
+<h2 style="margin-top:28px">Cloud sync <small>(admin, online)</small></h2>
+<div class="li"><span><b>S1 · Front desk</b><br><small>Seen 1 minute ago</small></span><button>Disconnect</button></div>
+<div class="li"><span><b>S2 · Pharmacy PC</b><br><small>Seen yesterday</small></span><button>Disconnect</button></div>
+</div></div></body></html>

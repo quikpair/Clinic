@@ -40,6 +40,7 @@ impl From<StoreError> for ApiError {
             StoreError::NotFound => ApiError::new(StatusCode::NOT_FOUND, "not_found", "Not found"),
             StoreError::Invalid(m) => ApiError::invalid(m),
             StoreError::Conflict(m) => ApiError::new(StatusCode::CONFLICT, "conflict", m),
+            StoreError::Remote(m) => ApiError::new(StatusCode::BAD_GATEWAY, "cloud", m),
             other => {
                 tracing::error!(error = %other, "store error");
                 ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "server", "Something went wrong. Please try again.")

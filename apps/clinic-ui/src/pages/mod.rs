@@ -2,6 +2,7 @@ pub mod billing;
 pub mod login;
 pub mod pharmacy;
 pub mod setup;
+pub mod sync;
 pub mod today;
 pub mod whatsapp;
 

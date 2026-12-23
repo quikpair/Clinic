@@ -102,6 +102,22 @@ pub fn format(template: &str, seq: i64, day: &str, org: &str, clinic: &str) -> S
     out
 }
 
+/// The template a clinic PC uses (D-4): its code goes just before the counter, with the same separator, so numbers
+/// made on two PCs while offline never clash: `{CLINIC}/INV/{YY}{MM}/{SEQ:5}` → `{CLINIC}/INV/{YY}{MM}/S1/{SEQ:5}`,
+/// `{ORG}-{SEQ:6}` → `{ORG}-S1-{SEQ:6}`. A template that already says `{NODE}` keeps its own place for it.
+pub fn with_node(template: &str, node: &str) -> String {
+    if template.contains("{NODE}") {
+        return template.replace("{NODE}", node);
+    }
+    match template.find("{SEQ") {
+        Some(i) => {
+            let sep = template[..i].chars().last().filter(|c| "/-._".contains(*c)).unwrap_or('/');
+            format!("{}{node}{sep}{}", &template[..i], &template[i..])
+        }
+        None => format!("{template}/{node}"),
+    }
+}
+
 /// Token like `AK-07`: the doctor's prefix (`practitioner_clinics.token_prefix`), then the day's number.
 pub fn token(prefix: &str, n: i64, pad: usize) -> String {
     format!("{prefix}-{n:0pad$}")
@@ -123,6 +139,15 @@ pub fn initials(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pc_code_goes_before_the_counter() {
+        assert_eq!(with_node(INVOICE.template, "S1"), "{CLINIC}/INV/{YY}{MM}/S1/{SEQ:5}");
+        assert_eq!(with_node(MRN.template, "S2"), "{ORG}-S2-{SEQ:6}");
+        assert_eq!(with_node("B{SEQ:4}", "S1"), "BS1/{SEQ:4}");
+        assert_eq!(with_node("{NODE}:{SEQ}", "S3"), "S3:{SEQ}");
+        assert_eq!(format(&with_node(INVOICE.template, "S1"), 1, "2026-12-23", "ASC", "PMN"), "PMN/INV/2612/S1/00001");
+    }
 
     #[test]
     fn blocks_run_out() {

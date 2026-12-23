@@ -105,3 +105,27 @@ the hub uploads its data (go hybrid).
 
 UUIDv7 ids, `version`/`updated_at`/`deleted_at` columns, the change log written in the same transaction, node codes in
 numbering, no server-only defaults (no `SERIAL` business numbers, no DB triggers that the SQLite side can't mirror).
+
+## 10. What is built (slice 10, 2026-12-23)
+
+- **Connecting a PC.** First run of the desktop app offers *New clinic* or *Connect to ClinicFlow online*. A clinic
+  admin signs in with the online address, account, email and password. The cloud gives the PC a code (`S1`, `S2`…, in
+  `sync_nodes`) and a token (only its hash is kept online; the PC keeps it sealed in `sync_state`). The whole company is
+  copied to the PC before the first sign-in; staff then sign in on the PC with their usual password.
+- **Rounds.** Every 20 s, and on *Sync now*: push the rows this PC changed, pull the rows changed elsewhere, top up
+  reserved MRNs. Each round starts 2 minutes back so a slow transaction is never missed; rows already here are skipped.
+  Progress is saved after every batch, so a round cut short by the internet carries on where it stopped.
+- **Rows are copied whole** (`crates/store/src/sync.rs`). The newer `updated_at` (HLC) wins, ties go to the larger
+  device id, so both sides end with the same row. `synced_at` marks when a row arrived, so the cloud passes a late
+  change on to other PCs. A PC may only push rows it changed itself. Both sides must have the same migrations, or the
+  older one is asked to update.
+- **Clashes** (a unique code, number or day's queue made on both sides while apart) are kept in `sync_issues` and listed
+  under *Cloud sync › Needs a person*; nothing is dropped.
+- **Numbers (D-4).** MRNs come from a block of 200 the cloud reserves for the PC (a new one when fewer than 50 are
+  left); the cloud's own MRNs carry on after the block. When a PC runs out offline, MRNs carry its code
+  (`ASC-S1-000001`). Visits, bills, prescriptions, receipts and sales made on a PC carry its code
+  (`PMN/V/261223/S1/001`) and count on their own. Tokens continue after the last token the queue already has.
+- **Cloud sync page** (admins). On a PC: in step or not, last sync, PC code, patient numbers left, *Sync now*, rows that
+  need a person. Online: the PCs connected to the account, with *Disconnect* (its token stops working at once).
+- **Not yet:** per-device scopes (§2; a PC gets the whole company), LAN discovery (§7), WhatsApp messages sent from a
+  PC (they are queued on the PC; sending stays online), merging a standalone PC's data into an online account.

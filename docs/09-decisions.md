@@ -18,6 +18,7 @@
 | D-3 | **One database per tenant (group with branches)** (decided 2026-12-22) | Needed for offline hubs and per-tenant storage; a branch can still be split out later |
 | D-8 | **Today's FHIR-aligned schema, with four differences** (decided 2026-12-22) | Same tables, columns, statuses and FHIR R4 mappings as today's ClinicFlow (`research-existing-app.md`), except: one database per tenant instead of `organization_id` in a shared one; UUIDv7 ids instead of ULID (imported ULIDs kept as they are); money in integer paise instead of `DECIMAL(12,2)`; no database triggers (append-only rules in the service layer) |
 | D-9 | **Super admin database + a common company database, or the company's own database** (decided 2026-12-23) | Super admin data (companies, where their data lives, super admin logins) is in the **control database**. A company's data is either in the **common database**, in a Postgres schema of its own (`t_<slug>`, same tables, no `organization_id`), or in **its own database**: one we create on our Postgres server, or one supplied as a connection address (own Postgres, Supabase). Chosen when the company is created; a company in the common database can be **moved to its own database** later (copy, check counts, switch; the old copy is removed by hand). Details: doc 18. Supersedes "one database per tenant" in T-2 / D-3 / D-8 for the cloud; hubs and devices keep one SQLite file per company |
+| D-4 | **Printed MRNs from reserved blocks** (decided 2026-12-23) | While online, each clinic PC gets a block of 200 MRNs from the cloud (a new one when fewer than 50 are left), so printed MRNs stay short and look like today's (`ASC-000123`). A PC that runs out while offline numbers with its PC code (`ASC-S1-000001`) until it is back online. Bills, visits, prescriptions, receipts and sales made on a PC carry its code (`PMN/INV/2612/S1/00001`) |
 | D-10 | **PostgreSQL everywhere a database is kept: cloud and desktop** (decided 2026-12-23) | The desktop app (Windows, Mac) ships with PostgreSQL inside it: started in the background with the app, data in the app's data folder, nothing to install or set up. Same engine as the cloud, so data moves and sync have no differences to handle, and many people can write at once on a clinic hub. Phones and tablets keep no database of their own: they use the clinic hub or the cloud. Replaces SQLite (SQLCipher) on devices in T-3; SQLite stays only for quick local tests |
 
 ## Open — need your answer
@@ -25,7 +26,6 @@
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | D-2 | Product name for the new app | keep "ClinicFlow" · new name | Keep ClinicFlow, version 2 |
-| D-4 | Printed MRN format | node-prefixed `CLN-S1-000123` · reserved number blocks | Reserved blocks (short numbers) |
 | D-5 | First pilot clinics and their modules | — | Pick 2 Booking-only + 1 full clinic |
 | D-6 | Apple developer account + code-signing certificates (Mac, Windows) | — | Needed before phase 0 ends for auto-update |
 | D-7 | Keep today's ClinicFlow running for current customers until phase 10? | yes · freeze it now | Yes, bug fixes only |
