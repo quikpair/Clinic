@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_store::platform::{self, Admin, Place};
 use clinicflow_store::repo::setup::Company;
+use clinicflow_store::storage::{self, AccountIn};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -59,6 +60,11 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/companies/{id}/remove-old-copy", post(remove_old_copy))
         .route("/platform/databases/check", post(check))
         .route("/platform/audit", get(audit))
+        .route("/platform/storage", get(storage_list).post(storage_add))
+        .route("/platform/storage/{id}", post(storage_change))
+        .route("/platform/storage/{id}/test", post(storage_test))
+        .route("/platform/storage/{id}/switch", post(storage_switch))
+        .route("/platform/storage/{id}/remove", post(storage_remove))
 }
 
 #[derive(Deserialize)]
@@ -170,4 +176,46 @@ async fn check(_a: PlatformAuth, Json(b): Json<Check>) -> Json<Value> {
 
 async fn audit(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"data": platform::audit_list(s.tenants.control(), None, 100).await?})))
+}
+
+// ---------------------------------------------------------------- file storage (port step 9d)
+
+async fn storage_list(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {
+    let companies: Vec<Value> = s.tenants.list().await?.into_iter().map(|t| json!({"id": t.id, "name": t.name})).collect();
+    Ok(Json(json!({"data": {"accounts": storage::list(s.tenants.control()).await?, "companies": companies}})))
+}
+
+/// Save, then try it at once, so a wrong key shows now and not at the next upload.
+async fn tried(s: &AppState, id: String) -> ApiResult<Json<Value>> {
+    let problem = s.test_storage(&id).await.err();
+    Ok(Json(json!({"data": {"id": id, "problem": problem}})))
+}
+
+async fn storage_add(State(s): State<AppState>, a: PlatformAuth, Json(b): Json<AccountIn>) -> ApiResult<Json<Value>> {
+    let id = storage::save(s.tenants.control(), s.tenants.sealer(), None, &b, &a.admin.id).await?;
+    tried(&s, id).await
+}
+
+async fn storage_change(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(b): Json<AccountIn>) -> ApiResult<Json<Value>> {
+    storage::save(s.tenants.control(), s.tenants.sealer(), Some(&id), &b, &a.admin.id).await?;
+    tried(&s, id).await
+}
+
+async fn storage_test(State(s): State<AppState>, _a: PlatformAuth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    tried(&s, id).await
+}
+
+#[derive(Deserialize)]
+struct On {
+    on: bool,
+}
+
+async fn storage_switch(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(b): Json<On>) -> ApiResult<Json<Value>> {
+    storage::switch(s.tenants.control(), &id, b.on, &a.admin.id).await?;
+    Ok(Json(json!({"data": true})))
+}
+
+async fn storage_remove(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    storage::remove(s.tenants.control(), &id, &a.admin.id).await?;
+    Ok(Json(json!({"data": true})))
 }

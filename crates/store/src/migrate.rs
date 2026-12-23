@@ -2,8 +2,11 @@
 
 use crate::{Db, Result, now_ms};
 
-pub(crate) const CONTROL: &[(&str, &str)] =
-    &[("control_0001", include_str!("../migrations/control_0001.sql")), ("control_0002_platform", include_str!("../migrations/control_0002_platform.sql"))];
+pub(crate) const CONTROL: &[(&str, &str)] = &[
+    ("control_0001", include_str!("../migrations/control_0001.sql")),
+    ("control_0002_platform", include_str!("../migrations/control_0002_platform.sql")),
+    ("control_0003_storage", include_str!("../migrations/control_0003_storage.sql")),
+];
 
 pub(crate) const TENANT: &[(&str, &str)] = &[
     ("tenant_0001_core", include_str!("../migrations/tenant_0001_core.sql")),

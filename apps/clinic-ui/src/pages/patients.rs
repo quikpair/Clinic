@@ -1209,7 +1209,9 @@ fn table_label(t: &str) -> &'static str {
     match t {
         "encounters" => "Visits",
         "invoices" => "Bills",
-        "payments" => "Payments",
+        "payments" | "refunds" => "Payments",
+        "scan_orders" => "Scans",
+        "patient_messages" => "Messages",
         "patient_identifiers" => "Numbers",
         "patient_clinics" => "Clinics",
         "patient_contacts" => "Contacts",

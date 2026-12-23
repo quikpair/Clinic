@@ -112,6 +112,7 @@ async fn patients_family_documents_and_merge() {
     // Documents: clinical ones only for clinical staff; opening is logged.
     let f = StoredFile {
         id: clinicflow_domain::new_id(),
+        disk: "local".into(),
         node: db.device_id().to_owned(),
         path: "t/x.pdf".into(),
         original_name: "x.pdf".into(),

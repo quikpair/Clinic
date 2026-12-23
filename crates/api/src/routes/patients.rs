@@ -3,6 +3,7 @@
 //! opened through short-lived private links; every opening is logged.
 
 use crate::error::ApiResult;
+use crate::storage::LOCAL;
 use crate::{ApiError, AppState, Auth};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -25,6 +26,7 @@ const LINK_SECONDS: i64 = 300;
 #[derive(Clone, Debug)]
 pub struct FileLink {
     pub tenant: String,
+    pub disk: String,
     pub path: String,
     pub mime: String,
     pub name: String,
@@ -247,16 +249,14 @@ async fn upload(
     }
     let doc_id = clinicflow_domain::new_id();
     let rel = format!("{}/{}.{ext}", a.tenant.slug, doc_id);
-    let full = s.files_dir.join(&rel);
-    if let Some(dir) = full.parent() {
-        tokio::fs::create_dir_all(dir).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", "Could not save the file"))?;
-    }
-    tokio::fs::write(&full, &body).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", "Could not save the file"))?;
+    let place =
+        s.put_file(&a.tenant, &rel, &body, &mime).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", "Could not save the file"))?;
     let name = u.name.trim();
     let f = StoredFile {
         id: doc_id,
+        disk: place.disk.clone(),
         node: a.db.device_id().to_owned(),
-        path: rel,
+        path: rel.clone(),
         original_name: if name.is_empty() { format!("document.{ext}") } else { name.chars().take(200).collect() },
         mime: mime.clone(),
         size: body.len() as i64,
@@ -265,7 +265,7 @@ async fn upload(
     match rec::add_document(&a.db, &id, &info, &f, a.user.clinic_id.as_deref(), Some(&a.user.id)).await {
         Ok(d) => ok(d),
         Err(e) => {
-            let _ = tokio::fs::remove_file(&full).await;
+            s.drop_file(&place.disk, &rel, body.len() as i64).await;
             Err(e.into())
         }
     }
@@ -275,7 +275,12 @@ async fn upload(
 async fn link(State(s): State<AppState>, a: Auth, Path((id, did)): Path<(String, String)>) -> ApiResult<Json<Value>> {
     a.require(Permission::PatientsView)?;
     let (d, path) = rec::open_document(&a.db, &id, &did, a.can(Permission::ClinicalDocuments), Some(&a.user.id)).await?;
-    if d.node != a.db.device_id() || !s.files_dir.join(&path).exists() {
+    let here = if d.disk == LOCAL {
+        d.node == a.db.device_id() && s.files_dir.join(&path).exists()
+    } else {
+        clinicflow_store::storage::get(s.tenants.control(), &d.disk).await.is_ok()
+    };
+    if !here {
         return Err(ApiError::new(StatusCode::CONFLICT, "elsewhere", "This file was uploaded on another computer and is not copied here yet"));
     }
     let token = hex::encode(rand::random::<[u8; 24]>());
@@ -284,7 +289,14 @@ async fn link(State(s): State<AppState>, a: Auth, Path((id, did)): Path<(String,
     links.retain(|_, l| l.expires_at > now);
     links.insert(
         token.clone(),
-        FileLink { tenant: a.tenant.slug.clone(), path, mime: d.mime.clone(), name: d.title.clone(), expires_at: now + LINK_SECONDS * 1000 },
+        FileLink {
+            tenant: a.tenant.slug.clone(),
+            disk: d.disk.clone(),
+            path,
+            mime: d.mime.clone(),
+            name: d.title.clone(),
+            expires_at: now + LINK_SECONDS * 1000,
+        },
     );
     ok(json!({"url": format!("/api/files/{token}"), "expires_in": LINK_SECONDS}))
 }
@@ -298,8 +310,8 @@ async fn open_file(State(s): State<AppState>, Path(token): Path<String>) -> Resp
     if !l.path.starts_with(&format!("{}/", l.tenant)) || l.path.contains("..") {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match tokio::fs::read(s.files_dir.join(&l.path)).await {
-        Ok(bytes) => {
+    match s.get_file(&l.disk, &l.path).await {
+        Some(bytes) => {
             let safe: String = l.name.chars().filter(|c| c.is_alphanumeric() || " -_.".contains(*c)).collect();
             (
                 [
@@ -311,7 +323,7 @@ async fn open_file(State(s): State<AppState>, Path(token): Path<String>) -> Resp
             )
                 .into_response()
         }
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
+        None => (StatusCode::BAD_GATEWAY, "The file cannot be reached right now. Please try again in a few minutes.").into_response(),
     }
 }
 

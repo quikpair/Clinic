@@ -5,6 +5,7 @@ mod app;
 mod model;
 mod pages;
 mod platform;
+mod platform_storage;
 mod portal;
 mod public_booking;
 mod screens;

@@ -3,6 +3,7 @@
 mod auth;
 mod error;
 pub mod routes;
+pub mod storage;
 pub mod sync;
 
 pub use auth::Auth;

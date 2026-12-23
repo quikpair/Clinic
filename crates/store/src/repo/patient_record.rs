@@ -838,10 +838,12 @@ pub fn is_clinical(category: &str) -> bool {
     CATEGORIES.iter().any(|(c, _, clinical)| *c == category && *clinical)
 }
 
-/// A file already written to disk by the caller.
+/// A file already saved by the caller.
 #[derive(Debug, Clone)]
 pub struct StoredFile {
     pub id: String,
+    /// `local` (on `node`) or a storage account's id.
+    pub disk: String,
     pub node: String,
     pub path: String,
     pub original_name: String,
@@ -870,6 +872,8 @@ pub struct PatientDocument {
     pub size: i64,
     pub classification: String,
     pub node: String,
+    #[serde(skip)]
+    pub disk: String,
     pub uploaded_by_name: Option<String>,
 }
 
@@ -897,10 +901,11 @@ pub async fn add_document(db: &Db, pid: &str, info: &DocumentInfo, f: &StoredFil
     let (hlc, dev) = stamp(&tx);
     sqlx::query(&tx.sql(
         "INSERT INTO documents (id, clinic_id, disk, node, path, original_name, mime, size, checksum, classification, uploaded_by, created_at, version, updated_at, updated_by_device) \
-         VALUES (?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
     ))
     .bind(&f.id)
     .bind(clinic_id)
+    .bind(&f.disk)
     .bind(&f.node)
     .bind(&f.path)
     .bind(&f.original_name)
@@ -937,7 +942,7 @@ pub async fn add_document(db: &Db, pid: &str, info: &DocumentInfo, f: &StoredFil
     documents(db, pid, true).await?.into_iter().find(|d| d.id == id).ok_or(StoreError::NotFound)
 }
 
-const DOC_SELECT: &str = "SELECT pd.id, pd.document_id, pd.category, pd.title, pd.document_date, pd.created_at, d.mime, d.size, d.classification, d.node, u.name AS uploaded_by_name \
+const DOC_SELECT: &str = "SELECT pd.id, pd.document_id, pd.category, pd.title, pd.document_date, pd.created_at, d.mime, d.size, d.classification, d.node, d.disk, u.name AS uploaded_by_name \
     FROM patient_documents pd JOIN documents d ON d.id = pd.document_id LEFT JOIN users u ON u.id = d.uploaded_by";
 
 /// The patient's documents; clinical ones only for clinical staff.

@@ -9,6 +9,7 @@ pub mod outbox;
 pub mod platform;
 pub mod repo;
 mod seal;
+pub mod storage;
 pub mod sync;
 pub mod tenants;
 pub mod testing;

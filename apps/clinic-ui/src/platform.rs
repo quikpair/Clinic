@@ -100,6 +100,7 @@ enum View {
     Companies,
     New,
     Company(String),
+    Storage,
     Activity,
 }
 
@@ -139,6 +140,10 @@ fn action_text(a: &str) -> &'static str {
         "company.move.done" => "Moved to its own database",
         "company.move.failed" => "Move failed",
         "company.remove_old_copy" => "Removed the old copy",
+        "storage.save" => "Saved a storage account",
+        "storage.on" => "Switched a storage account on",
+        "storage.off" => "Switched a storage account off",
+        "storage.remove" => "Removed a storage account",
         _ => "Changed",
     }
 }
@@ -234,8 +239,12 @@ fn Shell(me: Me) -> impl IntoView {
             pf.me.set(None);
         })
     };
-    let tabs: [(View, &'static str, &'static str); 3] =
-        [(View::Overview, "Overview", "overview"), (View::Companies, "Companies", "companies"), (View::Activity, "Activity", "activity")];
+    let tabs: [(View, &'static str, &'static str); 4] = [
+        (View::Overview, "Overview", "overview"),
+        (View::Companies, "Companies", "companies"),
+        (View::Storage, "File storage", "stock"),
+        (View::Activity, "Activity", "activity"),
+    ];
     let nav = move || {
         tabs.iter()
             .cloned()
@@ -262,6 +271,7 @@ fn Shell(me: Me) -> impl IntoView {
         View::Companies => "Companies",
         View::New => "New company",
         View::Company(_) => "Company",
+        View::Storage => "File storage",
         View::Activity => "Activity",
     };
     let who = format!("{} ({})", me.admin.name, me.admin.email);
@@ -291,6 +301,7 @@ fn Shell(me: Me) -> impl IntoView {
                     View::Companies => view! { <Companies/> }.into_any(),
                     View::New => view! { <NewCompany places=places/> }.into_any(),
                     View::Company(id) => view! { <CompanyPage id=id places=places/> }.into_any(),
+                    View::Storage => view! { <crate::platform_storage::StoragePage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Activity => view! { <Activity/> }.into_any(),
                 }}
             </main>
