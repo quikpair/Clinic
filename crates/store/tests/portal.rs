@@ -1,0 +1,93 @@
+//! Port step 8c: the patient portal — only a portal code signs in, only the people registered with that number are
+//! seen (not those it is a contact for, nor anyone after the number changes), only given reports open and opening
+//! one is logged, cancelling up to an hour before, signing out. SQLite, or Postgres with CF_TEST_POSTGRES.
+
+use clinicflow_store::repo::{bookings, demo, lab, patient_record, portal};
+use clinicflow_store::{Db, StoreError};
+
+const PHONE: &str = "+919811100001";
+
+async fn seeded() -> (Db, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("cf-portal-{}", clinicflow_domain::new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let url = clinicflow_store::testing::database_url(&dir, "t").await.unwrap();
+    let db = Db::connect(&url, "test").await.unwrap();
+    db.migrate_tenant().await.unwrap();
+    demo::seed(&db).await.unwrap();
+    (db, dir)
+}
+
+#[tokio::test]
+async fn patients_see_only_their_own() {
+    let (db, dir) = seeded().await;
+    // Two patients of the demo; the first has a lab report given, and another order still in the lab.
+    let me: String = sqlx::query_scalar("SELECT id FROM patients ORDER BY mrn LIMIT 1").fetch_one(db.pool()).await.unwrap();
+    let main: String = sqlx::query_scalar("SELECT id FROM clinics LIMIT 1").fetch_one(db.pool()).await.unwrap();
+    let fbs = lab::catalog(&db).await.unwrap().into_iter().find(|t| t.code == "FBS").unwrap().id;
+    let new = |test: &str| -> lab::NewOrder { serde_json::from_value(serde_json::json!({"patient_id": me, "tests": [test], "packages": []})).unwrap() };
+    let mut tx = db.begin().await.unwrap();
+    lab::register(&mut tx, &new(&fbs), "u1", &main, true, 0).await.unwrap();
+    tx.commit().await.unwrap();
+    let order = lab::of_patient(&db, &me, 1).await.unwrap().remove(0).order_id;
+    lab::collect(&db, &order, Some("u1")).await.unwrap();
+    let row = lab::order(&db, &order).await.unwrap().rows.remove(0);
+    let value = lab::ResultIn { item_id: row.item_id, test_id: row.test_id, value: "168".into(), comment: None };
+    lab::save_results(&db, &order, &[value], Some("u1")).await.unwrap();
+    lab::verify(&db, &order, "u2").await.unwrap();
+    lab::release(&db, &order, None, Some("u2")).await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    lab::register(&mut tx, &new(&fbs), "u1", &main, true, 0).await.unwrap();
+    tx.commit().await.unwrap();
+    let other: String = sqlx::query_scalar(&db.sql("SELECT id FROM patients WHERE id <> ? ORDER BY mrn LIMIT 1")).bind(&me).fetch_one(db.pool()).await.unwrap();
+    sqlx::query(&db.sql("UPDATE patients SET phone_e164 = ? WHERE id = ?")).bind(PHONE).bind(&me).execute(db.pool()).await.unwrap();
+    // This phone is also the other patient's contact person.
+    let c: patient_record::NewContact = serde_json::from_value(serde_json::json!({"type": "phone", "value": PHONE, "label": "Son"})).unwrap();
+    patient_record::add_contact(&db, &other, &c, None).await.unwrap();
+
+    // A booking or kiosk code does not sign in here.
+    bookings::otp_send(&db, PHONE, "111111").await.unwrap();
+    assert!(portal::sign_in(&db, PHONE, "111111", "pat_x").await.is_err());
+    portal::code_send(&db, "98111 00001", "222222").await.unwrap();
+    assert!(portal::sign_in(&db, PHONE, "333333", "pat_x").await.is_err());
+    assert_eq!(portal::sign_in(&db, PHONE, "222222", "pat_a").await.unwrap(), PHONE);
+    assert!(portal::sign_in(&db, PHONE, "222222", "pat_b").await.is_err(), "a code works once");
+    assert_eq!(portal::phone_of(&db, "pat_a").await.unwrap(), PHONE);
+    assert!(portal::phone_of(&db, "pat_x").await.is_err());
+    let stored: String = sqlx::query_scalar("SELECT token_hash FROM portal_sessions").fetch_one(db.pool()).await.unwrap();
+    assert_ne!(stored, "pat_a");
+
+    let people = portal::people(&db, PHONE).await.unwrap();
+    assert_eq!(people.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [me.as_str()], "not the person this phone is a contact for");
+    assert!(matches!(portal::overview(&db, PHONE, &other).await, Err(StoreError::NotFound)));
+
+    let o = portal::overview(&db, PHONE, &me).await.unwrap();
+    assert!(o.reports.iter().any(|r| r.kind == "lab" && r.id == order));
+    let r = portal::report(&db, PHONE, &me, "lab", &order).await.unwrap();
+    assert!(!r.rows.is_empty());
+    let log = patient_record::access_log(&db, &me).await.unwrap();
+    assert!(log.iter().any(|a| a.action == "portal"));
+    // Someone else's report, or one asked for under the wrong person.
+    assert!(portal::report(&db, PHONE, &other, "lab", &order).await.is_err());
+    assert!(portal::report(&db, PHONE, &me, "bill", &order).await.is_err());
+    // Work still in the lab is not listed.
+    let waiting = lab::of_patient(&db, &me, 50).await.unwrap().into_iter().filter(|l| l.report_id.is_none()).map(|l| l.order_id).collect::<Vec<_>>();
+    assert_eq!(waiting.len(), 1);
+    assert!(!o.reports.iter().any(|r| waiting.contains(&r.id)));
+
+    // The desk changes the number: the session no longer opens the records.
+    sqlx::query(&db.sql("UPDATE patients SET phone_e164 = ? WHERE id = ?")).bind("+919811100009").bind(&me).execute(db.pool()).await.unwrap();
+    assert!(portal::overview(&db, PHONE, &me).await.is_err());
+
+    // Cancelling: someone else's booking is not found.
+    let theirs: Option<String> =
+        sqlx::query_scalar("SELECT id FROM appointments WHERE status IN ('booked', 'confirmed') LIMIT 1").fetch_optional(db.pool()).await.unwrap();
+    if let Some(id) = theirs {
+        assert!(portal::cancel(&db, PHONE, &id).await.is_err());
+    }
+
+    portal::code_send(&db, PHONE, "444444").await.unwrap();
+    portal::sign_in(&db, PHONE, "444444", "pat_c").await.unwrap();
+    portal::sign_out(&db, "pat_c", true).await.unwrap();
+    assert!(portal::phone_of(&db, "pat_a").await.is_err(), "signed out everywhere");
+    let _ = std::fs::remove_dir_all(dir);
+}

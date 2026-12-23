@@ -1,0 +1,303 @@
+//! Patient portal (today's spec §106; mock-up patient-portal.html, port step 8c): sign in with a phone code, then see
+//! the records of the people registered with that number. The phone is checked again on every request, so a number
+//! changed at the desk loses access at once. Only given reports are shown, and opening one is written to "Who opened".
+
+use super::bookings::{self, Appointment};
+use super::{lab, patient_record, patients, queue, radiology, reminders};
+use crate::{Db, Result, StoreError, now_ms, today};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+
+/// A session lasts this long after it was last used.
+const SESSION_MS: i64 = 60 * 86_400_000;
+
+/// Portal codes are their own kind: a code from online booking or a kiosk never opens records.
+fn portal_code(code: &str) -> String {
+    format!("portal:{}", code.trim())
+}
+
+pub async fn code_send(db: &Db, phone: &str, code: &str) -> Result<()> {
+    bookings::otp_send(db, phone, &portal_code(code)).await
+}
+
+fn hash(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+/// Check the code and open a session for `token` (made by the caller).
+pub async fn sign_in(db: &Db, phone: &str, code: &str, token: &str) -> Result<String> {
+    let phone = bookings::otp_verify(db, phone, &portal_code(code)).await?;
+    let now = now_ms();
+    sqlx::query(&db.sql("DELETE FROM portal_sessions WHERE expires_at < ?")).bind(now).execute(db.pool()).await?;
+    sqlx::query(&db.sql("INSERT INTO portal_sessions (id, token_hash, phone, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"))
+        .bind(clinicflow_domain::new_id())
+        .bind(hash(token))
+        .bind(&phone)
+        .bind(now)
+        .bind(now + SESSION_MS)
+        .execute(db.pool())
+        .await?;
+    Ok(phone)
+}
+
+/// The phone a session belongs to; using it keeps it open.
+pub async fn phone_of(db: &Db, token: &str) -> Result<String> {
+    let now = now_ms();
+    let q = db.sql("UPDATE portal_sessions SET expires_at = ? WHERE token_hash = ? AND expires_at > ? RETURNING phone");
+    let phone: Option<String> = sqlx::query_scalar(&q).bind(now + SESSION_MS).bind(hash(token)).bind(now).fetch_optional(db.pool()).await?;
+    phone.ok_or(StoreError::NotFound)
+}
+
+/// Sign out this device, or every device signed in with the same number.
+pub async fn sign_out(db: &Db, token: &str, everywhere: bool) -> Result<()> {
+    let sql = if everywhere {
+        "DELETE FROM portal_sessions WHERE phone IN (SELECT phone FROM portal_sessions WHERE token_hash = ?)"
+    } else {
+        "DELETE FROM portal_sessions WHERE token_hash = ?"
+    };
+    sqlx::query(&db.sql(sql)).bind(hash(token)).execute(db.pool()).await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    pub mrn: String,
+}
+
+/// The people registered with this number. A number that is only someone's contact person does not open their records.
+pub async fn people(db: &Db, phone: &str) -> Result<Vec<Person>> {
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as(&db.sql("SELECT id, full_name, mrn FROM patients WHERE phone_e164 = ? AND status = 'active' AND deleted_at IS NULL ORDER BY mrn"))
+            .bind(patients::normalize_phone(phone))
+            .fetch_all(db.pool())
+            .await?;
+    Ok(rows.into_iter().map(|(id, name, mrn)| Person { id, name: patients::shown_name(&name), mrn }).collect())
+}
+
+/// This patient, if the phone may see them.
+async fn allowed(db: &Db, phone: &str, patient_id: &str) -> Result<()> {
+    if people(db, phone).await?.iter().any(|p| p.id == patient_id) { Ok(()) } else { Err(StoreError::NotFound) }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Upcoming {
+    pub id: String,
+    pub starts_at: String,
+    pub token: Option<String>,
+    pub doctor_name: String,
+    pub clinic_name: String,
+    pub can_cancel: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TokenToday {
+    pub token: String,
+    pub doctor_name: String,
+    pub room: Option<String>,
+    pub called: bool,
+    pub ahead: i64,
+    pub wait_minutes: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Medicine {
+    pub name: String,
+    pub frequency: Option<String>,
+    pub timing: Option<String>,
+    pub days: Option<i64>,
+    pub instructions: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Visit {
+    pub id: String,
+    pub day: String,
+    pub doctor: Option<String>,
+    pub clinic: Option<String>,
+    pub medicines: Vec<Medicine>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportRow {
+    /// lab | scan
+    pub kind: &'static str,
+    /// The lab order or the scan.
+    pub id: String,
+    pub day: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Overview {
+    pub upcoming: Vec<Upcoming>,
+    pub tokens: Vec<TokenToday>,
+    pub visits: Vec<Visit>,
+    pub reports: Vec<ReportRow>,
+    pub bills: Vec<patient_record::Bill>,
+    pub due: i64,
+}
+
+/// Bookings can be cancelled from the portal up to an hour before.
+fn can_cancel(a: &Appointment) -> bool {
+    a.starts_at > reminders::local(now_ms() + 3_600_000)
+}
+
+pub async fn overview(db: &Db, phone: &str, patient_id: &str) -> Result<Overview> {
+    allowed(db, phone, patient_id).await?;
+    let upcoming = bookings::upcoming_of(db, patient_id)
+        .await?
+        .into_iter()
+        .map(|a| Upcoming {
+            can_cancel: can_cancel(&a),
+            id: a.id,
+            starts_at: a.starts_at,
+            token: a.token,
+            doctor_name: a.doctor_name,
+            clinic_name: a.clinic_name,
+        })
+        .collect();
+    let today_tokens: Vec<(String, String, String)> = sqlx::query_as(&db.sql(
+        "SELECT e.id, t.status, t.token_no FROM queue_tokens t JOIN encounters e ON e.id = t.encounter_id WHERE e.patient_id = ? AND e.visit_date = ? \
+         AND t.status IN ('waiting', 'called', 'acknowledged') AND t.deleted_at IS NULL AND e.deleted_at IS NULL",
+    ))
+    .bind(patient_id)
+    .bind(today())
+    .fetch_all(db.pool())
+    .await?;
+    let mut tokens = vec![];
+    for (encounter, status, token) in today_tokens {
+        let p = queue::place_of(db, &encounter).await?;
+        tokens.push(TokenToday { token, doctor_name: p.doctor_name, room: p.room, called: status != "waiting", ahead: p.ahead, wait_minutes: p.wait_minutes });
+    }
+    type Item = (String, String, Option<String>, Option<String>, Option<String>, Option<i64>, Option<String>);
+    let items: Vec<Item> = sqlx::query_as(&db.sql(
+        "SELECT r.encounter_id, i.medicine_name, i.strength, i.frequency, i.timing, i.duration_days, i.instructions FROM prescription_items i \
+         JOIN prescriptions r ON r.id = i.prescription_id WHERE r.patient_id = ? AND r.issued_at IS NOT NULL AND r.status <> 'cancelled' \
+         AND r.deleted_at IS NULL AND i.deleted_at IS NULL ORDER BY i.sort",
+    ))
+    .bind(patient_id)
+    .fetch_all(db.pool())
+    .await?;
+    let mut medicines: HashMap<String, Vec<Medicine>> = HashMap::new();
+    for (encounter, name, strength, frequency, timing, days, instructions) in items {
+        let name = match strength.filter(|s| !s.is_empty() && !name.contains(s.as_str())) {
+            Some(s) => format!("{name} {s}"),
+            None => name,
+        };
+        medicines.entry(encounter).or_default().push(Medicine { name, frequency, timing, days, instructions });
+    }
+    let visits = patient_record::visits(db, patient_id)
+        .await?
+        .into_iter()
+        .filter(|v| v.status != "cancelled")
+        .map(|v| Visit { medicines: medicines.remove(&v.id).unwrap_or_default(), id: v.id, day: v.visit_date, doctor: v.doctor, clinic: v.clinic })
+        .collect();
+    let mut reports: Vec<ReportRow> = lab::of_patient(db, patient_id, 100)
+        .await?
+        .into_iter()
+        .filter(|l| l.report_id.is_some())
+        .map(|l| ReportRow { kind: "lab", id: l.order_id, day: l.day, title: l.tests })
+        .collect();
+    reports.extend(radiology::of_patient(db, patient_id, 100).await?.into_iter().filter(|s| s.impression.is_some()).map(|s| ReportRow {
+        kind: "scan",
+        id: s.exam_id,
+        day: s.day,
+        title: s.scan,
+    }));
+    reports.sort_by(|a, b| b.day.cmp(&a.day));
+    let bills: Vec<_> = patient_record::bills(db, patient_id).await?.into_iter().filter(|b| b.status != "void").collect();
+    let due = bills.iter().map(|b| b.balance.max(0)).sum();
+    Ok(Overview { upcoming, tokens, visits, reports, bills, due })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ResultRow {
+    pub name: String,
+    pub value: String,
+    pub range: String,
+    /// "High", "Low"… empty when normal.
+    pub flag: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Opened {
+    pub title: String,
+    pub patient: String,
+    pub mrn: String,
+    pub doctor: Option<String>,
+    pub given_at: i64,
+    pub corrected: bool,
+    pub rows: Vec<ResultRow>,
+    /// Scans: findings, impression and advice; lab: the conclusion.
+    pub texts: Vec<(String, String)>,
+}
+
+fn text(v: &Value) -> Option<String> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+}
+
+/// Open the newest given report of a lab order or a scan.
+pub async fn report(db: &Db, phone: &str, patient_id: &str, kind: &str, id: &str) -> Result<Opened> {
+    allowed(db, phone, patient_id).await?;
+    let sql = match kind {
+        "lab" => {
+            "SELECT r.snapshot, r.status, r.released_at FROM lab_reports r JOIN lab_orders o ON o.id = r.lab_order_id WHERE o.id = ? AND o.patient_id = ? \
+             AND r.status IN ('final', 'amended') AND r.deleted_at IS NULL ORDER BY r.report_version DESC LIMIT 1"
+        }
+        "scan" => {
+            "SELECT r.snapshot, r.status, r.signed_at FROM scan_reports r JOIN scan_exams e ON e.id = r.scan_exam_id JOIN scan_orders o ON o.id = e.scan_order_id \
+             WHERE e.id = ? AND o.patient_id = ? AND r.status IN ('final', 'amended') AND r.deleted_at IS NULL ORDER BY r.report_version DESC LIMIT 1"
+        }
+        _ => return Err(StoreError::NotFound),
+    };
+    let row: Option<(Option<String>, String, Option<i64>)> = sqlx::query_as(&db.sql(sql)).bind(id).bind(patient_id).fetch_optional(db.pool()).await?;
+    let (snapshot, status, at) = row.ok_or(StoreError::NotFound)?;
+    let v: Value = serde_json::from_str(&snapshot.unwrap_or_default()).unwrap_or_else(|_| json!({}));
+    let mut texts = vec![];
+    for (key, label) in [("findings", "Findings"), ("impression", "Impression"), ("conclusion", "Conclusion"), ("advice", "Advice")] {
+        if let Some(t) = text(&v[key]) {
+            texts.push((label.to_owned(), t));
+        }
+    }
+    let rows = v["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let value = text(&r["value"])?;
+            Some(ResultRow {
+                name: text(&r["name"]).unwrap_or_default(),
+                value: format!("{value} {}", text(&r["unit"]).unwrap_or_default()).trim().to_owned(),
+                range: text(&r["range"]).unwrap_or_default(),
+                flag: text(&r["flag"]).and(text(&r["flag_label"])).unwrap_or_default(),
+            })
+        })
+        .collect();
+    let title = text(&v["scan"]).unwrap_or_else(|| "Lab report".into());
+    patient_record::log_access(db, patient_id, None, "portal", Some(&format!("{title} opened by the patient on the portal"))).await?;
+    Ok(Opened {
+        title,
+        patient: text(&v["patient"]).unwrap_or_default(),
+        mrn: text(&v["mrn"]).unwrap_or_default(),
+        doctor: text(&v["doctor"]),
+        given_at: at.unwrap_or(0),
+        corrected: status == "amended",
+        rows,
+        texts,
+    })
+}
+
+/// The patient cancels a booking, up to an hour before.
+pub async fn cancel(db: &Db, phone: &str, id: &str) -> Result<()> {
+    let a = bookings::get(db, id).await?;
+    allowed(db, phone, &a.patient_id).await?;
+    if !can_cancel(&a) {
+        return Err(StoreError::Conflict("It is too late to cancel here. Please call the clinic.".into()));
+    }
+    bookings::cancel(db, id, "Patient cancelled on the portal", None).await?;
+    Ok(())
+}

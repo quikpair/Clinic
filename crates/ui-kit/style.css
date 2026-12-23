@@ -659,5 +659,12 @@ tr.muted td{color:var(--muted)}
 /* Port step 8a: patient messages */
 .note-warn{color:var(--haldi-ink);background:var(--haldi-soft);border-radius:var(--r-s);padding:8px 10px;margin:0 0 12px}
 .switch-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0 16px}
+/* Port step 8c: patient portal */
+.portal-form{display:grid;gap:12px}.portal-form p,.portal .section p{margin:0}
+.portal-token{font-size:34px;line-height:1.1}
+.portal-meds{margin:0;padding-left:18px;display:grid;gap:6px}
+.portal-text{white-space:pre-wrap}.portal a.btn{text-decoration:none}
+.portal h3{margin:0 0 4px}
+@media print{.portal .chips,.portal footer{display:none!important}}
 
 

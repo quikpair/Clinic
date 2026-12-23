@@ -29,6 +29,11 @@ pub fn booking_link() -> String {
     format!("{origin}/book/{}", tenant_slug().unwrap_or_default())
 }
 
+/// The company's patient portal.
+pub fn portal_link() -> String {
+    booking_link().replacen("/book/", "/p/", 1)
+}
+
 /// ClinicFlow online, for the phone app (another address: set CLINICFLOW_CLOUD_URL when building it).
 const CLOUD: &str = match option_env!("CLINICFLOW_CLOUD_URL") {
     Some(url) => url,

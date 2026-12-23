@@ -21,6 +21,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("laboratory", "Laboratory"),
     ("radiology", "Radiology"),
     ("whatsapp", "WhatsApp"),
+    ("patient_portal", "Patient portal"),
     ("hrm", "HRM"),
     ("expenses", "Expenses"),
 ];

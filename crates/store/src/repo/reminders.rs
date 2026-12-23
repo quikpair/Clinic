@@ -11,7 +11,7 @@ const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// Clinic time (IST) as `YYYY-MM-DDTHH:MM`, the form bookings are stored in.
-fn local(ms: i64) -> String {
+pub(crate) fn local(ms: i64) -> String {
     let minute = (ms + 19_800_000).div_euclid(MINUTE).rem_euclid(24 * 60);
     format!("{}T{:02}:{:02}", day_of(ms), minute / 60, minute % 60)
 }

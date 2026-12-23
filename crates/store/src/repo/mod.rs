@@ -19,6 +19,7 @@ pub mod patient_record;
 pub mod patients;
 pub mod payouts;
 pub mod pharmacy;
+pub mod portal;
 pub mod purchasing;
 pub mod queue;
 pub mod radiology;

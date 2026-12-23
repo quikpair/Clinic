@@ -640,6 +640,26 @@ impl WhatsApp {
         Ok(())
     }
 
+    /// Is there a real WhatsApp number to send sign-in codes from?
+    pub async fn can_send_codes(&self, db: &Db) -> Result<bool> {
+        Ok(self.cfg.driver == crate::Driver::Meta && wa::active_number_count(db).await? > 0)
+    }
+
+    /// Send a sign-in code now, as Meta's authentication template (the code in the text and on the copy button).
+    /// Straight to Meta, not through the outbox, so the code is never stored.
+    pub async fn send_code(&self, db: &Db, phone: &str, code: &str) -> Result<()> {
+        let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1) else {
+            return Err(WaError::Conflict("WhatsApp is not connected".into()));
+        };
+        let param = json!([{"type": "text", "text": code}]);
+        let body = json!({"type": "template", "template": {"name": "cf_login_code", "language": {"code": "en"}, "components": [
+            {"type": "body", "parameters": param}, {"type": "button", "sub_type": "url", "index": "0", "parameters": param},
+        ]}});
+        let token = self.token(db, &number).await?;
+        self.graph.send(&token, &number.phone_number_id, phone.trim_start_matches('+'), &body).await?;
+        Ok(())
+    }
+
     /// Coexistence: ask Meta once for the phone's contacts or chat history, within 24 hours of connecting.
     async fn job_sync(&self, db: &Db, p: &Value) -> Result<()> {
         let (Some(nid), Some(kind)) = (p["number_id"].as_str(), p["sync_type"].as_str()) else { return Err(WaError::Invalid("bad sync job".into())) };

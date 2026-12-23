@@ -1,0 +1,463 @@
+//! Patient portal at `/p/<company>` (mock-up docs/mockups/patient-portal.html, port step 8c): sign in with a phone
+//! code, then bookings, today's token, visits with medicines, given reports and bills for everyone on that number.
+//! The sign-in stays on this phone (like today's portal) until Sign out.
+
+use crate::api::{self, Data, q};
+use crate::pages::bookings::{day_text, time_text};
+use clinicflow_ui_kit::{Badge, CSS, Chips, Empty, ErrorNote, Logo, rs};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, Deserialize)]
+struct Info {
+    name: String,
+    booking: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Person {
+    id: String,
+    name: String,
+    mrn: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct People {
+    #[serde(default)]
+    token: Option<String>,
+    people: Vec<Person>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Upcoming {
+    id: String,
+    starts_at: String,
+    token: Option<String>,
+    doctor_name: String,
+    clinic_name: String,
+    can_cancel: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct TokenToday {
+    token: String,
+    doctor_name: String,
+    room: Option<String>,
+    called: bool,
+    ahead: i64,
+    wait_minutes: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Medicine {
+    name: String,
+    frequency: Option<String>,
+    timing: Option<String>,
+    days: Option<i64>,
+    instructions: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Visit {
+    day: String,
+    doctor: Option<String>,
+    clinic: Option<String>,
+    medicines: Vec<Medicine>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct ReportRow {
+    kind: String,
+    id: String,
+    day: String,
+    title: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Bill {
+    invoice_no: Option<String>,
+    visit_date: String,
+    total: i64,
+    balance: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Overview {
+    upcoming: Vec<Upcoming>,
+    tokens: Vec<TokenToday>,
+    visits: Vec<Visit>,
+    reports: Vec<ReportRow>,
+    bills: Vec<Bill>,
+    due: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct ResultRow {
+    name: String,
+    value: String,
+    range: String,
+    flag: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Opened {
+    title: String,
+    patient: String,
+    mrn: String,
+    doctor: Option<String>,
+    corrected: bool,
+    rows: Vec<ResultRow>,
+    texts: Vec<(String, String)>,
+}
+
+fn slug() -> String {
+    let path = web_sys::window().and_then(|w| w.location().pathname().ok()).unwrap_or_default();
+    path.trim_start_matches("/p/").trim_matches('/').to_owned()
+}
+
+fn store() -> Option<web_sys::Storage> {
+    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+}
+
+fn slot() -> String {
+    format!("clinicflow.portal.{}", slug())
+}
+
+fn keep(token: Option<&str>) {
+    api::set_token(token.map(String::from));
+    if let Some(s) = store() {
+        let _ = match token {
+            Some(t) => s.set_item(&slot(), t),
+            None => s.remove_item(&slot()),
+        };
+    }
+}
+
+fn path(rest: &str) -> String {
+    format!("/portal/{}{rest}", q(&slug()))
+}
+
+/// "1-0-1, after food, 5 days".
+fn how(m: &Medicine) -> String {
+    let days = m.days.map(|d| if d == 1 { "1 day".into() } else { format!("{d} days") });
+    [m.frequency.clone(), m.timing.clone(), days, m.instructions.clone()].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
+#[component]
+pub fn Portal() -> impl IntoView {
+    let info = RwSignal::new(None::<Info>);
+    let error = RwSignal::new(None::<String>);
+    let people = RwSignal::new(None::<Vec<Person>>);
+    let ready = RwSignal::new(false);
+    spawn_local(async move {
+        match api::get::<Data<Info>>(&path("")).await {
+            Ok(i) => info.set(Some(i.data)),
+            Err(e) => {
+                error.set(Some(e));
+                return;
+            }
+        }
+        if let Some(t) = store().and_then(|s| s.get_item(&slot()).ok().flatten()) {
+            api::set_token(Some(t));
+            match api::get::<Data<People>>(&path("/me")).await {
+                Ok(p) => people.set(Some(p.data.people)),
+                Err(e) if e == api::SIGNED_OUT => keep(None),
+                Err(e) => error.set(Some(e)),
+            }
+        }
+        ready.set(true);
+    });
+    let sign_out = move |everywhere: bool| {
+        spawn_local(async move {
+            match api::post::<Value>(&path("/sign-out"), json!({"everywhere": everywhere})).await {
+                Err(e) if e != api::SIGNED_OUT => error.set(Some(e)),
+                _ => {
+                    keep(None);
+                    error.set(None);
+                    people.set(None);
+                }
+            }
+        });
+    };
+    view! {
+        <style>{CSS}</style>
+        <main class="public portal">
+            <header class="public-head"><Logo/><h1>{move || info.get().map(|i| i.name).unwrap_or_else(|| "Patient portal".into())}</h1></header>
+            <ErrorNote error=error/>
+            {move || match (ready.get(), people.get()) {
+                (false, _) => ().into_any(),
+                (true, None) => view! { <SignIn on_in=Callback::new(move |p| people.set(Some(p)))/> }.into_any(),
+                (true, Some(p)) if p.is_empty() => view! {
+                    <section class="panel section">
+                        <h2>"No records on this number"</h2>
+                        <p class="muted">"Ask the clinic to check the mobile number they have for you."</p>
+                        <button class="btn" on:click=move |_| sign_out(false)>"Use another number"</button>
+                    </section>
+                }.into_any(),
+                (true, Some(p)) => view! {
+                    <Records people=p booking=info.with_untracked(|i| i.as_ref().is_some_and(|i| i.booking)) on_signed_out=Callback::new(move |_| { keep(None); people.set(None); })/>
+                    <footer class="row-end">
+                        <button class="btn small" on:click=move |_| sign_out(true)>"Sign out on all phones"</button>
+                        <button class="btn small" on:click=move |_| sign_out(false)>"Sign out"</button>
+                    </footer>
+                }.into_any(),
+            }}
+        </main>
+    }
+}
+
+#[component]
+fn SignIn(on_in: Callback<Vec<Person>>) -> impl IntoView {
+    let phone = RwSignal::new(String::new());
+    let code = RwSignal::new(String::new());
+    let sent = RwSignal::new(false);
+    let test_code = RwSignal::new(None::<String>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let send = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            let r = api::post::<Data<Value>>(&path("/code"), json!({"phone": phone.get_untracked()})).await;
+            busy.set(false);
+            match r {
+                Ok(v) => {
+                    test_code.set(v.data["test_code"].as_str().map(String::from));
+                    code.set(String::new());
+                    sent.set(true);
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+    let check = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            let r = api::post::<Data<People>>(&path("/sign-in"), json!({"phone": phone.get_untracked(), "code": code.get_untracked()})).await;
+            busy.set(false);
+            match r {
+                Ok(p) => {
+                    keep(p.data.token.as_deref());
+                    on_in.run(p.data.people);
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+    view! {
+        <section class="panel section">
+            <ErrorNote error=error/>
+            {move || if sent.get() { view! {
+                <form class="portal-form" on:submit=check>
+                    <h2>"Enter the code"</h2>
+                    <p class="muted">{format!("If {} is registered at the clinic, a 6-digit code is on its way by WhatsApp.", phone.get_untracked())}</p>
+                    {move || test_code.get().map(|c| view! { <p class="note warn">{format!("Demo clinic: the code is {c}")}</p> })}
+                    <input class="input otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Code" prop:value=move || code.get() on:input=move |ev| code.set(event_target_value(&ev))/>
+                    <div class="row-end">
+                        <button type="button" class="btn" on:click=move |_| sent.set(false)>"Back"</button>
+                        <button type="submit" class="btn primary" disabled=move || busy.get() || code.get().trim().len() != 6>"Sign in"</button>
+                    </div>
+                </form>
+            }.into_any() } else { view! {
+                <form class="portal-form" on:submit=send>
+                    <h2>"See your records"</h2>
+                    <div class="field">
+                        <label for="pp-phone">"Mobile number you gave the clinic"</label>
+                        <input id="pp-phone" class="input" inputmode="tel" autocomplete="tel" prop:value=move || phone.get() on:input=move |ev| phone.set(event_target_value(&ev))/>
+                    </div>
+                    <button type="submit" class="btn primary" disabled=move || busy.get() || phone.get().chars().filter(char::is_ascii_digit).count() < 10>"Send code"</button>
+                </form>
+            }.into_any() }}
+        </section>
+    }
+}
+
+#[component]
+fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> impl IntoView {
+    let who = RwSignal::new(people[0].id.clone());
+    let tab = RwSignal::new("home".to_string());
+    let data = RwSignal::new(None::<Overview>);
+    let opened = RwSignal::new(None::<Opened>);
+    let error = RwSignal::new(None::<String>);
+    let cancelling = RwSignal::new(None::<String>);
+    let failed = move |e: String| if e == api::SIGNED_OUT { on_signed_out.run(()) } else { error.set(Some(e)) };
+    let load = move || {
+        let id = who.get_untracked();
+        spawn_local(async move {
+            let r = api::get::<Data<Overview>>(&path(&format!("/people/{id}"))).await;
+            // Another person was picked meanwhile.
+            if who.try_get_untracked().as_ref() != Some(&id) {
+                return;
+            }
+            match r {
+                Ok(d) => data.set(Some(d.data)),
+                Err(e) => failed(e),
+            }
+        });
+    };
+    Effect::new(move |_| {
+        who.track();
+        data.set(None);
+        opened.set(None);
+        cancelling.set(None);
+        error.set(None);
+        load();
+    });
+    Effect::new(move |_| {
+        tab.track();
+        opened.set(None);
+    });
+    let open = move |kind: String, report: String| {
+        let id = who.get_untracked();
+        error.set(None);
+        spawn_local(async move {
+            let r = api::get::<Data<Opened>>(&path(&format!("/people/{id}/reports/{kind}/{report}"))).await;
+            if who.try_get_untracked().as_ref() != Some(&id) {
+                return;
+            }
+            match r {
+                Ok(d) => opened.set(Some(d.data)),
+                Err(e) => failed(e),
+            }
+        });
+    };
+    let cancel = move |id: String| {
+        spawn_local(async move {
+            match api::post::<Value>(&path(&format!("/bookings/{id}/cancel")), json!({})).await {
+                Ok(_) => {
+                    cancelling.set(None);
+                    load();
+                }
+                Err(e) => failed(e),
+            }
+        });
+    };
+    let names: Vec<(String, String)> = people.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+    let book_link = format!("/book/{}", slug());
+    view! {
+        {(names.len() > 1).then(|| view! { <Chips options=names.clone() selected=who label="Whose records"/> })}
+        {(names.len() == 1).then(|| view! { <p class="muted">{format!("{}, {}", people[0].name, people[0].mrn)}</p> })}
+        <Chips options=vec![("home".into(), "Home".into()), ("visits".into(), "Visits".into()), ("reports".into(), "Reports".into()), ("bills".into(), "Bills".into())] selected=tab label="Show"/>
+        <ErrorNote error=error/>
+        {move || {
+            if let Some(r) = opened.get() {
+                return view! { <Report r=r back=Callback::new(move |_| opened.set(None))/> }.into_any();
+            }
+            let Some(d) = data.get() else { return view! { <p class="muted">"Loading…"</p> }.into_any() };
+            match tab.get().as_str() {
+                "visits" => if d.visits.is_empty() { view! { <Empty title="No visits yet"/> }.into_any() } else {
+                    d.visits.into_iter().map(|v| view! {
+                        <section class="panel section">
+                            <div><strong>{day_text(&v.day)}" "{v.day.get(..4).unwrap_or("").to_owned()}</strong>
+                                <div class="sub">{[v.doctor, v.clinic].into_iter().flatten().collect::<Vec<_>>().join(", ")}</div></div>
+                            {(!v.medicines.is_empty()).then(|| view! {
+                                <ul class="portal-meds">{v.medicines.iter().map(|m| view! { <li><strong>{m.name.clone()}</strong><div class="sub">{how(m)}</div></li> }).collect_view()}</ul>
+                            })}
+                        </section>
+                    }).collect_view().into_any()
+                },
+                "reports" => if d.reports.is_empty() { view! { <Empty title="No reports yet" hint="Reports show here once the clinic gives them."/> }.into_any() } else {
+                    view! { <section class="panel"><div class="list">
+                        {d.reports.into_iter().map(|r| {
+                            let (kind, id) = (r.kind.clone(), r.id.clone());
+                            view! {
+                                <button class="li" on:click=move |_| open(kind.clone(), id.clone())>
+                                    <span class="grow"><strong>{r.title.clone()}</strong>
+                                        <div class="sub">{format!("{}, {} {}", if r.kind == "lab" { "Lab" } else { "Scan" }, day_text(&r.day), r.day.get(..4).unwrap_or(""))}</div></span>
+                                    <span class="sub">"Open"</span>
+                                </button>
+                            }
+                        }).collect_view()}
+                    </div></section> }.into_any()
+                },
+                "bills" => if d.bills.is_empty() { view! { <Empty title="No bills yet"/> }.into_any() } else {
+                    let due = d.due;
+                    view! {
+                        {(due > 0).then(|| view! { <p class="note-warn">{format!("{} to pay. You can pay at the clinic.", rs(due))}</p> })}
+                        <section class="panel"><div class="list">
+                            {d.bills.into_iter().map(|b| view! {
+                                <div class="li">
+                                    <span class="grow"><strong>{b.invoice_no.clone().unwrap_or_default()}</strong><div class="sub">{format!("{} {}", day_text(&b.visit_date), b.visit_date.get(..4).unwrap_or(""))}</div></span>
+                                    <span class="right"><b>{rs(b.total)}</b>{if b.balance > 0 { view! { <Badge tone="warn">{format!("{} due", rs(b.balance))}</Badge> }.into_any() } else { view! { <Badge tone="ok">"Settled"</Badge> }.into_any() }}</span>
+                                </div>
+                            }).collect_view()}
+                        </div></section>
+                    }.into_any()
+                },
+                _ => {
+                    let nothing = d.tokens.is_empty() && d.upcoming.is_empty();
+                    let link = book_link.clone();
+                    view! {
+                        {d.tokens.into_iter().map(|t| view! {
+                            <section class="panel section">
+                                <p class="muted">"Your token today"</p>
+                                <strong class="portal-token">{t.token.clone()}</strong>
+                                <p>{if t.called {
+                                    format!("It is your turn. Go to {}{}.", t.doctor_name, t.room.clone().map(|r| format!(", {r}")).unwrap_or_default())
+                                } else if t.ahead == 0 {
+                                    format!("{}. You are next.", t.doctor_name)
+                                } else {
+                                    format!("{}, {} ahead of you, about {} min.", t.doctor_name, t.ahead, t.wait_minutes)
+                                }}</p>
+                                {(!t.called).then(|| view! { <button class="btn small" on:click=move |_| load()>"Check again"</button> })}
+                            </section>
+                        }).collect_view()}
+                        {d.upcoming.into_iter().map(|a| {
+                            let (id, id2, id3) = (a.id.clone(), a.id.clone(), a.id.clone());
+                            let at = a.token.clone().map(|t| format!("token {t}")).unwrap_or_else(|| time_text(a.starts_at.get(11..16).unwrap_or("")));
+                            view! {
+                                <section class="panel section">
+                                    <div><strong>{format!("{}, {at}", day_text(a.starts_at.get(..10).unwrap_or("")))}</strong><div class="sub">{format!("{}, {}", a.doctor_name, a.clinic_name)}</div></div>
+                                    {a.can_cancel.then(move || view! {
+                                        {move || if cancelling.get().as_ref() == Some(&id) {
+                                            let id = id2.clone();
+                                            view! { <div class="row-end">
+                                                <button class="btn" on:click=move |_| cancelling.set(None)>"Keep it"</button>
+                                                <button class="btn danger" on:click=move |_| cancel(id.clone())>"Yes, cancel"</button>
+                                            </div> }.into_any()
+                                        } else {
+                                            let id = id3.clone();
+                                            view! { <div class="row-end"><button class="btn small" on:click=move |_| cancelling.set(Some(id.clone()))>"Cancel booking…"</button></div> }.into_any()
+                                        }}
+                                    })}
+                                </section>
+                            }
+                        }).collect_view()}
+                        {nothing.then(|| view! { <Empty title="No bookings coming up"/> })}
+                        {booking.then(|| view! { <a class="btn primary" href=link>"Book an appointment"</a> })}
+                    }.into_any()
+                }
+            }
+        }}
+    }
+}
+
+#[component]
+fn Report(r: Opened, back: Callback<()>) -> impl IntoView {
+    view! {
+        <section class="panel section">
+            <div><h2>{r.title}</h2><div class="sub">{format!("{}, {}", r.patient, r.mrn)}</div>
+                {r.doctor.map(|d| view! { <div class="sub">{format!("Asked by {d}")}</div> })}</div>
+            {r.corrected.then(|| view! { <p class="note-warn">"This is a corrected report."</p> })}
+            {(!r.rows.is_empty()).then(|| view! {
+                <div class="list">
+                    {r.rows.into_iter().map(|x| view! {
+                        <div class="li"><span class="grow"><strong>{x.name}</strong>{(!x.range.is_empty()).then(|| view! { <div class="sub">{format!("Normal {}", x.range)}</div> })}</span>
+                            <span class="right"><b>{x.value}</b>{(!x.flag.is_empty()).then(|| view! { <Badge tone="warn">{x.flag}</Badge> })}</span></div>
+                    }).collect_view()}
+                </div>
+            })}
+            {r.texts.into_iter().map(|(label, t)| view! { <div><h3>{label}</h3><p class="portal-text">{t}</p></div> }).collect_view()}
+            <p class="muted small">"Talk to your doctor about what this means for you."</p>
+            <div class="row-end">
+                <button class="btn" on:click=move |_| back.run(())>"Back"</button>
+                <button class="btn primary" on:click=move |_| { if let Some(w) = web_sys::window() { let _ = w.print(); } }>"Print or save"</button>
+            </div>
+        </section>
+    }
+}

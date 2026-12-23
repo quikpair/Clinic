@@ -82,6 +82,9 @@ pub fn MessagesPart() -> impl IntoView {
             <div class="section">
                 <span class="section-title">"Patient messages"</span>
                 <p class="muted">"Sent by WhatsApp with your approved templates. They never name tests or results."</p>
+                {expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("patient_portal"))).then(|| view! {
+                    <p class="muted small">"Patient portal link: " <span class="mono">{crate::api::portal_link()}</span></p>
+                })}
             </div>
             {move || data.get().map(|d| {
                 let mut groups: Vec<String> = vec![];
