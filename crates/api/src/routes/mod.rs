@@ -30,7 +30,7 @@ pub fn router(state: AppState) -> Router {
     let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes());
     if let Some(dir) = &state.ui_dir {
         // The web app (PWA); unknown paths get index.html so client-side routes work on reload.
-        app = app.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(dir.join("index.html"))));
+        app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
     }
     // The desktop and mobile apps call the API from their own origin.
     app.layer(CorsLayer::permissive()).with_state(state)
