@@ -329,7 +329,14 @@ pub(crate) async fn pay(
         return Err(StoreError::Invalid("Use Bill to account for credit".into()));
     }
     if p.method.needs_reference() && p.reference.as_deref().is_none_or(|r| r.trim().is_empty()) {
-        return Err(StoreError::Invalid(format!("Enter the {} reference", if p.method == Method::Upi { "UPI" } else { "card slip" })));
+        return Err(StoreError::Invalid(format!(
+            "Enter the {} reference",
+            match p.method {
+                Method::Upi => "UPI",
+                Method::Bank => "bank transfer",
+                _ => "card slip",
+            }
+        )));
     }
     let mut dues: Vec<Due> = Vec::new();
     for id in invoice_ids {

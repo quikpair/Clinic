@@ -45,6 +45,9 @@ pub enum Permission {
     InvoicesCreate,
     PaymentsCollect,
     InvoicesDiscountAny,
+    PaymentsRefund,
+    BillingReports,
+    BillingCredit,
     PharmacySell,
     PharmacyStock,
     PharmacySuppliers,
@@ -137,7 +140,9 @@ impl Role {
                 matches!(p, PatientsView | PatientsEdit | EncountersCheckIn | BookingsManage | InvoicesCreate | PaymentsCollect | WhatsAppReply)
             }
             Role::BookingOperator => matches!(p, PatientsView | PatientsEdit | EncountersCheckIn | BookingsManage | WhatsAppReply),
-            Role::BillingStaff | Role::Accountant => matches!(p, PatientsView | InvoicesCreate | PaymentsCollect),
+            Role::BillingStaff | Role::Accountant => {
+                matches!(p, PatientsView | InvoicesCreate | PaymentsCollect | PaymentsRefund | BillingReports | BillingCredit)
+            }
             Role::Nurse => matches!(p, PatientsView | EncountersCheckIn | VitalsRecord | ClinicalDocuments),
             Role::Doctor => matches!(p, PatientsView | PatientsEdit | VitalsRecord | EncountersFinish | ClinicalDocuments),
             Role::Pharmacist => matches!(p, PatientsView | PharmacySell | PaymentsCollect | PharmacyStock),
@@ -155,7 +160,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 21] = [
+    pub const ALL: [Permission; 24] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -172,6 +177,9 @@ impl Permission {
         Permission::InvoicesCreate,
         Permission::PaymentsCollect,
         Permission::InvoicesDiscountAny,
+        Permission::PaymentsRefund,
+        Permission::BillingReports,
+        Permission::BillingCredit,
         Permission::PharmacySell,
         Permission::PharmacyStock,
         Permission::PharmacySuppliers,
@@ -197,6 +205,9 @@ impl Permission {
             Permission::InvoicesCreate => "invoices.create",
             Permission::PaymentsCollect => "payments.collect",
             Permission::InvoicesDiscountAny => "invoices.discount_any",
+            Permission::PaymentsRefund => "payments.refund",
+            Permission::BillingReports => "billing.reports",
+            Permission::BillingCredit => "billing.credit",
             Permission::PharmacySell => "pharmacy.sell",
             Permission::PharmacyStock => "pharmacy.stock",
             Permission::PharmacySuppliers => "pharmacy.suppliers",
@@ -228,6 +239,9 @@ impl Permission {
             Permission::InvoicesCreate => "Make bills",
             Permission::PaymentsCollect => "Take payments",
             Permission::InvoicesDiscountAny => "Give discounts above the usual limit",
+            Permission::PaymentsRefund => "Void bills and refund payments",
+            Permission::BillingReports => "See all bills, dues and collections",
+            Permission::BillingCredit => "Record payments from insurance and company accounts",
             Permission::PharmacySell => "Sell at the pharmacy counter",
             Permission::PharmacyStock => "Pharmacy: receive goods and correct stock",
             Permission::PharmacySuppliers => "Pharmacy: pay suppliers and return goods",
@@ -240,7 +254,12 @@ impl Permission {
         match self {
             Permission::PatientsView | Permission::PatientsEdit | Permission::PatientsMerge | Permission::ClinicalDocuments => "Patients",
             Permission::EncountersCheckIn | Permission::BookingsManage | Permission::VitalsRecord | Permission::EncountersFinish => "Reception and doctor",
-            Permission::InvoicesCreate | Permission::PaymentsCollect | Permission::InvoicesDiscountAny => "Billing",
+            Permission::InvoicesCreate
+            | Permission::PaymentsCollect
+            | Permission::InvoicesDiscountAny
+            | Permission::PaymentsRefund
+            | Permission::BillingReports
+            | Permission::BillingCredit => "Billing",
             Permission::LabWork | Permission::LabVerify => "Laboratory",
             Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport => "Radiology",
             Permission::PharmacySell | Permission::PharmacyStock | Permission::PharmacySuppliers => "Pharmacy",

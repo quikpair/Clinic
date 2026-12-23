@@ -627,3 +627,18 @@ dialog.sheet:has(.sheet-body.wide){width:min(980px,100%)}
 .sheet-body.wide .fields{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 .only-sm{display:none}
 @container app (max-width:699px){.grid .only-sm{display:block}}
+
+/* Bills, dues and collections (port step 7b) */
+.inline-field{display:flex;align-items:center;gap:6px;font-size:var(--fs-s);color:var(--muted);font-weight:700}
+.inline-field .input{width:auto}
+.bill-side{display:grid;justify-items:end;gap:4px}
+.total-row td{border-top:2px solid var(--line)}
+.grid b.bad,.bill-panel .bad{color:var(--bad)}
+.note-bad{color:var(--bad-d);background:var(--bad-soft);border-radius:var(--r-s);padding:8px 10px;margin-top:8px}
+.note-ok{color:var(--ok-d);background:var(--ok-soft);border-radius:var(--r-s);padding:8px 10px;display:flex;align-items:center;gap:6px}
+.collect-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0}
+.big-sum{gap:8px 32px}.big-sum b{font-size:22px}
+@container app (max-width:1099px){.collect-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container app (max-width:699px){.collect-grid{grid-template-columns:minmax(0,1fr)}.inline-field{flex:1}.inline-field .input{flex:1}}
+.bill-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px}
+.bill-filters .grow{flex:1 1 260px}

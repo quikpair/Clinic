@@ -1,4 +1,5 @@
 pub mod billing;
+pub mod bills;
 pub mod bookings;
 pub mod consult;
 pub mod devices;

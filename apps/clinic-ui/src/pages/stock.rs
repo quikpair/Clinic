@@ -159,7 +159,7 @@ fn soon(day: &str) -> bool {
     day <= format!("{:04}-{:02}-{:02}", d.get_utc_full_year(), d.get_utc_month() + 1, d.get_utc_date()).as_str()
 }
 
-fn get<T: for<'de> Deserialize<'de> + Send + Sync + 'static>(url: String, into: RwSignal<Option<T>>, error: RwSignal<Option<String>>) {
+pub(crate) fn get<T: for<'de> Deserialize<'de> + Send + Sync + 'static>(url: String, into: RwSignal<Option<T>>, error: RwSignal<Option<String>>) {
     // Also called after an async save, where there is no reactive owner to read the context from.
     let ctx = use_context::<Ctx>();
     spawn_local(async move {
