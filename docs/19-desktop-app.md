@@ -33,5 +33,7 @@ git tag -a desktop-v2.0.1 -m "What changed" && git push origin desktop-v2.0.1
 `.github/workflows/desktop-release.yml` builds Windows, Mac (Apple chip) and Mac (Intel) on GitHub, then publishes
 release `v<version>` with the installers, the update files and `latest.json` to the releases repository
 (`vars.RELEASES_REPO` = thamjeedpbr/Clinic-Flow-Release, public, no source code). Settings it needs are listed at the top of the workflow.
-Not yet: code signing (D-6), so Windows shows "More info → Run anyway" and Mac needs "right-click → Open" once;
-a download page; sync with the cloud (doc 03).
+Download page: `/download` on the ClinicFlow website (deploy/README.md) always shows the newest release.
+Not yet: code signing (D-6), so Windows shows "More info → Run anyway" and Mac needs "Open Anyway" once in System
+Settings › Privacy & Security. The Mac app is signed ad hoc (`signingIdentity: "-"`): with no signature at all, Macs
+with an Apple chip call a downloaded app damaged and offer no way to open it. Also not yet: sync with the cloud (doc 03).
