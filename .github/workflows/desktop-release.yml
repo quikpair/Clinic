@@ -8,7 +8,7 @@
 # code), or in this repository when that is not set.
 #
 # Settings (Settings › Secrets and variables › Actions):
-#   vars.RELEASES_REPO               owner/name of the public releases repository, e.g. quikpair/ClinicFlow-Release
+#   vars.RELEASES_REPO               owner/name of the public releases repository, thamjeedpbr/Clinic-Flow-Release
 #   secrets.RELEASES_TOKEN           token with Contents read/write on that repository
 #   secrets.TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD)  signs updates; its public half is vars.TAURI_UPDATER_PUBKEY
 # Without the update key the installers are built without auto-update. Code signing (Windows certificate, Apple

@@ -32,6 +32,6 @@ git tag -a desktop-v2.0.1 -m "What changed" && git push origin desktop-v2.0.1
 ```
 `.github/workflows/desktop-release.yml` builds Windows, Mac (Apple chip) and Mac (Intel) on GitHub, then publishes
 release `v<version>` with the installers, the update files and `latest.json` to the releases repository
-(`vars.RELEASES_REPO`, public, no source code). Settings it needs are listed at the top of the workflow.
+(`vars.RELEASES_REPO` = thamjeedpbr/Clinic-Flow-Release, public, no source code). Settings it needs are listed at the top of the workflow.
 Not yet: code signing (D-6), so Windows shows "More info → Run anyway" and Mac needs "right-click → Open" once;
 a download page; sync with the cloud (doc 03).
