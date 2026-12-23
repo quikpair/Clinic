@@ -40,6 +40,7 @@ pub async fn top_up(db: &Db) -> Result<()> {
         ("labhead@demo", "Reshma", Role::LabManager),
         ("scan@demo", "Bindu", Role::RadiologyTechnician),
         ("radiologist@demo", "Dr. Joseph Kurian", Role::Radiologist),
+        ("pharmacyhead@demo", "Faisal", Role::PharmacyManager),
     ] {
         let have: i64 = sqlx::query_scalar(&db.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM users WHERE email = ?")).bind(email).fetch_one(db.pool()).await?;
         if have == 0 {
@@ -91,6 +92,7 @@ pub async fn seed(db: &Db) -> Result<bool> {
         ("labhead@demo", "Reshma", Role::LabManager),
         ("scan@demo", "Bindu", Role::RadiologyTechnician),
         ("radiologist@demo", "Dr. Joseph Kurian", Role::Radiologist),
+        ("pharmacyhead@demo", "Faisal", Role::PharmacyManager),
     ] {
         user_ids.insert(email, auth::create_user(&mut tx, email, name, role, PASSWORD, Some(&clinic)).await?);
     }

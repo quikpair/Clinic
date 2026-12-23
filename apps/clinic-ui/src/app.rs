@@ -20,6 +20,7 @@ pub enum Page {
     Patients,
     Billing,
     Pharmacy,
+    Stock,
     WhatsApp,
     TimeOff,
     Settings,
@@ -39,6 +40,7 @@ impl Page {
             Page::TimeOff => "Time off",
             Page::Billing => "Billing",
             Page::Pharmacy => "Pharmacy",
+            Page::Stock => "Stock",
             Page::WhatsApp => "WhatsApp",
             Page::Settings => "Settings",
         }
@@ -56,6 +58,7 @@ impl Page {
             Page::TimeOff => "calendar",
             Page::Billing => "billing",
             Page::Pharmacy => "pharmacy",
+            Page::Stock => "stock",
             Page::WhatsApp => "whatsapp",
             Page::Settings => "settings",
         }
@@ -95,6 +98,9 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("pharmacy") && s.is(&["pharmacist", "pharmacy_manager"]) {
         v.push(Page::Pharmacy);
+    }
+    if s.has("pharmacy") && s.is(&["pharmacist", "pharmacy_manager", "purchase_officer", "inventory_manager", "warehouse_manager"]) {
+        v.push(Page::Stock);
     }
     if s.has("whatsapp") && s.is(&["receptionist", "booking_operator"]) {
         v.push(Page::WhatsApp);
@@ -328,6 +334,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
+                    Page::Stock => view! { <pages::stock::Stock/> }.into_any(),
                     Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),
                     Page::Settings => view! { <pages::settings::Settings company_admin=company_admin/> }.into_any(),
                 }}

@@ -26,6 +26,17 @@ pub fn day_of(ms: i64) -> String {
     format!("{:04}-{:02}-{:02}", ist.year(), ist.month() as u8, ist.day())
 }
 
+/// Midnight IST of a `YYYY-MM-DD` day, in Unix ms (0 when the day does not parse).
+pub fn day_ms(day: &str) -> i64 {
+    let p = |r: std::ops::Range<usize>| day.get(r).and_then(|x| x.parse::<i64>().ok());
+    let (Some(y), Some(m), Some(d)) = (p(0..4), p(5..7), p(8..10)) else { return 0 };
+    let Ok(month) = time::Month::try_from(m as u8) else { return 0 };
+    match time::Date::from_calendar_date(y as i32, month, d as u8) {
+        Ok(date) => (date.midnight().assume_utc().unix_timestamp() - 19_800) * 1000,
+        Err(_) => 0,
+    }
+}
+
 /// A connection pool to one database plus this device's identity and clock.
 #[derive(Clone)]
 pub struct Db {

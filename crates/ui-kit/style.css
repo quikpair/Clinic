@@ -593,3 +593,37 @@ ul.plain{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   .lab-res th:nth-child(3),.lab-res td:nth-child(3){display:none}
   .lab-res .input{width:80px}
 }
+
+/* Pharmacy stock (port step 7a) */
+.grid{width:100%;border-collapse:collapse;font-size:var(--fs)}
+.grid th{text-align:left;font-size:var(--fs-s);color:var(--muted);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.grid td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.grid th.num,.grid td.num{text-align:right}
+.grid .sub{font-size:var(--fs-s);color:var(--muted)}
+.table-wrap{overflow-x:auto}
+.stock-sum{display:flex;flex-wrap:wrap;gap:6px 22px;color:var(--muted);font-size:var(--fs-s)}
+.stock-sum b{color:var(--ink);font-size:var(--fs);font-family:var(--mono)}
+.stock-big{text-align:right;display:grid}
+.stock-big b{font-size:28px;font-family:var(--mono);line-height:1.1}
+.stock-big span{font-size:var(--fs-s);color:var(--muted)}
+.moves{list-style:none;margin:0;padding:0}
+.moves li{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.moves .sub{font-size:var(--fs-s);color:var(--muted)}
+.moves .pos{color:var(--ok);font-family:var(--mono)}
+.moves .neg{color:var(--bad);font-family:var(--mono)}
+.correct{display:grid;gap:12px;margin-top:12px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--zebra)}
+dialog.sheet:has(.sheet-body.wide){width:min(980px,100%)}
+.gr-lines .input{min-width:0;width:100%;padding:6px 8px}
+.gr-lines td:nth-child(2){min-width:96px}.gr-lines td:nth-child(3){min-width:130px}
+.gr-lines td:nth-child(n+4):nth-child(-n+7){width:84px}
+.picker{position:relative;display:grid;gap:6px}
+.done-note{display:flex!important;gap:12px;align-items:flex-start}
+.done-note svg{color:var(--ok);flex:none}
+@container app (max-width:699px){
+  .hide-sm{display:none}
+  .stock-big b{font-size:22px}
+}
+.sheet-body>.stock-sum{display:flex}
+.sheet-body.wide .fields{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.only-sm{display:none}
+@container app (max-width:699px){.grid .only-sm{display:block}}

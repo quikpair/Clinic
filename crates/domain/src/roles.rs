@@ -46,6 +46,8 @@ pub enum Permission {
     PaymentsCollect,
     InvoicesDiscountAny,
     PharmacySell,
+    PharmacyStock,
+    PharmacySuppliers,
     WhatsAppManage,
     WhatsAppReply,
 }
@@ -138,19 +140,22 @@ impl Role {
             Role::BillingStaff | Role::Accountant => matches!(p, PatientsView | InvoicesCreate | PaymentsCollect),
             Role::Nurse => matches!(p, PatientsView | EncountersCheckIn | VitalsRecord | ClinicalDocuments),
             Role::Doctor => matches!(p, PatientsView | PatientsEdit | VitalsRecord | EncountersFinish | ClinicalDocuments),
-            Role::Pharmacist | Role::PharmacyManager => matches!(p, PatientsView | PharmacySell | PaymentsCollect),
+            Role::Pharmacist => matches!(p, PatientsView | PharmacySell | PaymentsCollect | PharmacyStock),
+            Role::PharmacyManager => matches!(p, PatientsView | PharmacySell | PaymentsCollect | PharmacyStock | PharmacySuppliers),
             Role::LabTechnician => matches!(p, PatientsView | ClinicalDocuments | LabWork),
             Role::LabManager => matches!(p, PatientsView | ClinicalDocuments | LabWork | LabVerify | PaymentsCollect),
             Role::RadiologyTechnician => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform),
             Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform | ScanReport | PaymentsCollect),
-            Role::PurchaseOfficer | Role::InventoryManager | Role::WarehouseManager | Role::TvManager => false,
+            Role::PurchaseOfficer => matches!(p, PharmacyStock | PharmacySuppliers),
+            Role::InventoryManager | Role::WarehouseManager => matches!(p, PharmacyStock),
+            Role::TvManager => false,
         }
     }
 }
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 19] = [
+    pub const ALL: [Permission; 21] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -168,6 +173,8 @@ impl Permission {
         Permission::PaymentsCollect,
         Permission::InvoicesDiscountAny,
         Permission::PharmacySell,
+        Permission::PharmacyStock,
+        Permission::PharmacySuppliers,
         Permission::WhatsAppReply,
         Permission::WhatsAppManage,
     ];
@@ -191,6 +198,8 @@ impl Permission {
             Permission::PaymentsCollect => "payments.collect",
             Permission::InvoicesDiscountAny => "invoices.discount_any",
             Permission::PharmacySell => "pharmacy.sell",
+            Permission::PharmacyStock => "pharmacy.stock",
+            Permission::PharmacySuppliers => "pharmacy.suppliers",
             Permission::WhatsAppReply => "whatsapp.reply",
             Permission::WhatsAppManage => "whatsapp.manage",
         }
@@ -220,6 +229,8 @@ impl Permission {
             Permission::PaymentsCollect => "Take payments",
             Permission::InvoicesDiscountAny => "Give discounts above the usual limit",
             Permission::PharmacySell => "Sell at the pharmacy counter",
+            Permission::PharmacyStock => "Pharmacy: receive goods and correct stock",
+            Permission::PharmacySuppliers => "Pharmacy: pay suppliers and return goods",
             Permission::WhatsAppReply => "Reply to patients on WhatsApp",
             Permission::WhatsAppManage => "Connect and manage the WhatsApp number",
         }
@@ -232,7 +243,7 @@ impl Permission {
             Permission::InvoicesCreate | Permission::PaymentsCollect | Permission::InvoicesDiscountAny => "Billing",
             Permission::LabWork | Permission::LabVerify => "Laboratory",
             Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport => "Radiology",
-            Permission::PharmacySell => "Pharmacy",
+            Permission::PharmacySell | Permission::PharmacyStock | Permission::PharmacySuppliers => "Pharmacy",
             Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",
         }
     }

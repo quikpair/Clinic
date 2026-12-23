@@ -193,7 +193,7 @@ pub struct Sale {
 }
 
 /// The clinic's default sellable location (its pharmacy shelf).
-async fn counter_location(tx: &mut Tx, clinic_id: &str) -> Result<String> {
+pub(crate) async fn counter_location(tx: &mut Tx, clinic_id: &str) -> Result<String> {
     let loc: Option<String> = sqlx::query_scalar(&tx.sql(
         "SELECT l.id FROM inventory_locations l JOIN warehouses w ON w.id = l.warehouse_id \
          WHERE w.clinic_id = ? AND l.is_sellable = 1 AND l.is_active = 1 AND l.deleted_at IS NULL ORDER BY l.is_default DESC, l.code LIMIT 1",

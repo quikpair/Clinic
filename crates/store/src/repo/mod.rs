@@ -16,6 +16,7 @@ pub mod pharmacy;
 pub mod queue;
 pub mod radiology;
 pub mod setup;
+pub mod stock;
 pub mod whatsapp;
 
 /// Booleans are stored as 0/1 BIGINT so the same SQL runs everywhere.

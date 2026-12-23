@@ -11,6 +11,7 @@ pub mod queue;
 pub mod scans;
 pub mod settings;
 pub mod setup;
+pub mod stock;
 pub mod sync;
 pub mod today;
 pub mod vitals;
