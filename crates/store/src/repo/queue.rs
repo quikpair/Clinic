@@ -179,12 +179,25 @@ async fn token_tx(tx: &mut Tx, id: &str) -> Result<Token> {
     t.map(finish_token).ok_or(StoreError::NotFound)
 }
 
-async fn update_token(tx: &mut Tx, id: &str, set: &str, binds: Vec<Option<String>>, what: &serde_json::Value) -> Result<()> {
+/// A value for an UPDATE: text, or a number (Postgres refuses text for a BIGINT column).
+enum V {
+    T(Option<String>),
+    N(i64),
+}
+
+fn text(s: impl Into<String>) -> V {
+    V::T(Some(s.into()))
+}
+
+async fn update_token(tx: &mut Tx, id: &str, set: &str, binds: Vec<V>, what: &serde_json::Value) -> Result<()> {
     let q = tx.sql(&format!("UPDATE queue_tokens SET {set}, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?"));
     let (hlc, dev) = (tx.hlc(), tx.device());
     let mut query = sqlx::query(&q);
     for b in binds {
-        query = query.bind(b);
+        query = match b {
+            V::T(s) => query.bind(s),
+            V::N(n) => query.bind(n),
+        };
     }
     query.bind(hlc).bind(dev).bind(id).execute(&mut *tx.tx).await?;
     tx.log("queue_tokens", id, "update", what).await
@@ -221,7 +234,7 @@ pub async fn call_next(db: &Db, queue_id: &str, user: Option<&str>) -> Result<Do
         &mut tx,
         &next,
         "status = 'called', called_at = ?, called_count = called_count + 1, called_by = ?",
-        vec![Some(now_ms().to_string()), user.map(String::from)],
+        vec![V::N(now_ms()), V::T(user.map(String::from))],
         &json!({"status": "called"}),
     )
     .await?;
@@ -241,7 +254,7 @@ pub async fn recall(db: &Db, token_id: &str, user: Option<&str>) -> Result<Token
         &mut tx,
         token_id,
         "called_at = ?, called_count = called_count + 1, called_by = ?",
-        vec![Some(now_ms().to_string()), user.map(String::from)],
+        vec![V::N(now_ms()), V::T(user.map(String::from))],
         &json!({"recalled": true}),
     )
     .await?;
@@ -258,13 +271,13 @@ pub async fn not_here(db: &Db, token_id: &str) -> Result<Token> {
         return Err(StoreError::Conflict(format!("{} is not being called", t.token_no)));
     }
     if t.requeued_at.is_some() {
-        update_token(&mut tx, token_id, "status = 'absent', reason = ?", vec![Some("Not here when called twice".into())], &json!({"status": "absent"})).await?;
+        update_token(&mut tx, token_id, "status = 'absent', reason = ?", vec![text("Not here when called twice")], &json!({"status": "absent"})).await?;
     } else {
         update_token(
             &mut tx,
             token_id,
             "status = 'waiting', priority = 'normal', requeued_at = ?",
-            vec![Some(now_ms().to_string())],
+            vec![V::N(now_ms())],
             &json!({"status": "waiting", "requeued": true}),
         )
         .await?;
@@ -286,14 +299,7 @@ pub async fn start(db: &Db, token_id: &str, user: Option<&str>) -> Result<Token>
         (Some(_), Some("planned")) => return Err(StoreError::Conflict("This visit is waiting to pay first".into())),
         (Some(e), _) => encounters::set_status(&mut tx, e, EncounterStatus::InProgress, user).await?,
         (None, _) => {
-            update_token(
-                &mut tx,
-                token_id,
-                "status = 'in_consultation', started_at = ?",
-                vec![Some(now_ms().to_string())],
-                &json!({"status": "in_consultation"}),
-            )
-            .await?
+            update_token(&mut tx, token_id, "status = 'in_consultation', started_at = ?", vec![V::N(now_ms())], &json!({"status": "in_consultation"})).await?
         }
     }
     set_current(&mut tx, &t.queue_id, Some(token_id)).await?;
@@ -309,7 +315,7 @@ pub async fn set_urgent(db: &Db, token_id: &str, urgent: bool) -> Result<Token> 
     if t.status != "waiting" {
         return Err(StoreError::Conflict(format!("{} is no longer waiting", t.token_no)));
     }
-    update_token(&mut tx, token_id, "priority = ?", vec![Some(if urgent { "urgent" } else { "normal" }.into())], &json!({"urgent": urgent})).await?;
+    update_token(&mut tx, token_id, "priority = ?", vec![text(if urgent { "urgent" } else { "normal" })], &json!({"urgent": urgent})).await?;
     let t = token_tx(&mut tx, token_id).await?;
     tx.commit().await?;
     Ok(t)
@@ -327,7 +333,7 @@ pub async fn cancel(db: &Db, token_id: &str, reason: &str, user: Option<&str>) -
         None => update_token(&mut tx, token_id, "status = 'cancelled'", vec![], &json!({"status": "cancelled"})).await?,
     }
     let reason = Some(reason.trim().to_owned()).filter(|r| !r.is_empty());
-    update_token(&mut tx, token_id, "reason = ?", vec![reason], &json!({"reason": true})).await?;
+    update_token(&mut tx, token_id, "reason = ?", vec![V::T(reason)], &json!({"reason": true})).await?;
     let t = token_tx(&mut tx, token_id).await?;
     tx.commit().await?;
     Ok(t)
@@ -470,13 +476,16 @@ pub async fn device(db: &Db, id: &str) -> Result<Device> {
     d.ok_or(StoreError::NotFound)
 }
 
-async fn set_device(db: &Db, id: &str, set: &str, binds: Vec<Option<String>>, what: serde_json::Value) -> Result<()> {
+async fn set_device(db: &Db, id: &str, set: &str, binds: Vec<V>, what: serde_json::Value) -> Result<()> {
     let mut tx = db.begin().await?;
     let q = tx.sql(&format!("UPDATE devices SET {set}, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND deleted_at IS NULL"));
     let (hlc, dev) = (tx.hlc(), tx.device());
     let mut query = sqlx::query(&q);
     for b in binds {
-        query = query.bind(b);
+        query = match b {
+            V::T(s) => query.bind(s),
+            V::N(n) => query.bind(n),
+        };
     }
     query.bind(hlc).bind(dev).bind(id).execute(&mut *tx.tx).await?;
     tx.log("devices", id, "update", &what).await?;
@@ -489,7 +498,7 @@ pub async fn new_code(db: &Db, id: &str, code: &str) -> Result<Device> {
         db,
         id,
         "status = 'pending', pairing_code_hash = ?, pairing_expires_at = ?, token_hash = NULL",
-        vec![Some(hash(code)), Some((now_ms() + 600_000).to_string())],
+        vec![text(hash(code)), V::N(now_ms() + 600_000)],
         json!({"status": "pending"}),
     )
     .await?;
@@ -516,7 +525,7 @@ pub async fn pair(db: &Db, code: &str, secret: &str) -> Result<Device> {
         db,
         &id,
         "status = 'active', pairing_code_hash = NULL, pairing_expires_at = NULL, token_hash = ?, paired_at = ?, last_seen_at = ?",
-        vec![Some(hash(secret)), Some(now_ms().to_string()), Some(now_ms().to_string())],
+        vec![text(hash(secret)), V::N(now_ms()), V::N(now_ms())],
         json!({"status": "active"}),
     )
     .await?;
