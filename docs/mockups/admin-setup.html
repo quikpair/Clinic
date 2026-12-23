@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<!-- Admin setup (build plan, port step 1). Admins only: company admins see everything, clinic admins their clinics.
+     One "Settings" item in the rail opens its own side list: Organisation, Clinics, Staff, Roles, Plan.
+     Fields follow today's ClinicFlow (OrganizationView, ClinicsView/ClinicDetailView, UsersView, RolesView,
+     SubscriptionView). Edits open in a side sheet on desktop, full screen on a phone. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClinicFlow admin setup — mock-up</title>
+<style>
+:root{--ink:#1B2430;--muted:#5D6B74;--line:#DCE2E0;--paper:#fff;--bg:#F4F6F5;--blue:#1767A8;--blue-soft:#E4EEF7;--ok:#246546;--ok-soft:#E2F1E8;--warn:#8A5A00;--warn-soft:#FCF1DA;--bad:#A83A2C;--chrome:#E8ECEA}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;color:var(--ink);background:#D9DFDC}
+.intro{max-width:1180px;margin:24px auto 8px;padding:0 16px}.intro h1{margin:0 0 4px;font-size:22px}.intro p{margin:0;color:var(--muted);max-width:75ch}
+.screen-name{max-width:1180px;margin:28px auto 8px;padding:0 16px;font-weight:700;font-size:16px}
+.screen-name small{font-weight:400;color:var(--muted)}
+.frame{max-width:1180px;margin:0 auto;border-radius:12px;overflow:hidden;box-shadow:0 2px 10px rgba(27,36,48,.18);background:var(--bg);display:grid;grid-template-columns:76px 210px 1fr;min-height:560px;position:relative}
+.rail{background:var(--ink);color:#AFC0C8;display:flex;flex-direction:column;align-items:center;gap:16px;padding:14px 0;font-size:11px}
+.rail .logo{width:40px;height:40px;border-radius:10px;background:#fff}
+.rail span{display:block;text-align:center;padding:6px 4px;border-radius:8px;width:62px}.rail .on{background:#2B3744;color:#fff;box-shadow:inset 3px 0 0 #E3A21A}
+.side{background:var(--paper);border-right:1px solid var(--line);padding:16px 10px}
+.side h2{font-size:13px;color:var(--muted);margin:2px 8px 10px;font-weight:700}
+.side a{display:block;padding:9px 10px;border-radius:8px;color:var(--ink);text-decoration:none}.side a.on{background:var(--blue-soft);color:var(--blue);font-weight:700}
+.main{display:flex;flex-direction:column;min-width:0}
+.top{background:var(--paper);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.top h3{margin:0;font-size:19px}.top p{margin:0;color:var(--muted)}
+.content{padding:18px 20px;display:grid;gap:14px;align-content:start}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.sec{padding:14px 16px;border-bottom:1px solid var(--line)}.sec:last-child{border-bottom:0}
+.sec-title{font-weight:700;margin-bottom:8px}
+.btn{border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:8px 14px;font:inherit;font-weight:700;color:var(--ink)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.danger{color:var(--bad);border-color:#E6C3BD}
+.toolbar{display:flex;gap:10px}.toolbar .search{flex:1;border:1px solid #C9D2CF;border-radius:8px;padding:8px 12px;color:var(--muted);background:#fff}
+.li{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid var(--line)}.li:first-child{border-top:0}
+.li .grow{flex:1;min-width:0}.sub{color:var(--muted);font-size:13px}
+.av{width:34px;height:34px;border-radius:50%;background:var(--chrome);display:grid;place-items:center;font-weight:700;font-size:12px}
+.badge{border-radius:99px;padding:2px 9px;font-weight:700;font-size:12px;white-space:nowrap;background:var(--chrome)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}.badge.info{background:var(--blue-soft);color:#134F80}.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.form2{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.f label{display:block;font-weight:700;margin-bottom:4px;font-size:13px}.f .in{border:1px solid #C9D2CF;border-radius:7px;padding:8px 10px;background:#fff;min-height:36px}.f .hint{color:var(--muted);font-size:12px;margin-top:3px}
+.f.wide{grid-column:1/-1}
+.radio{border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin-top:6px}.radio.on{border-color:var(--blue);background:var(--blue-soft)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:430px;background:var(--paper);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(27,36,48,.16);display:flex;flex-direction:column}
+.sheet .head{padding:16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}.sheet .head b{font-size:17px}
+.sheet .body{padding:16px;display:grid;gap:12px;overflow:auto;flex:1;align-content:start}.sheet .foot{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.dim::after{content:"";position:absolute;inset:0 430px 0 0;background:rgba(27,36,48,.25)}
+.rolerow{display:grid;grid-template-columns:1fr 1fr 28px;gap:8px;align-items:center}
+.perm{display:flex;gap:8px;align-items:flex-start;padding:5px 0}.perm .box{width:16px;height:16px;border:1.5px solid #8A979E;border-radius:4px;margin-top:2px;flex:none}.perm .box.on{background:var(--blue);border-color:var(--blue)}.perm.off{color:#9AA6AC}
+.meter{height:8px;border-radius:9px;background:var(--chrome);overflow:hidden;margin-top:6px}.meter i{display:block;height:100%;background:var(--blue)}.meter i.warn{background:#D99A1E}
+.mods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.mod{border:1px solid var(--line);border-radius:8px;padding:9px 12px;display:flex;justify-content:space-between}
+.phone{width:375px;margin:0 auto;border-radius:28px;border:10px solid var(--ink);background:var(--bg);overflow:hidden;min-height:640px;display:flex;flex-direction:column}
+.phone .top{padding:12px 14px}.phone .content{padding:12px}
+.tabsb{margin-top:auto;background:var(--paper);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:8px 0;font-size:11px;color:var(--muted)}.tabsb .on{color:var(--blue);font-weight:700}
+.notes{max-width:1180px;margin:10px auto 0;padding:0 16px;color:var(--muted);font-size:13px}
+.notes li{margin:3px 0}
+.pair{display:grid;grid-template-columns:375px 1fr;gap:28px;max-width:1180px;margin:0 auto;padding:0 16px;align-items:start}
+.frame{min-width:1100px}.scroller{max-width:1180px;margin:0 auto;overflow-x:auto}
+@media (max-width:1200px){.scroller{zoom:.72}}
+@media (max-width:860px){.scroller{zoom:.5}.pair{grid-template-columns:1fr}}
+</style></head><body>
+
+<div class="intro">
+  <h1>Admin setup — mock-up</h1>
+  <p>For company and clinic admins. One <b>Settings</b> item in the rail opens a side list. Everything here works the same on a clinic PC (offline) and online; changes sync.</p>
+</div>
+
+<!-- 1. Organisation -->
+<div class="screen-name">1 · Organisation <small>company admins only</small></div>
+<div class="scroller"><div class="frame">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span>Billing</span><span>Pharmacy</span><span class="on">Settings</span></nav>
+  <aside class="side"><h2>Settings</h2><a class="on">Organisation</a><a>Clinics</a><a>Staff</a><a>Roles</a><a>Plan</a><a>Cloud sync</a></aside>
+  <div class="main">
+    <div class="top"><div><h3>Organisation</h3><p>How your company appears on bills, prescriptions and WhatsApp.</p></div><button class="btn primary">Save</button></div>
+    <div class="content">
+      <div class="panel"><div class="sec"><div class="sec-title">Company</div>
+        <div class="form2">
+          <div class="f"><label>Name</label><div class="in">Al Shifa Clinics</div></div>
+          <div class="f"><label>Legal name</label><div class="in">Al Shifa Healthcare Pvt Ltd</div><div class="hint">Printed on bills</div></div>
+          <div class="f"><label>Company code</label><div class="in">ASC</div><div class="hint">Starts every patient number: ASC-000123. Cannot change once patients exist.</div></div>
+          <div class="f"><label>Time zone</label><div class="in">India (Asia/Kolkata)</div></div>
+          <div class="f"><label>Phone</label><div class="in">+91 98470 12345</div></div>
+          <div class="f"><label>Email</label><div class="in">hello@alshifa.in</div></div>
+        </div></div>
+        <div class="sec"><div class="sec-title">Address and tax</div>
+        <div class="form2">
+          <div class="f wide"><label>Address</label><div class="in">Near Bus Stand, Perinthalmanna</div></div>
+          <div class="f"><label>City</label><div class="in">Perinthalmanna</div></div>
+          <div class="f"><label>State · PIN</label><div class="in">Kerala · 679322</div></div>
+          <div class="f"><label>GSTIN</label><div class="in">32ABCDE1234F1Z5</div></div>
+          <div class="f"><label>PAN</label><div class="in">ABCDE1234F</div></div>
+        </div></div>
+        <div class="sec"><div class="sec-title">Online booking</div>
+          <div class="perm"><span class="box on"></span><span><b>Ask for a one-time code</b> before a public booking is confirmed<div class="sub">Patients booking from the website or link get an SMS/WhatsApp code.</div></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<!-- 2. Clinics list + detail -->
+<div class="screen-name">2 · Clinics, then one clinic with its departments and rooms</div>
+<div class="scroller"><div class="frame">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span>Billing</span><span>Pharmacy</span><span class="on">Settings</span></nav>
+  <aside class="side"><h2>Settings</h2><a>Organisation</a><a class="on">Clinics</a><a>Staff</a><a>Roles</a><a>Plan</a><a>Cloud sync</a></aside>
+  <div class="main">
+    <div class="top"><div><h3>Perinthalmanna (PMN)</h3><p>‹ Clinics · Open · 4 departments · 6 rooms</p></div><button class="btn">Edit clinic</button></div>
+    <div class="content">
+      <div class="panel"><div class="sec">
+        <div class="form2">
+          <div class="f"><label>Who the doctor calls next</label>
+            <div class="radio on"><b>By booked token number</b><div class="sub">Token 7 is called 7th, even if they reach late. Priority patients still go first.</div></div>
+            <div class="radio"><b>In the order patients reach</b><div class="sub">Called in the order the desk marks them reached; they keep their token number.</div></div></div>
+          <div class="f"><label>Online booking for today closes at</label><div class="in">4:00 pm</div><div class="hint">After this, online and WhatsApp bookings start from tomorrow. Staff can still book today.</div>
+            <label style="margin-top:12px">Address · phone</label><div class="in">Calicut Road · +91 4933 220011</div></div>
+        </div></div></div>
+      <div class="cols">
+        <div class="panel"><div class="sec" style="display:flex;justify-content:space-between;align-items:center"><span class="sec-title" style="margin:0">Departments</span><button class="btn">New department</button></div>
+          <div class="li"><span class="grow"><b>General Medicine</b><div class="sub">GEN</div></span><span class="badge ok">Open</span></div>
+          <div class="li"><span class="grow"><b>Paediatrics</b><div class="sub">PED</div></span><span class="badge ok">Open</span></div>
+          <div class="li"><span class="grow"><b>Gynaecology</b><div class="sub">GYN</div></span><span class="badge ok">Open</span></div>
+          <div class="li"><span class="grow"><b>Dental</b><div class="sub">DEN</div></span><span class="badge">Closed</span></div>
+        </div>
+        <div class="panel"><div class="sec" style="display:flex;justify-content:space-between;align-items:center"><span class="sec-title" style="margin:0">Rooms</span><button class="btn">New room</button></div>
+          <div class="li"><span class="grow"><b>Room 1</b><div class="sub">General Medicine · Ground floor</div></span></div>
+          <div class="li"><span class="grow"><b>Room 2</b><div class="sub">Paediatrics · Ground floor</div></span></div>
+          <div class="li"><span class="grow"><b>Room 4</b><div class="sub">Gynaecology · First floor</div></span></div>
+          <div class="li"><span class="grow"><b>Lab collection</b><div class="sub">No department · Ground floor</div></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div></div>
+<ul class="notes"><li>The clinic list before this: search, <b>New clinic</b>, one row per clinic (name, code, departments · rooms, Open/Closed). Clinic admins see only their clinics.</li>
+<li>New / Edit clinic sheet: name, code (used in bill numbers: PMN/INV/…; locked once bills exist), address, map link, phone, email, the two settings above, Open/Closed.</li></ul>
+
+<!-- 3. Staff + invite sheet -->
+<div class="screen-name">3 · Staff, with the Add staff sheet open</div>
+<div class="scroller"><div class="frame dim">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span>Billing</span><span>Pharmacy</span><span class="on">Settings</span></nav>
+  <aside class="side"><h2>Settings</h2><a>Organisation</a><a>Clinics</a><a class="on">Staff</a><a>Roles</a><a>Plan</a><a>Cloud sync</a></aside>
+  <div class="main">
+    <div class="top"><div><h3>Staff</h3><p>Everyone who works in your clinics, what they can do and where.</p></div><button class="btn primary">Add staff</button></div>
+    <div class="content">
+      <div class="toolbar"><div class="search">Search by name, email or phone</div><span class="btn">All roles ▾</span></div>
+      <div class="panel">
+        <div class="li"><span class="av">AN</span><span class="grow"><b>Anu</b><div class="sub">reception@alshifa.in · Seen 5 min ago</div></span><span class="badge info">Receptionist · PMN</span></div>
+        <div class="li"><span class="av">AM</span><span class="grow"><b>Dr. Anu Mathew</b><div class="sub">anu.mathew@alshifa.in · Seen today</div></span><span class="badge info">Doctor · PMN</span></div>
+        <div class="li"><span class="av">SH</span><span class="grow"><b>Shibu</b><div class="sub">pharmacy@alshifa.in · Seen yesterday</div></span><span class="badge info">Pharmacist · PMN</span></div>
+        <div class="li"><span class="av">RK</span><span class="grow"><b>Riyas K</b><div class="sub">riyas@alshifa.in · Never signed in</div></span><span class="badge info">Clinic admin · All clinics</span></div>
+        <div class="li"><span class="av">NI</span><span class="grow"><b>Nisha</b><div class="sub">nurse@alshifa.in · Access turned off</div></span><span class="badge warn">Off</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="sheet">
+    <div class="head"><b>Add staff</b><span>✕</span></div>
+    <div class="body">
+      <div class="f"><label>Full name</label><div class="in">Fathima Rahman</div></div>
+      <div class="f"><label>Email</label><div class="in">fathima@alshifa.in</div><div class="hint">They sign in with this.</div></div>
+      <div class="f"><label>Phone</label><div class="in">+91 98950 22334</div></div>
+      <div class="f"><label>First password</label><div class="in">••••••••</div><div class="hint">Give it to them; they change it at first sign-in. (Online, you can email an invitation instead.)</div></div>
+      <div class="f"><label>Roles</label>
+        <div class="rolerow"><div class="in">Receptionist</div><div class="in">Perinthalmanna</div><span>✕</span></div>
+        <div class="rolerow" style="margin-top:6px"><div class="in">Billing staff</div><div class="in">Perinthalmanna</div><span>✕</span></div>
+        <button class="btn" style="margin-top:8px">Add role</button>
+        <div class="hint">Where: one clinic, or All clinics. Without a role this person can't do anything.</div></div>
+      <div class="f"><label>Opens in</label><div class="in">Perinthalmanna</div></div>
+    </div>
+    <div class="foot"><button class="btn">Cancel</button><button class="btn primary">Add staff</button></div>
+  </div>
+</div></div>
+<ul class="notes"><li>Editing a person adds <b>Turn off access</b> (signs them out on every device; history stays) and <b>Reset password</b>.</li>
+<li>A doctor's fees, token prefix and timings are set on the doctor (next step of the port: practitioners and schedules), not here.</li>
+<li>Seats: if the plan allows 3 receptionists and 3 are used, the role shows "No seats left — see Plan".</li></ul>
+
+<!-- 4. Roles -->
+<div class="screen-name">4 · Roles, with Receptionists' permissions open</div>
+<div class="scroller"><div class="frame dim">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span>Billing</span><span>Pharmacy</span><span class="on">Settings</span></nav>
+  <aside class="side"><h2>Settings</h2><a>Organisation</a><a>Clinics</a><a>Staff</a><a class="on">Roles</a><a>Plan</a><a>Cloud sync</a></aside>
+  <div class="main">
+    <div class="top"><div><h3>Roles</h3><p>Each role is a set of permissions. Give roles to staff for all clinics or one clinic.</p></div></div>
+    <div class="content"><div class="panel">
+      <div class="li"><span class="grow"><b>Company admins</b><div class="sub">Everything · 1 person</div></span></div>
+      <div class="li"><span class="grow"><b>Clinic admins</b><div class="sub">42 permissions · 1 person</div></span></div>
+      <div class="li"><span class="grow"><b>Receptionists</b><div class="sub">18 permissions · 3 people</div></span></div>
+      <div class="li"><span class="grow"><b>Doctors</b><div class="sub">15 permissions · 3 people</div></span></div>
+      <div class="li"><span class="grow"><b>Nurses</b><div class="sub">9 permissions · 1 person</div></span></div>
+      <div class="li"><span class="grow"><b>Pharmacists</b><div class="sub">12 permissions · 1 person</div></span></div>
+      <div class="li"><span class="grow"><b>Billing staff</b><div class="sub">10 permissions · 0 people</div></span></div>
+    </div></div>
+  </div>
+  <div class="sheet">
+    <div class="head"><b>Receptionists</b><span>✕</span></div>
+    <div class="body">
+      <div class="sub">Greyed-out permissions are ones you don't have yourself, so you can't give them.</div>
+      <div class="sec-title" style="margin:6px 0 0">Patients</div>
+      <div class="perm"><span class="box on"></span>Register and edit patients</div>
+      <div class="perm"><span class="box"></span>Merge duplicate patients</div>
+      <div class="sec-title" style="margin:6px 0 0">Reception</div>
+      <div class="perm"><span class="box on"></span>Check in, give tokens, call next</div>
+      <div class="perm"><span class="box on"></span>Book appointments</div>
+      <div class="sec-title" style="margin:6px 0 0">Billing</div>
+      <div class="perm"><span class="box on"></span>Bill and take payments</div>
+      <div class="perm"><span class="box"></span>Give discounts above 20 %</div>
+      <div class="perm off"><span class="box"></span>Refund payments</div>
+    </div>
+    <div class="foot"><button class="btn">Cancel</button><button class="btn primary">Save</button></div>
+  </div>
+</div></div>
+<ul class="notes"><li>The built-in roles are today's 17 (receptionist, doctor, nurse, pharmacist…). Company admins always have everything and can't be edited.</li></ul>
+
+<!-- 5. Plan -->
+<div class="screen-name">5 · Plan <small>company admins; read-only here, changes go to our team</small></div>
+<div class="scroller"><div class="frame">
+  <nav class="rail"><span class="logo"></span><span>Today</span><span>Billing</span><span>Pharmacy</span><span class="on">Settings</span></nav>
+  <aside class="side"><h2>Settings</h2><a>Organisation</a><a>Clinics</a><a>Staff</a><a>Roles</a><a class="on">Plan</a><a>Cloud sync</a></aside>
+  <div class="main">
+    <div class="top"><div><h3>Plan</h3><p>Your plan, what's in it and what you're using.</p></div><button class="btn">Ask to change plan</button></div>
+    <div class="content">
+      <div class="panel"><div class="sec" style="display:flex;justify-content:space-between;align-items:center">
+        <span><b style="font-size:17px">Clinic Plus</b> <span class="badge ok">Active</span><div class="sub">₹2,499 / month · renews 1 January 2027</div></span></div>
+        <div class="sec"><div class="sec-title">Modules</div><div class="mods">
+          <div class="mod">Booking <span class="badge ok">On</span></div><div class="mod">Reception <span class="badge ok">On</span></div><div class="mod">Billing <span class="badge ok">On</span></div>
+          <div class="mod">Pharmacy <span class="badge ok">On</span></div><div class="mod">WhatsApp <span class="badge ok">On</span></div><div class="mod">Laboratory <span class="badge">Not in plan</span></div>
+        </div></div></div>
+      <div class="cols">
+        <div class="panel"><div class="sec"><div class="sec-title">Usage this month</div>
+          <div style="margin-bottom:10px">Clinics <span class="sub">2 of 3</span><div class="meter"><i style="width:66%"></i></div></div>
+          <div style="margin-bottom:10px">WhatsApp numbers <span class="sub">1 of 1</span><div class="meter"><i class="warn" style="width:100%"></i></div><div class="sub">Limit reached — ask for an add-on</div></div>
+          <div>Appointments <span class="sub">1,240 of 3,000</span><div class="meter"><i style="width:41%"></i></div></div></div></div>
+        <div class="panel"><div class="sec"><div class="sec-title">Seats</div>
+          <div class="li" style="padding:6px 0"><span class="grow">Receptionists</span><span>3 of 3</span></div>
+          <div class="li" style="padding:6px 0"><span class="grow">Doctors</span><span>3 of 5</span></div>
+          <div class="li" style="padding:6px 0"><span class="grow">Pharmacists</span><span>1 of 2</span></div>
+          <div class="li" style="padding:6px 0"><span class="grow">Clinic admins</span><span>1 of 2</span></div></div></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+<ul class="notes"><li>Modules and limits are set by super admin (already built); this page shows them. "Ask to change plan" sends a note to our team, like today.</li></ul>
+
+<!-- 6. Phone -->
+<div class="screen-name">6 · Phone (under 700 px): Staff</div>
+<div class="pair">
+  <div class="phone">
+    <div class="top"><div><h3 style="font-size:17px">Staff</h3><p class="sub">‹ Settings</p></div><button class="btn primary">Add</button></div>
+    <div class="content">
+      <div class="search" style="border:1px solid #C9D2CF;border-radius:8px;padding:8px 12px;color:var(--muted);background:#fff">Search staff</div>
+      <div class="panel">
+        <div class="li"><span class="av">AN</span><span class="grow"><b>Anu</b><div class="sub">Receptionist · PMN</div></span>›</div>
+        <div class="li"><span class="av">AM</span><span class="grow"><b>Dr. Anu Mathew</b><div class="sub">Doctor · PMN</div></span>›</div>
+        <div class="li"><span class="av">SH</span><span class="grow"><b>Shibu</b><div class="sub">Pharmacist · PMN</div></span>›</div>
+        <div class="li"><span class="av">RK</span><span class="grow"><b>Riyas K</b><div class="sub">Clinic admin · All</div></span>›</div>
+      </div>
+    </div>
+    <div class="tabsb"><span>Today</span><span>Billing</span><span>Pharmacy</span><span class="on">Settings</span></div>
+  </div>
+  <ul class="notes" style="margin:0">
+    <li><b>Phone:</b> Settings opens as a list (Organisation, Clinics, Staff, Roles, Plan, Cloud sync); each opens full screen with ‹ Settings to go back. Sheets open full screen.</li>
+    <li><b>Tablet (700–1099 px):</b> the side list becomes a row of chips under the title; sheets take 60 % of the width.</li>
+    <li><b>Who sees what:</b> company admins — all five; clinic admins — Clinics (their own), Staff and Roles for their clinics; nobody else sees Settings.</li>
+    <li><b>Offline on a clinic PC:</b> all of this works and syncs later. Two admins editing the same thing apart: the later change wins (Cloud sync).</li>
+  </ul>
+</div>
+<div style="height:40px"></div>
+</body></html>
