@@ -14,7 +14,7 @@ pub enum Page {
     Billing,
     Pharmacy,
     WhatsApp,
-    Sync,
+    Settings,
 }
 
 impl Page {
@@ -24,7 +24,7 @@ impl Page {
             Page::Billing => "Billing",
             Page::Pharmacy => "Pharmacy",
             Page::WhatsApp => "WhatsApp",
-            Page::Sync => "Cloud sync",
+            Page::Settings => "Settings",
         }
     }
     fn icon(self) -> &'static str {
@@ -33,7 +33,7 @@ impl Page {
             Page::Billing => "billing",
             Page::Pharmacy => "pharmacy",
             Page::WhatsApp => "whatsapp",
-            Page::Sync => "database",
+            Page::Settings => "settings",
         }
     }
 }
@@ -54,7 +54,7 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
         v.push(Page::WhatsApp);
     }
     if s.is_admin() {
-        v.push(Page::Sync);
+        v.push(Page::Settings);
     }
     v
 }
@@ -184,6 +184,7 @@ fn Shell(session: Session) -> impl IntoView {
     let short = initials(&session.user.name);
     let clinic = session.clinic.name.clone();
     let is_admin = session.is_admin();
+    let company_admin = session.user.roles.iter().chain(std::iter::once(&session.user.role)).any(|r| r == "company_admin");
     view! {
         <div class="shell">
             <nav class="rail" aria-label="Main">
@@ -258,7 +259,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
                     Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),
-                    Page::Sync => view! { <pages::sync::CloudSync/> }.into_any(),
+                    Page::Settings => view! { <pages::settings::Settings company_admin=company_admin/> }.into_any(),
                 }}
             </main>
             <footer class="status">

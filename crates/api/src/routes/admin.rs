@@ -1,0 +1,182 @@
+//! Settings for admins (mock-up docs/mockups/admin-setup.html): organisation, clinics with departments and rooms,
+//! staff, roles and the plan. Company admins change everything; clinic admins their own clinics and staff.
+
+use crate::error::ApiResult;
+use crate::routes::platform::MODULES;
+use crate::{ApiError, AppState, Auth};
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::request::Parts;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clinicflow_store::repo::admin::{self, Clinic, Department, Organisation, Room, Scope, StaffInput};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/admin/organisation", get(organisation).post(save_organisation))
+        .route("/admin/clinics", get(clinics).post(new_clinic))
+        .route("/admin/clinics/{id}", get(clinic).post(save_clinic))
+        .route("/admin/clinics/{id}/departments", post(save_department))
+        .route("/admin/clinics/{id}/rooms", post(save_room))
+        .route("/admin/staff", get(staff).post(new_staff))
+        .route("/admin/staff/{id}", post(save_staff))
+        .route("/admin/staff/{id}/access", post(access))
+        .route("/admin/staff/{id}/password", post(password))
+        .route("/admin/roles", get(roles))
+        .route("/admin/roles/{key}", post(save_role))
+        .route("/admin/plan", get(plan))
+        .route("/admin/plan/request", post(plan_request))
+}
+
+/// A signed-in admin and what they may change.
+pub struct Admin {
+    pub a: Auth,
+    pub scope: Scope,
+}
+
+impl FromRequestParts<AppState> for Admin {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let a = Auth::from_request_parts(parts, state).await?;
+        let scope = admin::scope(&a.db, &a.user.id).await?;
+        if !scope.all && scope.clinics.is_empty() {
+            return Err(ApiError::forbidden("Only an admin can open Settings"));
+        }
+        Ok(Admin { a, scope })
+    }
+}
+
+impl Admin {
+    fn company(&self) -> Result<(), ApiError> {
+        if self.scope.company_admin { Ok(()) } else { Err(ApiError::forbidden("Only a company admin can change this")) }
+    }
+}
+
+fn ok<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": v})))
+}
+
+async fn organisation(ad: Admin) -> ApiResult<Json<Value>> {
+    ok(admin::organisation(&ad.a.db).await?)
+}
+
+async fn save_organisation(ad: Admin, Json(o): Json<Organisation>) -> ApiResult<Json<Value>> {
+    ad.company()?;
+    ok(admin::save_organisation(&ad.a.db, &o).await?)
+}
+
+async fn clinics(ad: Admin) -> ApiResult<Json<Value>> {
+    ok(admin::clinics(&ad.a.db, &ad.scope).await?)
+}
+
+async fn clinic(ad: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    if !ad.scope.clinic(&id) {
+        return Err(ApiError::forbidden("You can only open your own clinics"));
+    }
+    let db = &ad.a.db;
+    ok(json!({
+        "clinic": admin::clinic(db, &id).await?,
+        "departments": admin::departments(db, &id).await?,
+        "rooms": admin::rooms(db, &id).await?,
+    }))
+}
+
+async fn new_clinic(ad: Admin, Json(mut c): Json<Clinic>) -> ApiResult<Json<Value>> {
+    c.id.clear();
+    ok(admin::save_clinic(&ad.a.db, &ad.scope, &c).await?)
+}
+
+async fn save_clinic(ad: Admin, Path(id): Path<String>, Json(mut c): Json<Clinic>) -> ApiResult<Json<Value>> {
+    c.id = id;
+    ok(admin::save_clinic(&ad.a.db, &ad.scope, &c).await?)
+}
+
+async fn save_department(ad: Admin, Path(id): Path<String>, Json(mut d): Json<Department>) -> ApiResult<Json<Value>> {
+    d.clinic_id = id;
+    ok(admin::save_department(&ad.a.db, &ad.scope, &d).await?)
+}
+
+async fn save_room(ad: Admin, Path(id): Path<String>, Json(mut r): Json<Room>) -> ApiResult<Json<Value>> {
+    r.clinic_id = id;
+    ok(admin::save_room(&ad.a.db, &ad.scope, &r).await?)
+}
+
+async fn staff(ad: Admin) -> ApiResult<Json<Value>> {
+    ok(admin::staff(&ad.a.db, &ad.scope).await?)
+}
+
+async fn new_staff(ad: Admin, Json(s): Json<StaffInput>) -> ApiResult<Json<Value>> {
+    ok(admin::save_staff(&ad.a.db, &ad.scope, &ad.a.user.id, None, &s).await?)
+}
+
+async fn save_staff(ad: Admin, Path(id): Path<String>, Json(s): Json<StaffInput>) -> ApiResult<Json<Value>> {
+    ok(admin::save_staff(&ad.a.db, &ad.scope, &ad.a.user.id, Some(&id), &s).await?)
+}
+
+#[derive(Deserialize)]
+struct Access {
+    on: bool,
+}
+
+async fn access(ad: Admin, Path(id): Path<String>, Json(b): Json<Access>) -> ApiResult<Json<Value>> {
+    ok(admin::set_access(&ad.a.db, &ad.scope, &ad.a.user.id, &id, b.on).await?)
+}
+
+#[derive(Deserialize)]
+struct Password {
+    password: String,
+}
+
+async fn password(ad: Admin, Path(id): Path<String>, Json(b): Json<Password>) -> ApiResult<Json<Value>> {
+    admin::reset_password(&ad.a.db, &ad.scope, &id, &b.password).await?;
+    ok(json!({"ok": true}))
+}
+
+async fn roles(ad: Admin) -> ApiResult<Json<Value>> {
+    ok(json!({
+        "roles": admin::roles(&ad.a.db).await?,
+        "permissions": admin::permission_list(),
+        "mine": ad.a.user.permissions,
+        "company_admin": ad.scope.company_admin,
+    }))
+}
+
+#[derive(Deserialize)]
+struct RoleBody {
+    permissions: Vec<String>,
+}
+
+async fn save_role(ad: Admin, Path(key): Path<String>, Json(b): Json<RoleBody>) -> ApiResult<Json<Value>> {
+    ok(admin::set_role(&ad.a.db, &ad.scope, &ad.a.user.permissions, &key, &b.permissions).await?)
+}
+
+async fn plan(ad: Admin) -> ApiResult<Json<Value>> {
+    ad.company()?;
+    let t = &ad.a.tenant;
+    let modules: Vec<Value> = MODULES.iter().map(|(k, label)| json!({"key": k, "label": label, "on": t.has_module(k)})).collect();
+    ok(json!({
+        "modules": modules,
+        "whatsapp_numbers_limit": t.whatsapp_numbers_limit,
+        "usage": admin::usage(&ad.a.db).await?,
+    }))
+}
+
+#[derive(Deserialize)]
+struct PlanRequest {
+    #[serde(default)]
+    note: String,
+}
+
+/// "Ask to change plan": a note for our team, in super admin's Activity.
+async fn plan_request(State(s): State<AppState>, ad: Admin, Json(b): Json<PlanRequest>) -> ApiResult<Json<Value>> {
+    ad.company()?;
+    let note = b.note.trim();
+    if note.is_empty() {
+        return Err(ApiError::invalid("Write what you would like to change"));
+    }
+    let detail = format!("{} ({}): {}", ad.a.user.name, ad.a.user.email, note.chars().take(1000).collect::<String>());
+    clinicflow_store::platform::audit(s.tenants.control(), None, "plan.change_requested", Some(&ad.a.tenant.id), &detail).await?;
+    ok(json!({"ok": true}))
+}

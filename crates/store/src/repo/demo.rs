@@ -58,6 +58,7 @@ pub async fn seed(db: &Db) -> Result<bool> {
 
     let mut user_ids = HashMap::new();
     for (email, name, role) in [
+        ("owner@demo", "Owner", Role::CompanyAdmin),
         ("admin@demo", "Clinic admin", Role::ClinicAdmin),
         ("reception@demo", "Anu", Role::Receptionist),
         ("pharmacy@demo", "Shibu", Role::Pharmacist),

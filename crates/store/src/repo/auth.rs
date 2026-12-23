@@ -29,6 +29,9 @@ pub struct User {
     pub role: String,
     pub roles: Vec<String>,
     pub clinic_id: Option<String>,
+    /// What the user may do: their roles' permissions, with the company's changes (Settings › Roles).
+    #[serde(default)]
+    pub permissions: Vec<String>,
 }
 
 impl User {
@@ -40,6 +43,9 @@ impl User {
     }
     pub fn is_admin(&self) -> bool {
         self.role_list().iter().any(|r| r.is_admin())
+    }
+    pub fn may(&self, p: clinicflow_domain::roles::Permission) -> bool {
+        self.permissions.iter().any(|x| x == p.as_str())
     }
 }
 
@@ -189,10 +195,34 @@ pub async fn user_by_id(db: &Db, id: &str) -> Result<User> {
             .bind(id)
             .fetch_optional(db.pool())
             .await?;
-    Ok(User { id: u.id, email: u.email, name: u.name, role: roles.first().cloned().unwrap_or_default(), roles, clinic_id })
+    let role_list: Vec<Role> = roles.iter().filter_map(|r| Role::parse(r)).collect();
+    let permissions = permissions_of(db, &role_list).await?.into_iter().map(|p| p.as_str().to_owned()).collect();
+    Ok(User { id: u.id, email: u.email, name: u.name, role: roles.first().cloned().unwrap_or_default(), roles, clinic_id, permissions })
 }
 
 pub async fn logout(db: &Db, token: &str) -> Result<()> {
     sqlx::query(&db.sql("DELETE FROM sessions WHERE token_hash = ?")).bind(token_hash(token)).execute(db.pool()).await?;
     Ok(())
+}
+
+/// The company's changes to one role's permissions (Settings › Roles).
+pub async fn role_changes(db: &Db, role: Role) -> Result<Vec<(clinicflow_domain::roles::Permission, bool)>> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(&db.sql("SELECT permission, allowed FROM role_permissions WHERE role_key = ? AND deleted_at IS NULL"))
+        .bind(role.as_str())
+        .fetch_all(db.pool())
+        .await?;
+    Ok(rows.into_iter().filter_map(|(p, a)| clinicflow_domain::roles::Permission::parse(&p).map(|p| (p, a == 1))).collect())
+}
+
+/// Everything any of these roles may do.
+pub async fn permissions_of(db: &Db, roles: &[Role]) -> Result<Vec<clinicflow_domain::roles::Permission>> {
+    let mut out = Vec::new();
+    for r in roles {
+        for p in clinicflow_domain::roles::effective(*r, &role_changes(db, *r).await?) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    Ok(out)
 }

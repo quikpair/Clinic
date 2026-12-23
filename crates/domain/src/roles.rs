@@ -135,6 +135,78 @@ impl Role {
 }
 
 /// Any of the roles allows it.
+impl Permission {
+    pub const ALL: [Permission; 10] = [
+        Permission::PatientsView,
+        Permission::PatientsEdit,
+        Permission::EncountersCheckIn,
+        Permission::EncountersFinish,
+        Permission::InvoicesCreate,
+        Permission::PaymentsCollect,
+        Permission::InvoicesDiscountAny,
+        Permission::PharmacySell,
+        Permission::WhatsAppReply,
+        Permission::WhatsAppManage,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Permission::PatientsView => "patients.view",
+            Permission::PatientsEdit => "patients.edit",
+            Permission::EncountersCheckIn => "encounters.check_in",
+            Permission::EncountersFinish => "encounters.finish",
+            Permission::InvoicesCreate => "invoices.create",
+            Permission::PaymentsCollect => "payments.collect",
+            Permission::InvoicesDiscountAny => "invoices.discount_any",
+            Permission::PharmacySell => "pharmacy.sell",
+            Permission::WhatsAppReply => "whatsapp.reply",
+            Permission::WhatsAppManage => "whatsapp.manage",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Permission> {
+        Permission::ALL.into_iter().find(|p| p.as_str() == s)
+    }
+
+    /// What staff see in Settings › Roles.
+    pub fn label(self) -> &'static str {
+        match self {
+            Permission::PatientsView => "See patients",
+            Permission::PatientsEdit => "Register and edit patients",
+            Permission::EncountersCheckIn => "Check in, give tokens, call next",
+            Permission::EncountersFinish => "Finish consultations",
+            Permission::InvoicesCreate => "Make bills",
+            Permission::PaymentsCollect => "Take payments",
+            Permission::InvoicesDiscountAny => "Give discounts above the usual limit",
+            Permission::PharmacySell => "Sell at the pharmacy counter",
+            Permission::WhatsAppReply => "Reply to patients on WhatsApp",
+            Permission::WhatsAppManage => "Connect and manage the WhatsApp number",
+        }
+    }
+
+    pub fn group(self) -> &'static str {
+        match self {
+            Permission::PatientsView | Permission::PatientsEdit => "Patients",
+            Permission::EncountersCheckIn | Permission::EncountersFinish => "Reception and doctor",
+            Permission::InvoicesCreate | Permission::PaymentsCollect | Permission::InvoicesDiscountAny => "Billing",
+            Permission::PharmacySell => "Pharmacy",
+            Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",
+        }
+    }
+}
+
+/// A role's permissions after the company's changes (`changes`: permission → allowed). Company admins always have
+/// everything; their role cannot be changed.
+pub fn effective(role: Role, changes: &[(Permission, bool)]) -> Vec<Permission> {
+    Permission::ALL
+        .into_iter()
+        .filter(|p| match changes.iter().find(|(q, _)| q == p) {
+            Some((_, allowed)) if role != Role::CompanyAdmin => *allowed,
+            _ => role.can(*p),
+        })
+        .collect()
+}
+
 pub fn any_can(roles: &[Role], p: Permission) -> bool {
     roles.iter().any(|r| r.can(p))
 }
@@ -142,6 +214,18 @@ pub fn any_can(roles: &[Role], p: Permission) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_roles() {
+        let rec = effective(Role::Receptionist, &[(Permission::PaymentsCollect, false), (Permission::InvoicesDiscountAny, true)]);
+        assert!(!rec.contains(&Permission::PaymentsCollect));
+        assert!(rec.contains(&Permission::InvoicesDiscountAny));
+        assert!(rec.contains(&Permission::PatientsEdit), "unchanged ones keep the default");
+        assert_eq!(effective(Role::CompanyAdmin, &[(Permission::PatientsView, false)]).len(), Permission::ALL.len());
+        for p in Permission::ALL {
+            assert_eq!(Permission::parse(p.as_str()), Some(p));
+        }
+    }
 
     #[test]
     fn permissions() {

@@ -49,7 +49,8 @@ Nothing here is used by a clinic yet.
 | 8 | Leptos UI: shell, sign-in, Today, Check in, billing, pharmacy, WhatsApp | built; desktop / tablet / phone checked in a browser |
 | 9 | Desktop app (Tauri) with PostgreSQL inside, first-run setup, quiet auto-update, Windows + Mac release workflow (D-10, doc 19) | built; run on this Mac (setup, sign-in, restart after a crash); installers are built on a `desktop-v*` tag |
 | 10 | Sync between a clinic PC and ClinicFlow online: "Connect to ClinicFlow online" at first run, push/pull every 20 s and on Sync now, newest change wins, reserved MRN blocks and PC codes in numbers (D-4), Cloud sync page (doc 03 §10) | built; tested on SQLite and Postgres and with two servers on this Mac. Still to do: LAN discovery, per-device scopes, WhatsApp sending from a PC |
-| 11 | Port of the rest of today's app (below) | after |
+| 11 | Settings for admins (mock-up `admin-setup.html`): Organisation, Clinics with departments and rooms, Staff (roles at each clinic, first password, reset password, turn off access), Roles (permission changes kept in `role_permissions`), Plan (read-only, "Ask to change plan" goes to super admin's Activity), Cloud sync moved under Settings. Company admins see everything; clinic admins their own clinics, staff and roles. Demo login `owner@demo` is a company admin | built; store test on SQLite and Postgres (CI), checked in the browser at desktop, tablet and phone sizes |
+| 12 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -96,7 +97,7 @@ cd apps/clinic-ui && trunk serve                 # web app on http://localhost:8
 CONTROL_DATABASE_URL=postgres://… CLINICFLOW_SEAL_KEY=… cargo run -p clinicflow-server   # cloud
 ```
 
-Demo sign-in (local only): clinic account `demo`; `reception@demo`, `pharmacy@demo` or `admin@demo`; password
+Demo sign-in (local only): clinic account `demo`; `reception@demo`, `pharmacy@demo`, `admin@demo` (clinic admin) or `owner@demo` (company admin); password
 `demo1234`.
 
 WhatsApp: set `WHATSAPP_DRIVER=meta` and the same `WHATSAPP_*` values as today's app (app id, app secret, verify token,

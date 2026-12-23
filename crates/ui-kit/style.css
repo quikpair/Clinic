@@ -368,3 +368,38 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 }
 /* First run: New clinic | Connect to ClinicFlow online. */
 .setup-way{margin:0 0 14px;width:min(380px,100%)}.setup-way .chips{display:flex;width:100%}.setup-way .chip{flex:1;justify-content:center;white-space:normal;text-align:center}
+
+/* Settings (admins): a side list on desktop, a scrolling row of chips on tablet and phone. */
+.settings{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;padding:var(--pad);max-width:1180px;align-items:start}
+.set-nav{display:grid;gap:2px;position:sticky;top:0}
+.set-item{text-align:left;min-height:var(--ctl);padding:0 12px;border:0;border-radius:var(--r-s);background:transparent;font-weight:700;color:var(--muted)}
+.set-item:hover{background:var(--zebra);color:var(--ink)}
+.set-item.on{background:var(--paper);color:var(--ink);box-shadow:inset 3px 0 0 var(--blue),0 0 0 1px var(--line)}
+.set-body{display:grid;gap:16px;min-width:0;align-content:start}
+.set-body>.page{padding:0}
+.set-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.section.spread{display:flex;flex-wrap:wrap}
+.set-search{max-width:320px;flex:1}
+.row-end{display:flex;gap:12px;align-items:center;justify-content:flex-end}
+.grant{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) var(--ctl);gap:8px;align-items:center}
+.grant.two{grid-template-columns:minmax(0,1fr) auto}
+.mods{display:flex;flex-wrap:wrap;gap:8px}
+.mod{display:inline-flex;align-items:center;gap:6px;padding:6px 12px 6px 9px;border-radius:999px;background:var(--ok-soft);color:var(--ok-d);font-weight:700;font-size:var(--fs-s)}
+.mod.off{background:var(--chrome);color:var(--muted)}
+.mod .ico{width:15px;height:15px}
+textarea.input.area{padding:9px 11px;min-height:84px;resize:vertical}
+label.check.muted{cursor:not-allowed}
+@container app (max-width:1099px){
+  .settings{grid-template-columns:minmax(0,1fr)}
+  .set-nav{display:flex;gap:6px;overflow-x:auto;position:static;padding-bottom:2px}
+  .set-item{flex:none;border-radius:999px;border:1px solid var(--edge);background:var(--paper);font-size:var(--fs-s);padding:0 14px}
+  .set-item.on{background:var(--ink);border-color:var(--ink);color:#fff;box-shadow:none}
+}
+@container app (max-width:699px){
+  .set-two{grid-template-columns:minmax(0,1fr)}
+  .set-search{max-width:none;flex:1}
+  .grant{grid-template-columns:minmax(0,1fr) var(--ctl)}
+  .grant>select:nth-child(2){grid-column:1;grid-row:2}
+  .grant.two{grid-template-columns:minmax(0,1fr)}
+  .row-end .btn{flex:1}
+}
