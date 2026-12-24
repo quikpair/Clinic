@@ -1,7 +1,7 @@
 //! A clinic PC and the cloud, as two databases: first copy, work on both sides, newest change wins, reserved MRNs,
 //! PC codes in numbers, clashes kept for a person. On Postgres when CF_TEST_POSTGRES is set, else SQLite.
 
-use clinicflow_store::repo::{billing, demo, encounters, patients};
+use clinicflow_store::repo::{billing, cash, demo, encounters, patients};
 use clinicflow_store::sync::{self, Applied, Link, Node, PullBody, PullReply, PushBody};
 use clinicflow_store::{Db, Result};
 
@@ -125,6 +125,17 @@ async fn clinic_pc_and_cloud_stay_in_step() {
     rename(&pc, &walk_in.id, "Fixed At Desk").await;
     sync::round(&pc, &link).await.unwrap();
     assert_eq!(name_of(&cloud, &walk_in.id).await, "Fixed At Desk");
+
+    // The cash drawer reaches the cloud too: every table that is meant to sync does.
+    let one = async |q: &str| sqlx::query_scalar::<_, String>(q).fetch_one(pc.pool()).await.unwrap();
+    let (user, clinic) = (one("SELECT id FROM users ORDER BY id LIMIT 1").await, one("SELECT id FROM clinics ORDER BY id LIMIT 1").await);
+    let mut tx = pc.begin().await.unwrap();
+    cash::open(&mut tx, &user, &clinic, 50_000).await.unwrap();
+    cash::spend(&mut tx, &user, &cash::ExpenseIn { category: "Tea".into(), amount: 4_000, note: None }).await.unwrap();
+    tx.commit().await.unwrap();
+    let (shifts, spent) = (count(&cloud, "cash_shifts").await, count(&cloud, "expenses").await);
+    sync::round(&pc, &link).await.unwrap();
+    assert_eq!((count(&cloud, "cash_shifts").await, count(&cloud, "expenses").await), (shifts + 1, spent + 1));
 
     // The same code made on both sides while apart: kept as a sync issue, nothing lost.
     for (db, id) in [(&pc, "svc-pc"), (&cloud, "svc-cloud")] {

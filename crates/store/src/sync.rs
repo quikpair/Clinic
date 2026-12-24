@@ -695,3 +695,27 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
     report.mrn_left = mrn_left(db).await?;
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    /// A table made for syncing but without `synced_at` is silently left out of sync.
+    #[test]
+    fn every_table_meant_to_sync_does() {
+        let mut tables: BTreeMap<String, String> = BTreeMap::new();
+        for (_, sql) in crate::migrate::TENANT {
+            for part in sql.split("CREATE TABLE IF NOT EXISTS ").skip(1) {
+                let (name, body) = part.split_once(" (").unwrap();
+                tables.insert(name.into(), body.split_once("\n);").map(|b| b.0).unwrap_or(body).into());
+            }
+            for part in sql.split("ALTER TABLE ").skip(1) {
+                let (name, change) = part.split_once(' ').unwrap();
+                tables.get_mut(name).unwrap().push_str(change.split(';').next().unwrap());
+            }
+        }
+        let left_out: Vec<&String> = tables.iter().filter(|(_, b)| b.contains("updated_by_device") && !b.contains("synced_at")).map(|(n, _)| n).collect();
+        assert!(left_out.is_empty(), "never synced: {left_out:?}");
+        assert!(tables.len() > 90);
+    }
+}
