@@ -29,10 +29,21 @@ impl Auth {
     }
 }
 
+/// An AI assistant's call to one of our own routes (`crate::assistant`). Only this server can attach it to a request.
+#[derive(Clone)]
+pub(crate) struct Assistant {
+    pub tenant: Tenant,
+    pub db: Db,
+    pub user: User,
+}
+
 impl FromRequestParts<AppState> for Auth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        if let Some(a) = parts.extensions.get::<Assistant>().cloned() {
+            return Ok(Auth { tenant: a.tenant, db: a.db, user: a.user, token: String::new() });
+        }
         let header = parts.headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
         let bearer = header.strip_prefix("Bearer ").ok_or_else(ApiError::unauthorized)?;
         let (slug, token) = bearer.split_once('.').ok_or_else(ApiError::unauthorized)?;

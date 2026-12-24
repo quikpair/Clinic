@@ -13,6 +13,9 @@ clinicflow-abdm.workspace = true
 axum.workspace = true
 reqwest.workspace = true
 tower-http.workspace = true
+# Already in the tree through axum: calls our own router for AI assistants.
+tower = { version = "0.5", features = ["util"] }
+base64.workspace = true
 # Already in the tree through axum; reads and writes search links (FHIR).
 url = "2"
 serde.workspace = true

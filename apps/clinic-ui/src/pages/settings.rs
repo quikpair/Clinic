@@ -29,6 +29,7 @@ enum Part {
     PayFirst,
     Import,
     Sharing,
+    Assistants,
     Abdm,
     Templates,
     Steps,
@@ -55,6 +56,7 @@ impl Part {
             Part::PayFirst => "Pay first",
             Part::Import => "Import data",
             Part::Sharing => "Data sharing",
+            Part::Assistants => "AI assistants",
             Part::Abdm => "ABHA (ABDM)",
             Part::Activity => "Activity",
             Part::Templates => "Doctor's templates",
@@ -98,6 +100,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::PayFirst,
             Part::Import,
             Part::Sharing,
+            Part::Assistants,
             Part::Abdm,
             Part::Activity,
             Part::Export,
@@ -118,6 +121,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Steps,
             Part::Messages,
             Part::Import,
+            Part::Assistants,
             Part::Sync,
         ]
     };
@@ -126,6 +130,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
         .into_iter()
         .filter(|p| match p {
             Part::Sharing => has("interoperability"),
+            Part::Assistants => has("ai_connectors"),
             Part::Abdm => has("abdm"),
             Part::Online | Part::PayFirst => has("billing"),
             Part::Tests => has("laboratory"),
@@ -164,6 +169,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::PayFirst => view! { <super::pay_first::PayFirstPart/> }.into_any(),
                     Part::Online => view! { <super::pay_online::OnlinePart/> }.into_any(),
                     Part::Import => view! { <super::imports::ImportPart/> }.into_any(),
+                    Part::Assistants => view! { <super::assistants::AssistantsPart/> }.into_any(),
                     Part::Sharing => view! { <super::sharing::SharingPart/> }.into_any(),
                     Part::Abdm => view! { <super::abdm::AbdmPart/> }.into_any(),
                     Part::Plan => view! { <super::plan::PlanPart/> }.into_any(),

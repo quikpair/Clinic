@@ -28,6 +28,9 @@ fn main() {
     } else if path == "/reset" {
         // The link in the "forgot password" email.
         leptos::mount::mount_to_body(pages::account::ResetPage);
+    } else if path == "/connect" {
+        // An AI assistant asks to act for a staff member.
+        leptos::mount::mount_to_body(pages::assistants::ConnectApp);
     } else if path == "/tv" || path == "/kiosk" {
         // A paired waiting-room TV or check-in kiosk: no staff sign-in.
         let kind = if path == "/tv" { screens::Kind::Tv } else { screens::Kind::Kiosk };

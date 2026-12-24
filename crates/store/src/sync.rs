@@ -250,6 +250,11 @@ pub async fn apply(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>]) -> Resul
             Ok(_) => {
                 sqlx::query("RELEASE SAVEPOINT sync_row").execute(&mut *tx.tx).await?;
                 out.applied += 1;
+                if t.name == "app_notifications" && here.is_none() {
+                    let text = |c: &str| row.get(c).and_then(Value::as_str).unwrap_or_default();
+                    let at = row.get("created_at").and_then(Value::as_i64).unwrap_or(0);
+                    crate::repo::staff_push::later(tx, text("id"), text("user_id"), text("type"), text("priority") == "high", at).await?;
+                }
                 if t.name == "stock_movements" && here.is_none() && add_movement(tx, &row).await? {
                     out.issues += 1;
                 }

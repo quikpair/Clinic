@@ -2,6 +2,7 @@ mod abdm;
 pub(crate) mod account;
 pub(crate) mod accounts;
 pub(crate) mod admin;
+mod ai;
 mod billing;
 pub(crate) mod bills;
 mod booking_steps;
@@ -57,8 +58,9 @@ async fn live(a: Auth, axum::extract::Query(q): axum::extract::Query<Since>) -> 
     changes(&a.db, &q).await
 }
 
-pub fn router(state: AppState) -> Router {
-    let api = Router::new()
+/// Everything under `/api`.
+pub(crate) fn api() -> Router<AppState> {
+    Router::new()
         .route("/health", get(|| async { Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})) }))
         .route("/live", get(live))
         .merge(account::routes())
@@ -94,9 +96,17 @@ pub fn router(state: AppState) -> Router {
         .merge(pay_online::routes())
         .merge(export::routes())
         .merge(doctor_tools::routes())
-        .merge(booking_steps::routes());
+        .merge(booking_steps::routes())
+        .merge(ai::routes())
+}
 
-    let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes()).merge(pay_online::webhook_routes()).merge(download::routes());
+pub fn router(state: AppState) -> Router {
+    let mut app = Router::new()
+        .nest("/api", api())
+        .merge(ai::public_routes())
+        .merge(whatsapp::webhook_routes())
+        .merge(pay_online::webhook_routes())
+        .merge(download::routes());
     if let Some(dir) = &state.ui_dir {
         // The web app (PWA); unknown paths get index.html so client-side routes work on reload.
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));

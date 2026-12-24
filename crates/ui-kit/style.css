@@ -686,6 +686,8 @@ tr.muted td{color:var(--muted)}
 /* Port step 9b: import */
 .import .section{display:grid;gap:10px}.import p{margin:0}.import .section.actions{display:flex;align-items:center}
 .file-btn{position:relative;cursor:pointer}.file-btn input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.file-btn:focus-within{outline:2px solid var(--blue-d);outline-offset:2px}
+.consent{width:min(440px,100%)}
+.ai-calls{margin:0;padding:0;list-style:none;display:grid;gap:6px;max-height:320px;overflow-y:auto}
 .key-text{overflow-wrap:anywhere;user-select:all;margin:6px 0 10px}
 .import-problems{max-height:320px;overflow:auto}
 /* Port step 9d: file storage */

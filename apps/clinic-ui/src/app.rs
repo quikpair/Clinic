@@ -247,6 +247,7 @@ fn Shell(session: Session) -> impl IntoView {
         })
     };
     load_notes();
+    spawn_local(crate::pages::my_notifications::renew(session.user.id.clone()));
     // Hand-overs (doctor finished, pay first, WhatsApp chat waiting) show up at once.
     crate::live::listen(false);
     crate::live::refresh(&["app_notifications"], 60, load_notes);

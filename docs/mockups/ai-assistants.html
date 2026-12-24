@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>AI assistants</title>
+<link rel="stylesheet" href="../../crates/ui-kit/style.css">
+<body><div class="page narrow" style="max-width:720px;margin:24px auto;display:grid;gap:16px">
+<h1>Settings › AI assistants (and My account, for staff whose role allows it)</h1>
+<div class="panel"><div class="section"><span class="section-title">Connect an assistant</span>
+<p class="muted">Claude, ChatGPT and others can look things up and do desk work in ClinicFlow for you. An assistant can do only what your own role allows. It never refunds, voids, deletes, writes prescriptions or messages patients.</p>
+<p>Add a connector in the assistant's settings and give it this address:</p><p class="mono key-text">https://clinic.example/mcp</p>
+<button class="btn small">Copy address</button></div>
+<details class="section"><summary>My assistant asks for a token instead</summary><div class="fields"><div class="field"><label>Which assistant is it for?</label><input class="input"></div><div class="field"><label>Works for</label><select class="input"><option>90 days</option></select></div></div>
+<label class="check"><input type="checkbox"> It may make changes, not only look</label><div class="row-end"><button class="btn">Make token</button></div></details></div>
+<div class="panel"><div class="list"><div class="li"><span class="grow"><strong>Claude</strong><div class="sub">Anita Rao. Looks and makes changes. Used 5 min ago, 42 times.</div></span><button class="btn small">What it did</button><button class="btn small">Stop…</button></div></div></div>
+<h1>The page an assistant opens</h1>
+<div class="panel" style="max-width:420px"><div class="section"><h2>Let Claude use ClinicFlow?</h2><p>It will act as <b>Anita Rao</b> at <b>Al Shifa Clinic</b>, and can do only what you can.</p>
+<label class="check"><input type="radio" name="a" checked> Only look things up</label><label class="check"><input type="radio" name="a"> Also make changes: book, register, bill and take payments</label>
+<p class="note-warn">What it reads, patients' details included, goes to that assistant's company. Allow it only if your clinic agrees.</p><p class="muted small">You go back to claude.ai.</p>
+<div class="row-end"><button class="btn">Don't allow</button><button class="btn primary">Allow</button></div></div></div>
+</div></body>

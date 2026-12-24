@@ -250,7 +250,7 @@ async fn push_on(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderM
     push::check(&b.phone)?;
     let phone = portal::Phone { link: format!("/p/{}", t.slug), ..b.phone };
     if b.hello {
-        s.whatsapp.push_hello(&phone, &t.name).await?;
+        s.whatsapp.push_hello(&phone, &format!("Your token, bookings and reports from {}.", t.name)).await?;
     }
     portal::push_on(&db, token(&h).unwrap_or_default(), &phone, &phone.link).await?;
     ok(true)

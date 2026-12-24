@@ -46,11 +46,16 @@ pub fn Account() -> impl IntoView {
                     <p class="muted">{format!("{}, {}", d.name, d.email)}</p>
                     <PasswordPart/>
                     <TwoStep on=d.two_step changed=Callback::new(move |_| load())/>
+                    <super::my_notifications::MyNotifications/>
                     <div class="panel"><div class="section">
                         <span class="section-title">"Where you are signed in"</span>
                         {d.devices.into_iter().map(|x| view! { <DeviceRow d=x changed=Callback::new(move |_| load())/> }).collect_view()}
                         {others.then(|| view! { <SignOut id=None label="Sign out everywhere else" changed=Callback::new(move |_| load())/> })}
                     </div></div>
+                    // Administrators have it in Settings.
+                    {expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| {
+                        s.has("ai_connectors") && !s.is_admin() && s.user.permissions.iter().any(|p| p == "ai.connect")
+                    })).then(|| view! { <super::assistants::AssistantsPart/> })}
                 }.into_any()
             }
         }}

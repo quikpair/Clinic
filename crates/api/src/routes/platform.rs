@@ -27,6 +27,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("patient_portal", "Patient portal"),
     ("interoperability", "Data sharing (FHIR)"),
     ("abdm", "ABHA and health records (ABDM)"),
+    ("ai_connectors", "AI assistants"),
     ("hrm", "HRM"),
     ("expenses", "Expenses"),
 ];

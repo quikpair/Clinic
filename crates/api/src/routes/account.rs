@@ -7,7 +7,9 @@ use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_store::repo::auth::User;
+use clinicflow_store::repo::portal::Phone;
 use clinicflow_store::repo::sign_in::{self, SignedIn};
+use clinicflow_store::repo::staff_push;
 use clinicflow_store::{StoreError, Tenant};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,6 +31,8 @@ pub fn routes() -> Router<AppState> {
         .route("/me/two-step/confirm", post(confirm))
         .route("/me/two-step/off", post(off))
         .route("/me/devices/sign-out", post(sign_out))
+        .route("/me/notifications", get(notifications).post(choose))
+        .route("/me/push", post(push_on).delete(push_off))
 }
 
 fn ok(v: Value) -> ApiResult<Json<Value>> {
@@ -192,6 +196,48 @@ async fn account(a: Auth) -> ApiResult<Json<Value>> {
         "two_step": sign_in::two_step_on(&a.db, &a.user.id).await?,
         "devices": sign_in::devices(&a.db, &a.user.id, &a.token).await?,
     }))
+}
+
+/// What reaches this person's devices, and whether this device gets anything.
+async fn notifications(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
+    ok(json!({
+        "key": s.whatsapp.push_key().await?,
+        "this_device": staff_push::is_on(&a.db, &a.token).await?,
+        "kinds": staff_push::choices(&a.db, &a.user.id, &a.user.role_list()).await?,
+    }))
+}
+
+#[derive(Deserialize)]
+struct Off {
+    off: Vec<String>,
+}
+
+async fn choose(a: Auth, Json(b): Json<Off>) -> ApiResult<Json<Value>> {
+    staff_push::choose(&a.db, &a.user.id, &b.off).await?;
+    ok(json!(true))
+}
+
+#[derive(Deserialize)]
+struct PushOn {
+    #[serde(flatten)]
+    phone: Phone,
+    #[serde(default)]
+    hello: bool,
+}
+
+async fn push_on(State(s): State<AppState>, a: Auth, Json(b): Json<PushOn>) -> ApiResult<Json<Value>> {
+    clinicflow_notify::push::check(&b.phone)?;
+    let phone = Phone { link: "/".into(), ..b.phone };
+    if b.hello {
+        s.whatsapp.push_hello(&phone, "You will hear about new work here.").await?;
+    }
+    staff_push::turn_on(&a.db, &a.user.id, &a.token, &phone).await?;
+    ok(json!(true))
+}
+
+async fn push_off(a: Auth) -> ApiResult<Json<Value>> {
+    staff_push::turn_off(&a.db, &a.token).await?;
+    ok(json!(true))
 }
 
 #[derive(Deserialize)]

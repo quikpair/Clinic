@@ -32,13 +32,13 @@ fn has(target: &JsValue, name: &str) -> bool {
     js_sys::Reflect::has(target, &name.into()).unwrap_or(false)
 }
 
-fn supported() -> bool {
+pub fn supported() -> bool {
     let Some(w) = web_sys::window() else { return false };
     has(&w, "PushManager") && has(&w, "Notification") && has(&w.navigator(), "serviceWorker")
 }
 
 /// An iPhone gives web pages notifications only once they are on the home screen.
-fn iphone() -> bool {
+pub fn iphone() -> bool {
     web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|a| a.contains("iPhone") || a.contains("iPad"))
 }
 
@@ -53,21 +53,37 @@ pub fn manifest() {
 
 /// Subscribe this browser and hand its address to the clinic. `hello`: turned on just now.
 async fn subscribe(hello: bool) -> Result<(), String> {
-    let no = |_: JsValue| "Notifications could not be turned on in this browser.".to_string();
     let key = api::get::<Data<Value>>(&path("/push")).await?.data["key"].as_str().unwrap_or_default().to_owned();
+    let body = address(&key, "/p/", hello).await?;
+    api::post::<Value>(&path("/push"), body).await.map(|_| ())
+}
+
+/// Ask the person; false when they or the browser said no.
+pub async fn ask() -> bool {
+    let asked = match Notification::request_permission() {
+        Ok(p) => JsFuture::from(p).await.ok().and_then(|v| v.as_string()),
+        Err(_) => None,
+    };
+    asked.as_deref() == Some("granted")
+}
+
+pub const BLOCKED: &str = "Notifications are blocked for this page. Allow them in the browser's settings, then try again.";
+
+/// This browser's address at its push service, for the pages under `under`.
+pub async fn address(key: &str, under: &str, hello: bool) -> Result<Value, String> {
+    let no = |_: JsValue| "Notifications could not be turned on in this browser.".to_string();
     let workers = web_sys::window().ok_or("No window")?.navigator().service_worker();
     let scope = RegistrationOptions::new();
-    scope.set_scope("/p/");
+    scope.set_scope(under);
     JsFuture::from(workers.register_with_options("/sw.js", &scope)).await.map_err(no)?;
     let reg: ServiceWorkerRegistration = JsFuture::from(workers.ready().map_err(no)?).await.map_err(no)?.unchecked_into();
     let options = PushSubscriptionOptionsInit::new();
     options.set_user_visible_only(true);
-    options.set_application_server_key(&key.into());
+    options.set_application_server_key(&JsValue::from_str(key));
     let sub = JsFuture::from(reg.push_manager().map_err(no)?.subscribe_with_options(&options).map_err(no)?).await.map_err(no)?;
     let text = js_sys::JSON::stringify(&sub).map_err(no)?.as_string().unwrap_or_default();
     let sub: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let body = json!({"endpoint": sub["endpoint"], "p256dh": sub["keys"]["p256dh"], "auth": sub["keys"]["auth"], "hello": hello});
-    api::post::<Value>(&path("/push"), body).await.map(|_| ())
+    Ok(json!({"endpoint": sub["endpoint"], "p256dh": sub["keys"]["p256dh"], "auth": sub["keys"]["auth"], "hello": hello}))
 }
 
 /// Browsers change a phone's address now and then: give the clinic today's.
@@ -86,15 +102,7 @@ pub fn PushCard() -> impl IntoView {
         busy.set(true);
         error.set(None);
         spawn_local(async move {
-            let asked = match Notification::request_permission() {
-                Ok(p) => JsFuture::from(p).await.ok().and_then(|v| v.as_string()),
-                Err(_) => None,
-            };
-            let r = if asked.as_deref() == Some("granted") {
-                subscribe(true).await
-            } else {
-                Err("Notifications are blocked for this page. Allow them in the browser's settings, then try again.".into())
-            };
+            let r = if ask().await { subscribe(true).await } else { Err(BLOCKED.into()) };
             busy.set(false);
             match r {
                 Ok(()) => {

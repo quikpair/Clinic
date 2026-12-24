@@ -179,3 +179,61 @@ async fn rated_once_and_told_on_the_phone() {
     assert_eq!(left, 0);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Staff: a device gets the kinds its owner wants, without names, until it signs out.
+#[tokio::test]
+async fn staff_choose_what_reaches_their_devices() {
+    use clinicflow_store::repo::notifications::{self, New, To};
+    use clinicflow_store::repo::{auth, staff_push};
+    let dir = std::env::temp_dir().join(format!("cf-sp-{}", clinicflow_domain::new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let url = |n: &'static str| clinicflow_store::testing::database_url(&dir, n);
+    let control = Db::connect(&url("control").await.unwrap(), "cloud").await.unwrap();
+    control.migrate_control().await.unwrap();
+    let tenants = Tenants::new(control, Sealer::from_base64(&Sealer::generate_base64()).unwrap());
+    let t = tenants.create("alshifa", "Al Shifa", &url("alshifa").await.unwrap(), "lab", 1).await.unwrap();
+    let db = tenants.db(&t).await.unwrap();
+    demo::seed(&db).await.unwrap();
+    let service = Arc::new(FakePush { status: Mutex::new(201), ..Default::default() });
+    let wa = WhatsApp::new(Config::fake(), Arc::new(FakeGraph::default()), tenants.clone()).with_push(service.clone());
+    let (token, doctor) = auth::login(&db, "doctor@demo", "demo1234", "d1").await.unwrap();
+    let phone = portal::Phone {
+        endpoint: "https://fcm.googleapis.com/fcm/send/staff".into(),
+        p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4".into(),
+        auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
+        link: String::new(),
+    };
+    let news = async |kind: &str, urgent: bool| {
+        let mut tx = db.begin().await.unwrap();
+        let n = New { to: To::User(&doctor.id), clinic_id: None, kind, title: "Asha".into(), body: "Asha".into(), action_url: None, urgent };
+        notifications::notify(&mut tx, n).await.unwrap();
+        tx.commit().await.unwrap();
+        wa.run_outbox(&db).await.unwrap();
+        service.got.lock().unwrap().len()
+    };
+    assert_eq!(news("lab.report", false).await, 0, "no device yet");
+    staff_push::turn_on(&db, &doctor.id, &token, &phone).await.unwrap();
+    assert!(staff_push::is_on(&db, &token).await.unwrap());
+    assert_eq!(news("lab.report", false).await, 1);
+
+    let kinds = staff_push::choices(&db, &doctor.id, &doctor.role_list()).await.unwrap();
+    assert!(kinds.iter().all(|k| k.on && k.key != "money"), "{kinds:?}");
+    assert!(staff_push::choose(&db, &doctor.id, &["nonsense".into()]).await.is_err());
+    staff_push::choose(&db, &doctor.id, &["lab".into()]).await.unwrap();
+    assert_eq!(news("lab.report", false).await, 1, "not wanted");
+    assert_eq!(news("lab.critical", true).await, 2, "urgent always comes");
+    assert_eq!(news("radiology.report", false).await, 3);
+    assert_eq!(notifications::for_user(&db, &doctor.id, 50).await.unwrap().iter().filter(|n| n.title == "Asha").count(), 5, "the bell has all");
+
+    // Words only, and nothing once it was read.
+    let mine = notifications::for_user(&db, &doctor.id, 50).await.unwrap();
+    let critical = mine.iter().find(|n| n.kind == "lab.critical").unwrap();
+    let (title, phones) = staff_push::message(&db, &critical.id).await.unwrap().unwrap();
+    assert_eq!((title.as_str(), phones.len()), ("Urgent: Critical lab result", 1));
+    notifications::mark_read(&db, &doctor.id, &critical.id).await.unwrap();
+    assert!(staff_push::message(&db, &critical.id).await.unwrap().is_none());
+
+    auth::logout(&db, &token).await.unwrap();
+    assert_eq!(news("radiology.report", false).await, 3, "signed out");
+    let _ = std::fs::remove_dir_all(dir);
+}

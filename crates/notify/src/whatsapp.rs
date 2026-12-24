@@ -12,7 +12,7 @@ use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Eve
 use clinicflow_store::repo::notifications::{self, New, To};
 use clinicflow_store::repo::patient_messages::{Choices, Timing};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
-use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, report_email, stock_alerts};
+use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, report_email, staff_push, stock_alerts};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -144,7 +144,7 @@ impl WhatsApp {
         WhatsApp { payments: Some(payments), ..self }
     }
 
-    pub(crate) fn public_url(&self) -> Option<&str> {
+    pub fn public_url(&self) -> Option<&str> {
         self.public_url.as_deref()
     }
 
@@ -744,6 +744,7 @@ impl WhatsApp {
                 "whatsapp.send" => self.job_send(db, &p).await,
                 "whatsapp.template" => self.job_template(db, &p).await,
                 "mail.report" => self.job_report(db, &p).await,
+                staff_push::JOB => self.job_staff_push(db, &p).await,
                 "whatsapp.booking_news" => self.job_booking_news(db, &p).await,
                 "whatsapp.flow_publish" => self.job_flow_publish(db, &p).await,
                 "whatsapp.coexistence_sync" => self.job_sync(db, &p).await,
@@ -813,15 +814,29 @@ impl WhatsApp {
         Ok(told)
     }
 
+    /// A notification for one of the staff, on their own devices.
+    async fn job_staff_push(&self, db: &Db, p: &Value) -> Result<()> {
+        let Some((title, phones)) = staff_push::message(db, p["id"].as_str().unwrap_or_default()).await? else { return Ok(()) };
+        let keys = push::keys(&self.tenants).await?;
+        for phone in phones {
+            match push::send(self.push.as_ref(), &keys, &phone, &title, "Open ClinicFlow to see it.").await {
+                Outcome::Sent => {}
+                Outcome::Gone => staff_push::gone(db, &phone.endpoint).await?,
+                Outcome::Failed(e) => tracing::warn!(error = %e, "staff notification not sent"),
+            }
+        }
+        Ok(())
+    }
+
     /// The key a browser subscribes with.
     pub async fn push_key(&self) -> Result<String> {
         Ok(push::keys(&self.tenants).await?.public)
     }
 
-    /// The first notification, to show the patient it works.
-    pub async fn push_hello(&self, phone: &portal::Phone, clinic: &str) -> Result<()> {
+    /// The first notification, to show that it works; `what` they will get.
+    pub async fn push_hello(&self, phone: &portal::Phone, what: &str) -> Result<()> {
         let keys = push::keys(&self.tenants).await?;
-        match push::send(self.push.as_ref(), &keys, phone, "Notifications are on", &format!("Your token, bookings and reports from {clinic}.")).await {
+        match push::send(self.push.as_ref(), &keys, phone, "Notifications are on", what).await {
             Outcome::Sent => Ok(()),
             Outcome::Gone => Err(WaError::Invalid("This phone did not accept notifications. Turn them on in the browser's settings.".into())),
             Outcome::Failed(e) => {

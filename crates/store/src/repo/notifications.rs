@@ -42,7 +42,7 @@ pub async fn notify(tx: &mut Tx, n: New<'_>) -> Result<()> {
         To::Role(r) => super::auth::users_with_role(tx, r).await?,
     };
     for user in users {
-        let id = clinicflow_domain::new_id();
+        let (id, now) = (clinicflow_domain::new_id(), now_ms());
         let q = tx.sql(
             "INSERT INTO app_notifications (id, clinic_id, user_id, type, priority, title, body, action_url, created_at, version, updated_at, updated_by_device) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
@@ -57,12 +57,13 @@ pub async fn notify(tx: &mut Tx, n: New<'_>) -> Result<()> {
             .bind(&n.title)
             .bind(&n.body)
             .bind(&n.action_url)
-            .bind(now_ms())
+            .bind(now)
             .bind(hlc)
             .bind(dev)
             .execute(&mut *tx.tx)
             .await?;
         tx.log("app_notifications", &id, "insert", &json!({"user_id": user, "type": n.kind})).await?;
+        super::staff_push::later(tx, &id, &user, n.kind, n.urgent, now).await?;
     }
     Ok(())
 }

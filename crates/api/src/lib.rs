@@ -1,5 +1,6 @@
 //! ClinicFlow HTTP API. The same router runs in the cloud (Postgres) and inside the clinic hub (SQLite).
 
+mod assistant;
 mod auth;
 mod error;
 mod excel;
