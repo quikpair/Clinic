@@ -2,6 +2,7 @@
 //! what is on the shelf, goods received from a supplier's bill, corrections with a reason, expiry, suppliers' accounts
 //! (bills, payments, returns). Every change of a quantity goes through [`post`], which writes the movement.
 
+use super::central::{LEVEL, REFILL};
 use super::lab::{V, insert, update};
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::{new_id, numbering};
@@ -184,7 +185,9 @@ pub struct Row {
     pub unit: String,
     pub schedule: String,
     pub tax_rate: i64,
+    /// This clinic's own level, else the medicine's.
     pub reorder_level: i64,
+    pub refill_to: Option<i64>,
     pub reorder_quantity: i64,
     pub on_shelf: i64,
     pub set_aside: i64,
@@ -217,7 +220,7 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
     let soon = plus_days(&d, 90);
     let s = "FROM stock s JOIN stock_batches b ON b.id = s.batch_id WHERE s.medicine_id = m.id AND s.location_id = ? AND s.deleted_at IS NULL";
     let sql = db.sql(&format!(
-        "SELECT m.id, m.code, m.name, m.generic_name, m.form, m.pack_size, m.unit, m.schedule, m.tax_rate, m.reorder_level, m.reorder_quantity, \
+        "SELECT m.id, m.code, m.name, m.generic_name, m.form, m.pack_size, m.unit, m.schedule, m.tax_rate, {LEVEL} AS reorder_level, {REFILL} AS refill_to, m.reorder_quantity, \
          CAST(COALESCE((SELECT SUM(s.qty_available) {s} AND b.status = 'active' AND b.expiry_date > ?), 0) AS BIGINT) AS on_shelf, \
          CAST(COALESCE((SELECT SUM(s.qty_damaged + s.qty_quarantine) {s}), 0) AS BIGINT) AS set_aside, \
          CAST(COALESCE((SELECT SUM(s.qty_available) {s} AND b.expiry_date <= ?), 0) AS BIGINT) AS expired, \
@@ -231,6 +234,8 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
     ));
     let like = format!("%{}%", q.trim().to_lowercase());
     let rows: Vec<Row> = sqlx::query_as(&sql)
+        .bind(clinic_id)
+        .bind(clinic_id)
         .bind(&loc)
         .bind(&d)
         .bind(&loc)

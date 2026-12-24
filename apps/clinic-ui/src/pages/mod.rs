@@ -2,6 +2,7 @@ pub mod abdm;
 pub mod billing;
 pub mod bills;
 pub mod bookings;
+pub mod central;
 pub mod consult;
 pub mod devices;
 pub mod doctors;

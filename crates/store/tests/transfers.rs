@@ -6,7 +6,7 @@ use clinicflow_domain::roles::Role;
 use clinicflow_store::Db;
 use clinicflow_store::repo::stock::{self, NewMedicine, Receive as Goods, ReceiveLine, SupplierIn};
 use clinicflow_store::repo::transfers::{self, Line, Receive, TransferIn, Who};
-use clinicflow_store::repo::{auth, notifications, purchasing, setup};
+use clinicflow_store::repo::{auth, central, notifications, purchasing, setup};
 use std::collections::BTreeMap;
 
 async fn shelf(db: &Db, clinic: &str, med: &str) -> i64 {
@@ -191,5 +191,48 @@ async fn between_clinics() {
         told,
         ["Paracetamol 650 mg is running low, Stock came short, Stock transfer to approve", "Paracetamol 650 mg is running low", "Stock is on the way", ""]
     );
+
+    // A central store: Main (40) buys for Branch (26) and Third (0). Nobody else sees its page.
+    sqlx::query("UPDATE medicines SET reorder_level = 50").execute(db.pool()).await.unwrap();
+    let everyone = Who { user_id: &owner, clinic: None, approver: true };
+    assert!(central::overview(&db, everyone).await.unwrap().central.is_none());
+    let mut tx = db.begin().await.unwrap();
+    assert!(central::supply(&mut tx, &[], everyone).await.is_err(), "not chosen yet");
+    assert!(central::choose(&mut tx, Some("nowhere")).await.is_err());
+    central::choose(&mut tx, Some(&main)).await.unwrap();
+    // Branch keeps less than the others; Third fills up to 95.
+    assert!(central::set_level(&mut tx, &branch, &pcm, 20, Some(20)).await.is_err());
+    central::set_level(&mut tx, &branch, &pcm, 20, None).await.unwrap();
+    central::set_level(&mut tx, &third, &pcm, 30, None).await.unwrap();
+    central::set_level(&mut tx, &third, &pcm, 30, Some(95)).await.unwrap();
+    tx.commit().await.unwrap();
+    let r = stock::shelf(&db, &third, "", "all").await.unwrap().rows.remove(0);
+    assert_eq!((r.reorder_level, r.refill_to), (30, Some(95)));
+    assert_eq!(stock::shelf(&db, &branch, "", "low").await.unwrap().low, 0, "26 is above its own level of 20");
+    assert!(!central::overview(&db, manager(&branch)).await.unwrap().mine);
+    let o = central::overview(&db, manager(&main)).await.unwrap();
+    assert_eq!(o.branches.iter().map(|b| (b.clinic.name.as_str(), b.lines[0].ask, b.lines[0].central_has)).collect::<Vec<_>>(), [("Third", 100, 40)]);
+    assert_eq!((o.buy[0].packs, o.buy[0].cost_per_pack), (6, Some(2_000)), "40 on the shelf, filled up to 100");
+    assert_eq!((o.month.transfers, o.month.came_pct), (1, 86), "26 of 30 came");
+
+    // Its transfer is made, then not asked again; what was promised must be bought too.
+    let give = [central::Give { clinic_id: third.clone(), medicine_id: pcm.clone(), quantity: 100 }];
+    let mut tx = db.begin().await.unwrap();
+    assert!(central::supply(&mut tx, &give, manager(&branch)).await.is_err(), "not the central store");
+    let made = central::supply(&mut tx, &give, manager(&main)).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(transfers::detail(&db, &made[0], manager(&third)).await.unwrap().row.transfer.status, "approved");
+    let o = central::overview(&db, manager(&main)).await.unwrap();
+    assert!(o.branches.is_empty());
+    assert_eq!((o.buy[0].promised, o.buy[0].packs), (100, 16), "60 short, and its own 100");
+
+    // One draft order for the supplier; then there is nothing left to buy.
+    let l = central::BuyLine { medicine_id: pcm.clone(), supplier_id: o.buy[0].supplier_id.clone().unwrap(), packs: 16, cost_per_pack: 2_000 };
+    let mut tx = db.begin().await.unwrap();
+    let made = central::order(&mut tx, &[l], manager(&main)).await.unwrap();
+    tx.commit().await.unwrap();
+    let d = purchasing::order(&db, &made[0]).await.unwrap();
+    assert_eq!((d.order.status.as_str(), d.items[0].packs), ("draft", 16));
+    assert!(central::overview(&db, manager(&main)).await.unwrap().buy.is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }

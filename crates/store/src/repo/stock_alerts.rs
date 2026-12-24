@@ -2,6 +2,7 @@
 //! reorder level is told once, when it happens. Each morning one notice sums up what expired on the shelf, what
 //! expires in 30, 60 or 90 days, and what is running low. Expired batches are never sold: every pick skips them.
 
+use super::central::LEVEL;
 use super::notifications::notify_clinic;
 use super::reminders::local;
 use crate::{Db, Result, Tx, day_of, today};
@@ -13,11 +14,12 @@ const MORNING: &str = "pharmacy.stock_today";
 
 /// Call after `taken` units left the shelf: tells the clinic when that took the medicine down to its reorder level.
 pub(crate) async fn went_low(tx: &mut Tx, clinic_id: &str, location_id: &str, medicine_id: &str, taken: i64) -> Result<()> {
-    let (name, level, left): (String, i64, i64) = sqlx::query_as(&tx.sql(
-        "SELECT m.name, m.reorder_level, CAST(COALESCE((SELECT SUM(s.qty_available) FROM stock s JOIN stock_batches b ON b.id = s.batch_id \
+    let (name, level, left): (String, i64, i64) = sqlx::query_as(&tx.sql(&format!(
+        "SELECT m.name, {LEVEL}, CAST(COALESCE((SELECT SUM(s.qty_available) FROM stock s JOIN stock_batches b ON b.id = s.batch_id \
          WHERE s.medicine_id = m.id AND s.location_id = ? AND s.deleted_at IS NULL AND b.status = 'active' AND b.expiry_date > ?), 0) AS BIGINT) \
          FROM medicines m WHERE m.id = ?",
-    ))
+    )))
+    .bind(clinic_id)
     .bind(location_id)
     .bind(today())
     .bind(medicine_id)
@@ -76,11 +78,13 @@ pub async fn morning(db: &Db, now: i64) -> Result<usize> {
             }
         }
         if !parts.is_empty() || monday {
-            let low: i64 = sqlx::query_scalar(&tx.sql(
-                "SELECT CAST(COUNT(*) AS BIGINT) FROM medicines m WHERE m.is_active = 1 AND m.deleted_at IS NULL AND m.reorder_level > 0 \
-                 AND m.reorder_level >= COALESCE((SELECT SUM(s.qty_available) FROM stock s JOIN stock_batches b ON b.id = s.batch_id \
+            let low: i64 = sqlx::query_scalar(&tx.sql(&format!(
+                "SELECT CAST(COUNT(*) AS BIGINT) FROM medicines m WHERE m.is_active = 1 AND m.deleted_at IS NULL AND {LEVEL} > 0 \
+                 AND {LEVEL} >= COALESCE((SELECT SUM(s.qty_available) FROM stock s JOIN stock_batches b ON b.id = s.batch_id \
                  WHERE s.medicine_id = m.id AND s.location_id = ? AND s.deleted_at IS NULL AND b.status = 'active' AND b.expiry_date > ?), 0)",
-            ))
+            )))
+            .bind(&clinic)
+            .bind(&clinic)
             .bind(&shelf)
             .bind(&day)
             .fetch_one(&mut *tx.tx)

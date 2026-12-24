@@ -15,6 +15,7 @@ pub fn routes() -> Router<AppState> {
         .route("/pharmacy/stock", get(shelf))
         .route("/pharmacy/stock/{medicine_id}", get(medicine))
         .route("/pharmacy/stock/adjust", post(adjust))
+        .route("/pharmacy/stock/{medicine_id}/level", post(level))
         .route("/pharmacy/catalog", post(add_medicine))
         .route("/pharmacy/receipts", get(receipts).post(receive))
         .route("/pharmacy/suppliers", get(suppliers).post(add_supplier))
@@ -62,6 +63,23 @@ async fn adjust(a: Auth, Json(b): Json<stock::Adjust>) -> ApiResult<Json<Value>>
     let c = clinic(&a).await?;
     let mut tx = a.db.begin().await?;
     stock::adjust(&mut tx, &c, &b, &a.user.id).await?;
+    tx.commit().await?;
+    ok(json!({"ok": true}))
+}
+
+#[derive(Deserialize)]
+struct Level {
+    reorder_level: i64,
+    #[serde(default)]
+    refill_to: Option<i64>,
+}
+
+/// This clinic's own reorder level.
+async fn level(a: Auth, Path(id): Path<String>, Json(b): Json<Level>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::PharmacyStock)?;
+    let c = clinic(&a).await?;
+    let mut tx = a.db.begin().await?;
+    clinicflow_store::repo::central::set_level(&mut tx, &c, &id, b.reorder_level, b.refill_to).await?;
     tx.commit().await?;
     ok(json!({"ok": true}))
 }

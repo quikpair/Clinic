@@ -24,6 +24,8 @@ pub(crate) struct Row {
     pub(crate) schedule: String,
     pub(crate) tax_rate: i64,
     pub(crate) reorder_level: i64,
+    #[serde(default)]
+    refill_to: Option<i64>,
     pub(crate) on_shelf: i64,
     pub(crate) set_aside: i64,
     #[serde(default)]
@@ -189,6 +191,9 @@ pub fn Stock() -> impl IntoView {
     let transfers = RwSignal::new(None::<super::transfers::List>);
     let load_transfers = move || get("/pharmacy/transfers".into(), transfers, error);
     load_transfers();
+    let central = RwSignal::new(None::<super::central::Overview>);
+    let load_central = move || get("/pharmacy/central".into(), central, error);
+    load_central();
     let load = move || {
         let t = tab.get_untracked();
         if ["all", "low", "expiring"].contains(&t.as_str()) {
@@ -213,6 +218,9 @@ pub fn Stock() -> impl IntoView {
             ("suppliers", "Suppliers".into()),
             ("received", "Received".into()),
         ];
+        if central.with(|c| c.as_ref().is_some_and(|c| c.useful())) {
+            all.insert(4, ("central", "Central store".into()));
+        }
         if let Some(m) = moving {
             all.insert(4, m);
         }
@@ -231,13 +239,14 @@ pub fn Stock() -> impl IntoView {
             <div class="chips" role="radiogroup" aria-label="Show">
                 {move || tabs().into_iter().map(|(key, label)| view! {
                     <button class="chip" role="radio" aria-checked=move || (tab.get() == key).to_string() class:on=move || tab.get() == key
-                        on:click=move |_| { open.set(None); tab.set(key.into()); }>{label}</button>
+                        on:click=move |_| { open.set(None); if key == "central" { load_central(); } tab.set(key.into()); }>{label}</button>
                 }).collect_view()}
             </div>
             {move || match tab.get().as_str() {
                 "suppliers" => view! { <Suppliers/> }.into_any(),
                 "orders" => view! { <super::orders::Orders/> }.into_any(),
                 "received" => view! { <Received/> }.into_any(),
+                "central" => view! { <super::central::CentralStore data=central reload=Callback::new(move |_| { load_central(); load_transfers(); })/> }.into_any(),
                 "transfers" => view! { <super::transfers::Transfers list=transfers reload=Callback::new(move |_| load_transfers())/> }.into_any(),
                 _ => view! {
                     <div class="lab-split" class:has-open=move || open.get().is_some()>
@@ -346,7 +355,20 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     let data = RwSignal::new(None::<MedicineStock>);
     let error = RwSignal::new(None::<String>);
     let fixing = RwSignal::new(None::<Batch>);
+    // Some((reorder at, fill up to)) while this clinic's level is being changed.
+    let level = RwSignal::new(None::<(String, String)>);
+    let busy = RwSignal::new(false);
     let load = move || get(format!("/pharmacy/stock/{}", id.get_value()), data, error);
+    let save_level = move || {
+        let Some((at, to)) = level.get_untracked() else { return };
+        let n = |s: &str| s.trim().parse::<i64>().unwrap_or(-1);
+        let body = json!({"reorder_level": n(&at), "refill_to": (!to.trim().is_empty()).then(|| n(&to))});
+        super::settings::save(format!("/pharmacy/stock/{}/level", id.get_value()), body, busy, error, move |_| {
+            level.set(None);
+            load();
+            reload.run(());
+        });
+    };
     Effect::new(move |_| {
         id.get_value();
         load();
@@ -366,8 +388,19 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
                                     m.generic_name.clone().map(|g| format!("{g} · ")).unwrap_or_default(), m.form, pack_word(&m.form), m.pack_size, m.unit,
                                     m.tax_rate, if m.schedule == "otc" { "OTC".to_string() } else { format!("Schedule {}", m.schedule.to_uppercase()) })}</p>
                             </div>
-                            <div class="stock-big"><b>{m.on_shelf}</b><span>{format!("on shelf · reorder at {}", m.reorder_level)}</span></div>
+                            <div class="stock-big"><b>{m.on_shelf}</b><span>{format!("on shelf · reorder at {}{}", m.reorder_level, m.refill_to.map(|r| format!(", up to {r}")).unwrap_or_default())}</span>
+                                <button class="btn small ghost" on:click=move |_| level.update(|l| *l = if l.is_some() { None } else { Some((m.reorder_level.to_string(), m.refill_to.map(|r| r.to_string()).unwrap_or_default())) })>"Change level"</button></div>
                         </div>
+                        <Show when=move || level.with(Option::is_some)>
+                            <div class="inline-form">
+                                <label class="inline-field">"Reorder at"<input class="input" inputmode="numeric" autocomplete="off" prop:value=move || level.get().map(|l| l.0).unwrap_or_default()
+                                    on:input=move |ev| level.update(|l| if let Some(l) = l { l.0 = event_target_value(&ev) })/></label>
+                                <label class="inline-field">"Fill up to"<input class="input" inputmode="numeric" autocomplete="off" placeholder="twice that" prop:value=move || level.get().map(|l| l.1).unwrap_or_default()
+                                    on:input=move |ev| level.update(|l| if let Some(l) = l { l.1 = event_target_value(&ev) })/></label>
+                                <button class="btn small primary" disabled=move || busy.get() on:click=move |_| save_level()>"Save"</button>
+                            </div>
+                            <p class="muted small">"Units, for this clinic only."</p>
+                        </Show>
                         {(m.set_aside > 0).then(|| view! { <p class="muted small">{format!("{} set aside (damaged or quarantine)", m.set_aside)}</p> })}
                     </div>
                     <div class="section">

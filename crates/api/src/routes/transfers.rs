@@ -5,7 +5,8 @@ use crate::{ApiError, AppState, Auth};
 use axum::extract::{Path, Query};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use clinicflow_domain::roles::Permission;
+use clinicflow_domain::roles::{Permission, Role};
+use clinicflow_store::repo::central;
 use clinicflow_store::repo::transfers::{self, Who};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,6 +16,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/pharmacy/transfers", get(list).post(create))
         .route("/pharmacy/transfers/medicines", get(find))
+        .route("/pharmacy/central", get(central_store))
+        .route("/pharmacy/central/choose", post(choose))
+        .route("/pharmacy/central/supply", post(supply))
+        .route("/pharmacy/central/order", post(order))
         .route("/pharmacy/transfers/{id}", get(detail))
         .route("/pharmacy/transfers/{id}/approve", post(approve))
         .route("/pharmacy/transfers/{id}/send", post(send))
@@ -52,6 +57,61 @@ struct Find {
 async fn find(a: Auth, Query(f): Query<Find>) -> ApiResult<Json<Value>> {
     who(&a)?;
     ok(transfers::find(&a.db, &f.from, &f.to, &f.q).await?)
+}
+
+/// Administrators of the whole company, not of one clinic.
+fn can_choose(a: &Auth) -> bool {
+    a.user.role_list().contains(&Role::CompanyAdmin)
+}
+
+/// As [`who`]; a company administrator works for every clinic here, whichever is their own.
+fn central_who(a: &Auth) -> Result<Who<'_>, ApiError> {
+    let w = who(a)?;
+    Ok(if can_choose(a) { Who { clinic: None, ..w } } else { w })
+}
+
+async fn central_store(a: Auth) -> ApiResult<Json<Value>> {
+    let mut v = json!(central::overview(&a.db, central_who(&a)?).await?);
+    v["can_choose"] = json!(can_choose(&a));
+    ok(v)
+}
+
+#[derive(Deserialize)]
+struct Choose {
+    #[serde(default)]
+    clinic: Option<String>,
+}
+
+async fn choose(a: Auth, Json(b): Json<Choose>) -> ApiResult<Json<Value>> {
+    a.module("pharmacy")?;
+    if !can_choose(&a) {
+        return Err(ApiError::forbidden("Only a company administrator can choose the central store"));
+    }
+    let mut tx = a.db.begin().await?;
+    central::choose(&mut tx, b.clinic.as_deref().filter(|c| !c.is_empty())).await?;
+    tx.commit().await?;
+    ok(json!({"ok": true}))
+}
+
+#[derive(Deserialize)]
+struct Lines<T> {
+    lines: Vec<T>,
+}
+
+async fn supply(a: Auth, Json(b): Json<Lines<central::Give>>) -> ApiResult<Json<Value>> {
+    let w = central_who(&a)?;
+    let mut tx = a.db.begin().await?;
+    let made = central::supply(&mut tx, &b.lines, w).await?;
+    tx.commit().await?;
+    ok(json!({"made": made.len()}))
+}
+
+async fn order(a: Auth, Json(b): Json<Lines<central::BuyLine>>) -> ApiResult<Json<Value>> {
+    let w = central_who(&a)?;
+    let mut tx = a.db.begin().await?;
+    let made = central::order(&mut tx, &b.lines, w).await?;
+    tx.commit().await?;
+    ok(json!({"made": made.len()}))
 }
 
 async fn create(a: Auth, Json(b): Json<transfers::TransferIn>) -> ApiResult<Json<Value>> {

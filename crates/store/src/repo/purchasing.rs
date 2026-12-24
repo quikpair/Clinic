@@ -317,6 +317,17 @@ pub struct Suggestion {
     pub cost_per_pack: Option<i64>,
 }
 
+/// Who a medicine last came from (id, name) and its cost per pack then.
+pub(crate) async fn last_supplier(db: &Db, medicine_id: &str) -> Result<Option<(Option<String>, Option<String>, i64)>> {
+    Ok(sqlx::query_as(&db.sql(
+        "SELECT r.supplier_id, s.name, gi.cost_per_pack FROM goods_receipt_items gi JOIN goods_receipts r ON r.id = gi.goods_receipt_id \
+         LEFT JOIN suppliers s ON s.id = r.supplier_id WHERE gi.medicine_id = ? ORDER BY r.created_at DESC LIMIT 1",
+    ))
+    .bind(medicine_id)
+    .fetch_optional(db.pool())
+    .await?)
+}
+
 /// Medicines at or under their reorder level: what is on the shelf and on order, and how many packs to order
 /// (the reorder quantity, or enough to reach twice the level), from the supplier they last came from.
 pub async fn suggestions(db: &Db) -> Result<Vec<Suggestion>> {
@@ -343,13 +354,7 @@ pub async fn suggestions(db: &Db) -> Result<Vec<Suggestion>> {
         if want <= 0 {
             continue;
         }
-        let last: Option<(Option<String>, Option<String>, i64)> = sqlx::query_as(&db.sql(
-            "SELECT r.supplier_id, s.name, gi.cost_per_pack FROM goods_receipt_items gi JOIN goods_receipts r ON r.id = gi.goods_receipt_id \
-             LEFT JOIN suppliers s ON s.id = r.supplier_id WHERE gi.medicine_id = ? ORDER BY r.created_at DESC LIMIT 1",
-        ))
-        .bind(&id)
-        .fetch_optional(db.pool())
-        .await?;
+        let last = last_supplier(db, &id).await?;
         let (supplier_id, supplier_name, cost) = match last {
             Some((s, n, c)) => (s, n, Some(c)),
             None => (None, None, None),

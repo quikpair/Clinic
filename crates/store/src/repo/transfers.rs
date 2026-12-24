@@ -22,7 +22,7 @@ pub struct Who<'a> {
 }
 
 impl Who<'_> {
-    fn at(&self, clinic_id: &str) -> bool {
+    pub(crate) fn at(&self, clinic_id: &str) -> bool {
         self.clinic.is_none_or(|c| c == clinic_id)
     }
 }
@@ -158,7 +158,7 @@ pub struct Detail {
 }
 
 /// Units a clinic can use of medicine `m`: binds the clinic, then today.
-const ON_SHELF: &str = "CAST(COALESCE((SELECT SUM(s.qty_available) FROM stock s JOIN stock_batches b ON b.id = s.batch_id \
+pub(crate) const ON_SHELF: &str = "CAST(COALESCE((SELECT SUM(s.qty_available) FROM stock s JOIN stock_batches b ON b.id = s.batch_id \
      JOIN inventory_locations l ON l.id = s.location_id JOIN warehouses w ON w.id = l.warehouse_id \
      WHERE s.medicine_id = m.id AND w.clinic_id = ? AND l.is_sellable = 1 AND s.deleted_at IS NULL AND b.status = 'active' AND b.expiry_date > ?), 0) AS BIGINT)";
 

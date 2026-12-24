@@ -111,7 +111,7 @@ fn badge(t: &Transfer) -> impl IntoView + use<> {
 }
 
 /// "3 strips" for 30 tablets of ten; nothing when it is not whole packs.
-fn packs(form: &str, pack_size: i64, n: i64) -> String {
+pub(crate) fn packs(form: &str, pack_size: i64, n: i64) -> String {
     if pack_size < 2 || n < 1 || n % pack_size != 0 {
         return String::new();
     }
