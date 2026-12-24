@@ -69,6 +69,8 @@ struct Allergy {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Rx {
+    #[serde(default)]
+    medicine_id: Option<String>,
     medicine_name: String,
     #[serde(default)]
     frequency: Option<String>,
@@ -94,8 +96,30 @@ struct FollowUp {
     due_date: String,
 }
 
+/// The top of a printed prescription.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Letterhead {
+    clinic: String,
+    address: String,
+    phone: Option<String>,
+    doctor: Option<String>,
+    qualification: Option<String>,
+    speciality: Option<String>,
+    registration: Option<String>,
+}
+
+/// A medicine from the pharmacy's list.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Listed {
+    id: String,
+    name: String,
+    generic_name: Option<String>,
+    in_stock: i64,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Consultation {
+    letterhead: Letterhead,
     encounter: Enc,
     #[serde(default)]
     phone: Option<String>,
@@ -153,6 +177,8 @@ struct TodayRow {
 #[derive(Clone, Debug, PartialEq)]
 struct Med {
     key: u32,
+    /// Picked from the pharmacy's list; None when typed freely.
+    id: RwSignal<Option<String>>,
     name: RwSignal<String>,
     morning: RwSignal<String>,
     noon: RwSignal<String>,
@@ -165,6 +191,7 @@ impl Med {
     fn new(key: u32) -> Self {
         Med {
             key,
+            id: RwSignal::new(None),
             name: RwSignal::new(String::new()),
             morning: RwSignal::new("1".into()),
             noon: RwSignal::new("0".into()),
@@ -173,9 +200,25 @@ impl Med {
             instructions: RwSignal::new("After food".into()),
         }
     }
+    /// The same medicine again, as last written.
+    fn again(key: u32, r: &Rx) -> Self {
+        let m = Med::new(key);
+        m.id.set(r.medicine_id.clone());
+        m.name.set(r.medicine_name.clone());
+        let f = r.frequency.clone().unwrap_or_default();
+        let dose: Vec<&str> = f.split('-').map(str::trim).collect();
+        if let [a, b, c] = dose[..] {
+            m.morning.set(a.into());
+            m.noon.set(b.into());
+            m.night.set(c.into());
+        }
+        m.days.set(r.duration_days.unwrap_or(0).to_string());
+        m.instructions.set(r.instructions.clone().unwrap_or_default());
+        m
+    }
     fn json(&self) -> Value {
         let n = |s: RwSignal<String>| s.get_untracked().trim().parse::<i64>().unwrap_or(0);
-        json!({"medicine_name": self.name.get_untracked().trim(), "morning": n(self.morning), "noon": n(self.noon), "night": n(self.night),
+        json!({"medicine_id": self.id.get_untracked(), "medicine_name": self.name.get_untracked().trim(), "morning": n(self.morning), "noon": n(self.noon), "night": n(self.night),
                "days": n(self.days), "instructions": self.instructions.get_untracked().trim()})
     }
 }
@@ -258,6 +301,7 @@ fn Visit(id: String) -> impl IntoView {
         })
     };
     load();
+    let print_it = RwSignal::new(false);
     // The form is built once per visit (typing is kept when the side panel reloads); a finished or amended note rebuilds it.
     let shape = Memo::new(move |_| {
         data.with(|d| d.as_ref().map(|c| (c.encounter.id.clone(), c.encounter.status == "finished", c.note.as_ref().map(|n| n.note_version).unwrap_or(0))))
@@ -284,9 +328,9 @@ fn Visit(id: String) -> impl IntoView {
                     <div class="consult">
                         {move || data.get().map(|c| view! { <Side c=c reload=reload/> })}
                         {if finished {
-                            view! { <Finished c=c.clone() reload=reload/> }.into_any()
+                            view! { <Finished c=c.clone() reload=reload print_it=print_it/> }.into_any()
                         } else {
-                            view! { <Form c=c.clone() data=data reload=reload/> }.into_any()
+                            view! { <Form c=c.clone() data=data reload=reload print_it=print_it/> }.into_any()
                         }}
                     </div>
                 }
@@ -496,7 +540,8 @@ fn area(label: &'static str, value: RwSignal<String>, dirty: RwSignal<bool>, row
 const FOLLOW: [(i64, &str); 5] = [(0, "None"), (3, "3 days"), (7, "1 week"), (14, "2 weeks"), (30, "1 month")];
 
 #[component]
-fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<()>) -> impl IntoView {
+fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<()>, print_it: RwSignal<bool>) -> impl IntoView {
+    let last = StoredValue::new(c.current_medicines.clone());
     let nav = expect_context::<Nav>();
     let eid = StoredValue::new(c.encounter.id.clone());
     let n = c.note.clone().unwrap_or_default();
@@ -610,6 +655,12 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                 Ok(_) => {
                     warning.set(None);
                     dirty.set(false);
+                    if print_it.get_untracked() {
+                        // Stay on this visit, now finished; it prints itself.
+                        busy.set(false);
+                        set_timeout(move || reload.run(()), std::time::Duration::ZERO);
+                        return;
+                    }
                     // Call the next patient and open them.
                     let next = next_patient().await;
                     busy.set(false);
@@ -658,9 +709,26 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                         <MedRow m=m.clone() on_remove=Callback::new(move |k: u32| meds.update(|v| v.retain(|x| x.key != k)))/>
                     </For>
                 </div>
+                <div class="row">
                 <button class="btn small" on:click=move |_| { let k = next_key.get_value(); next_key.set_value(k + 1); meds.update(|v| v.push(Med::new(k))); }>
                     <Icon name="plus"/>"Add medicine"
                 </button>
+                {(!last.with_value(Vec::is_empty)).then(|| view! {
+                    <button class="btn small ghost" on:click=move |_| {
+                        let mut k = next_key.get_value();
+                        meds.update(|v| {
+                            v.retain(|m| !m.name.get_untracked().trim().is_empty());
+                            for r in last.get_value() {
+                                if !v.iter().any(|m| m.name.get_untracked().trim().eq_ignore_ascii_case(&r.medicine_name)) {
+                                    v.push(Med::again(k, &r));
+                                    k += 1;
+                                }
+                            }
+                        });
+                        next_key.set_value(k);
+                    }>"Repeat last medicines"</button>
+                })}
+                </div>
             </fieldset>
             {has_lab.then(|| view! {
                 <fieldset class="field">
@@ -701,7 +769,10 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                     </div>
                 })}
                 <span class="muted small">{move || saved_at.get().map(|t| format!("Draft saved {}", clock(t))).unwrap_or_default()}</span>
-                <button class="btn primary" disabled=move || busy.get() on:click=move |_| complete(false)>"Complete & next"</button>
+                <span class="row">
+                    <button class="btn" disabled=move || busy.get() on:click=move |_| { print_it.set(true); complete(false) }>"Complete & print"</button>
+                    <button class="btn primary" disabled=move || busy.get() on:click=move |_| { print_it.set(false); complete(false) }>"Complete & next"</button>
+                </span>
             </div>
         </section>
     }
@@ -735,25 +806,62 @@ async fn next_patient() -> Option<String> {
 #[component]
 fn MedRow(m: Med, on_remove: Callback<u32>) -> impl IntoView {
     let key = m.key;
+    let has_list = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("pharmacy")));
+    let found = RwSignal::new(Vec::<Listed>::new());
+    let (name, picked) = (m.name, m.id);
+    let typed = move |v: String| {
+        name.set(v.clone());
+        picked.set(None);
+        if !has_list || v.trim().chars().count() < 2 {
+            found.set(vec![]);
+            return;
+        }
+        spawn_local(async move {
+            if let Ok(r) = api::get::<Data<Vec<Listed>>>(&format!("/pharmacy/medicines?q={}", api::q(v.trim()))).await
+                && name.try_get_untracked().is_some_and(|now| now == v)
+            {
+                found.set(r.data.into_iter().take(6).collect());
+            }
+        });
+    };
     let small = |label: &'static str, s: RwSignal<String>| {
         view! { <input class="input dose" inputmode="numeric" aria-label=label title=label prop:value=move || s.get() on:input=move |ev| s.set(event_target_value(&ev))/> }
     };
     view! {
         <div class="med">
-            <input class="input" placeholder="Medicine and strength, e.g. Paracetamol 650" aria-label="Medicine" prop:value=move || m.name.get() on:input=move |ev| m.name.set(event_target_value(&ev))/>
+            <input class="input" placeholder="Medicine and strength, e.g. Paracetamol 650" aria-label="Medicine" autocomplete="off" prop:value=move || name.get() on:input=move |ev| typed(event_target_value(&ev))/>
             <div class="med-dose">
                 {small("Morning", m.morning)}<span>"-"</span>{small("Noon", m.noon)}<span>"-"</span>{small("Night", m.night)}
                 <span class="muted small">"for"</span>{small("Days", m.days)}<span class="muted small">"days"</span>
             </div>
             <input class="input" placeholder="e.g. After food" aria-label="Instructions" prop:value=move || m.instructions.get() on:input=move |ev| m.instructions.set(event_target_value(&ev))/>
             <button class="btn icon ghost" aria-label="Remove medicine" on:click=move |_| on_remove.run(key)><Icon name="close"/></button>
+            <div class="list picks med-picks">
+                {move || found.get().into_iter().map(|x| {
+                    let (id, full) = (x.id.clone(), x.name.clone());
+                    view! {
+                        <button class="li" on:click=move |_| { name.set(full.clone()); picked.set(Some(id.clone())); found.set(vec![]); }>
+                            <span class="grow">{x.name.clone()}<div class="sub">{x.generic_name.clone().unwrap_or_default()}</div></span>
+                            <span class="sub">{if x.in_stock > 0 { format!("{} in stock", x.in_stock) } else { "Not in stock".into() }}</span>
+                        </button>
+                    }
+                }).collect_view()}
+            </div>
         </div>
     }
 }
 
 /// A finished visit: the final note, medicines and follow-up, with Amend.
 #[component]
-fn Finished(c: Consultation, reload: Callback<()>) -> impl IntoView {
+fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>) -> impl IntoView {
+    let print = || {
+        let _ = window().print();
+    };
+    if print_it.get_untracked() {
+        print_it.set(false);
+        // After the page has drawn.
+        set_timeout(print, std::time::Duration::from_millis(300));
+    }
     let note = c.note.clone().unwrap_or_default();
     let amending = RwSignal::new(false);
     let advice = RwSignal::new(note.advice.clone().unwrap_or_default());
@@ -783,7 +891,10 @@ fn Finished(c: Consultation, reload: Callback<()>) -> impl IntoView {
             <ErrorNote error=error/>
             <div class="spread">
                 <Badge tone="ok">{format!("Done{}", if note.note_version > 1 { format!(" · amended (version {})", note.note_version) } else { String::new() })}</Badge>
-                <button class="btn small" on:click=move |_| amending.update(|a| *a = !*a)>"Amend"</button>
+                <span class="row">
+                    <button class="btn small" on:click=move |_| print()>"Print prescription"</button>
+                    <button class="btn small" on:click=move |_| amending.update(|a| *a = !*a)>"Amend"</button>
+                </span>
             </div>
             <dl class="facts">
                 {row("Main complaint", note.chief_complaint.clone())}
@@ -805,6 +916,51 @@ fn Finished(c: Consultation, reload: Callback<()>) -> impl IntoView {
                     <button class="btn primary" disabled=move || reason.get().trim().is_empty() on:click=amend>"Save amendment"</button>
                 </div>
             </Show>
+            <Prescription c=c/>
         </section>
+    }
+}
+
+/// "1-0-1" as a patient reads it.
+fn dose_words(f: &str) -> String {
+    let n: Vec<&str> = f.split('-').map(str::trim).collect();
+    let [a, b, c] = n[..] else { return f.to_owned() };
+    let parts: Vec<String> =
+        [(a, "morning"), (b, "noon"), (c, "night")].iter().filter(|(n, _)| *n != "0" && !n.is_empty()).map(|(n, w)| format!("{n} {w}")).collect();
+    if parts.is_empty() { "When needed".into() } else { parts.join(", ") }
+}
+
+/// The printed page (mock-up docs/mockups/prescription-print.html); on the screen it is hidden.
+#[component]
+fn Prescription(c: Consultation) -> impl IntoView {
+    let h = c.letterhead;
+    let e = c.encounter;
+    let note = c.note.unwrap_or_default();
+    let about = [e.age.map(|a| format!("{a} years")), e.gender.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let skills = [h.qualification, h.speciality].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let line = |label: &'static str, v: Option<String>| v.filter(|v| !v.trim().is_empty()).map(|v| view! { <p><b>{label}</b>": "{v}</p> });
+    let allergies = c.allergies.iter().map(|a| a.allergen.clone()).collect::<Vec<_>>().join(", ");
+    view! {
+        <article class="rx-print" aria-hidden="true">
+            <header>
+                <div><h1>{h.clinic}</h1><p>{h.address}</p>{h.phone.map(|p| view! { <p>"Phone "{p}</p> })}</div>
+                <div class="rx-doctor"><b>{h.doctor.clone()}</b><p>{skills}</p>{h.registration.map(|r| view! { <p>"Reg. no. "{r}</p> })}</div>
+            </header>
+            <div class="rx-patient"><span><b>{e.patient_name}</b>" "{about}</span><span>{e.mrn}</span><span>{super::bookings::day_text(&e.visit_date)}" "{e.visit_date.get(..4).unwrap_or_default().to_owned()}</span></div>
+            {line("Allergies", Some(allergies))}
+            {line("Complaint", note.chief_complaint)}
+            {line("Diagnosis", Some(c.diagnoses.iter().map(|d| d.text.clone()).collect::<Vec<_>>().join(", ")))}
+            {(!c.medicines.is_empty()).then(|| view! {
+                <table><thead><tr><th>"Medicine"</th><th>"How much"</th><th>"Days"</th><th>"Instructions"</th></tr></thead>
+                    <tbody>{c.medicines.iter().map(|m| view! {
+                        <tr><td><b>{m.medicine_name.clone()}</b></td><td>{dose_words(m.frequency.as_deref().unwrap_or_default())}</td>
+                            <td>{m.duration_days.filter(|d| *d > 0).map(|d| d.to_string())}</td><td>{m.instructions.clone()}</td></tr>
+                    }).collect_view()}</tbody></table>
+            })}
+            {line("Plan", note.plan)}
+            {line("Advice", note.advice)}
+            {c.follow_up.map(|f| view! { <p><b>"Come back on"</b>": "{super::bookings::day_text(&f.due_date)}</p> })}
+            <footer><span></span><span>"Signature"<br/>{h.doctor}</span></footer>
+        </article>
     }
 }

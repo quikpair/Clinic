@@ -124,12 +124,25 @@ async fn vitals_consultation_complete_and_amend() {
     };
     let err = cl::complete(&db, &e.id, &done, None).await.unwrap_err().to_string();
     assert!(err.contains("Penicillin"), "{err}");
+    // A relative of penicillin, by its own name or inside a brand from the medicine list.
+    let q = db.sql(
+        "INSERT INTO medicines (id, code, name, generic_name, form, pack_size, unit, default_mrp, tax_rate, schedule, requires_prescription, storage, reorder_level, reorder_quantity, is_active, version, updated_at, updated_by_device) \
+         VALUES ('brand', 'BR1', 'Novabrand 500', 'Amoxicillin 500 mg', 'capsule', 10, 'capsule', 1000, 1200, 'H', 1, 'room', 0, 0, 1, 1, 0, 'test')",
+    );
+    sqlx::query(&q).execute(db.pool()).await.unwrap();
+    let picked = MedicineIn { medicine_id: Some("brand".into()), ..med("Novabrand 500") };
+    for m in [med("Amoxicillin 500"), med("novabrand 500"), picked] {
+        let one = Complete { medicines: vec![m.clone()], ..Default::default() };
+        let err = cl::complete(&db, &e.id, &one, None).await.unwrap_err().to_string();
+        assert!(err.contains("allergy: Penicillin"), "{}: {err}", m.medicine_name);
+    }
     done.allergy_ok = true;
     let c = cl::complete(&db, &e.id, &done, None).await.unwrap();
     assert_eq!(c.encounter.status, "finished");
     let note = c.note.clone().unwrap();
     assert_eq!((note.status.as_str(), note.advice.as_deref()), ("final", Some("Fluids, rest")));
     assert_eq!(c.medicines.len(), 2);
+    assert!(!c.letterhead.clinic.is_empty() && !c.letterhead.address.contains('{') && c.letterhead.doctor.is_some());
     assert_eq!(c.follow_up.as_ref().unwrap().status, "pending");
     assert!(cl::save_draft(&db, &e.id, &NoteIn::default(), None).await.is_err(), "final notes are amended, not edited");
 

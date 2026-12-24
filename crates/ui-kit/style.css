@@ -686,5 +686,18 @@ tr.muted td{color:var(--muted)}
 .stars{display:flex;align-items:center;gap:2px;flex-wrap:wrap}.stars button{border:0;background:none;padding:0 3px;min-height:44px;min-width:44px;font-size:34px;line-height:1;color:#B4BFBB;cursor:pointer}
 .stars button.on{color:#C98512}.stars .sub{margin-left:8px}
 @media print{.portal .chips,.portal footer{display:none!important}}
-
-
+/* Port step 9g: medicine list at the doctor's desk, printed prescription */
+.med-picks{grid-column:1/-1;margin-top:0}
+.rx-print{display:none}
+@media print{
+  body:has(.rx-print) :not(.rx-print,.rx-print *,:has(.rx-print)){display:none!important}
+  :has(.rx-print):not(html){display:block!important;position:static!important;height:auto!important;min-height:0!important;overflow:visible!important;margin:0!important;padding:0!important;border:0!important;background:none!important;container-type:normal!important}
+  .rx-print{display:block;color:#000;font-size:12pt;line-height:1.4}
+  .rx-print h1{font-size:18pt;margin:0}.rx-print p{margin:0 0 6px;white-space:pre-line}
+  .rx-print header{display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #000;padding-bottom:10px}.rx-print header p{margin:0}
+  .rx-doctor{text-align:right}
+  .rx-patient{display:flex;justify-content:space-between;gap:16px;padding:8px 0;margin-bottom:10px;border-bottom:1px solid #999}
+  .rx-print table{width:100%;border-collapse:collapse;margin:12px 0}.rx-print th,.rx-print td{text-align:left;vertical-align:top;padding:6px 8px 6px 0;border-bottom:1px solid #bbb}
+  .rx-print tr,.rx-print footer{break-inside:avoid}
+  .rx-print footer{display:flex;justify-content:space-between;margin-top:60px;text-align:right}
+}

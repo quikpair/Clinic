@@ -9,7 +9,7 @@ use clinicflow_domain::booking::add_days;
 use clinicflow_domain::encounter::EncounterStatus;
 use clinicflow_domain::vitals::{self, Vital};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------- small helpers
@@ -608,14 +608,18 @@ pub async fn set_no_known_allergies(db: &Db, patient_id: &str, on: bool) -> Resu
 }
 
 /// Medicines that look like a recorded allergy: "Allergy: Penicillin" for "Amoxicillin + penicillin…".
-pub fn allergy_warnings(allergies: &[Allergy], medicines: &[MedicineIn]) -> Vec<String> {
+/// `generics` is what each medicine contains, where the clinic's list knows it, so a brand name is caught too.
+pub fn allergy_warnings(allergies: &[Allergy], medicines: &[MedicineIn], generics: &[Option<String>]) -> Vec<String> {
     let mut out = Vec::new();
-    for m in medicines {
-        let med = m.medicine_name.to_lowercase();
+    for (i, m) in medicines.iter().enumerate() {
+        let contains = generics.get(i).cloned().flatten().unwrap_or_default().to_lowercase();
+        let med = format!("{} {contains}", m.medicine_name.to_lowercase());
         for a in allergies.iter().filter(|a| a.category == "medication") {
             let al = a.allergen.to_lowercase();
             let first = med.split_whitespace().next().unwrap_or("");
-            if med.contains(&al) || (first.len() >= 4 && al.contains(first)) {
+            // Medicines of one family are named alike: amoxicillin, ampicillin, cloxacillin… are penicillins.
+            let family = (al.contains("penicillin") && med.contains("cillin")) || (["sulfa", "sulpha"].iter().any(|s| al.contains(s)) && med.contains("sulfa"));
+            if med.contains(&al) || family || (first.len() >= 4 && al.contains(first)) {
                 out.push(format!("{} — allergy: {}", m.medicine_name.trim(), a.allergen));
             }
         }
@@ -623,10 +627,22 @@ pub fn allergy_warnings(allergies: &[Allergy], medicines: &[MedicineIn]) -> Vec<
     out
 }
 
+/// What each medicine contains, from the clinic's list: by the one picked, else by the same name.
+async fn generics(db: &Db, medicines: &[MedicineIn]) -> Result<Vec<Option<String>>> {
+    let q = db.sql("SELECT generic_name FROM medicines WHERE (id = ? OR LOWER(name) = ?) AND generic_name IS NOT NULL AND deleted_at IS NULL LIMIT 1");
+    let mut out = Vec::new();
+    for m in medicines {
+        let (id, name) = (m.medicine_id.as_deref().unwrap_or_default(), m.medicine_name.trim().to_lowercase());
+        out.push(sqlx::query_scalar(&q).bind(id).bind(name).fetch_optional(db.pool()).await?);
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------- the consultation
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct RxLine {
+    pub medicine_id: Option<String>,
     pub medicine_name: String,
     pub frequency: Option<String>,
     pub duration_days: Option<i64>,
@@ -650,8 +666,66 @@ pub struct FollowUp {
     pub status: String,
 }
 
+/// The top of a printed prescription.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Letterhead {
+    pub clinic: String,
+    pub address: String,
+    pub phone: Option<String>,
+    pub doctor: Option<String>,
+    pub qualification: Option<String>,
+    pub speciality: Option<String>,
+    pub registration: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct HeadRow {
+    name: String,
+    address: Option<String>,
+    phone: Option<String>,
+    doctor: Option<String>,
+    qualification: Option<String>,
+    speciality: Option<String>,
+    registration_no: Option<String>,
+    registration_council: Option<String>,
+}
+
+async fn letterhead(db: &Db, encounter_id: &str) -> Result<Letterhead> {
+    let r: HeadRow = sqlx::query_as(&db.sql(
+        "SELECT c.name, c.address, COALESCE(c.phone, c.phone_e164) AS phone, d.name AS doctor, d.qualification, d.speciality, d.registration_no, d.registration_council \
+         FROM encounters e JOIN clinics c ON c.id = e.clinic_id LEFT JOIN practitioners d ON d.id = e.practitioner_id WHERE e.id = ?",
+    ))
+    .bind(encounter_id)
+    .fetch_one(db.pool())
+    .await?;
+    // Kept as JSON; an older plain-text address is used as it is.
+    let raw = r.address.unwrap_or_default();
+    let address = match serde_json::from_str::<Value>(&raw) {
+        Ok(Value::Object(a)) => {
+            let parts = ["line1", "city", "state", "postal_code"].iter().filter_map(|k| a.get(*k)?.as_str()).filter(|s| !s.trim().is_empty());
+            parts.collect::<Vec<_>>().join(", ")
+        }
+        _ => raw,
+    };
+    let filled = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+    let registration = filled(r.registration_no).map(|n| match filled(r.registration_council) {
+        Some(c) => format!("{n} ({c})"),
+        None => n,
+    });
+    Ok(Letterhead {
+        clinic: r.name,
+        address,
+        phone: filled(r.phone),
+        doctor: r.doctor,
+        qualification: filled(r.qualification),
+        speciality: filled(r.speciality),
+        registration,
+    })
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Consultation {
+    pub letterhead: Letterhead,
     pub encounter: EncounterRow,
     pub phone: Option<String>,
     pub note: Option<Note>,
@@ -674,7 +748,7 @@ pub struct Consultation {
 
 async fn rx_lines(db: &Db, encounter_id: &str) -> Result<Vec<RxLine>> {
     Ok(sqlx::query_as(&db.sql(
-        "SELECT i.medicine_name, i.frequency, i.duration_days, i.instructions FROM prescription_items i JOIN prescriptions r ON r.id = i.prescription_id \
+        "SELECT i.medicine_id, i.medicine_name, i.frequency, i.duration_days, i.instructions FROM prescription_items i JOIN prescriptions r ON r.id = i.prescription_id \
          WHERE r.encounter_id = ? AND i.deleted_at IS NULL AND r.deleted_at IS NULL ORDER BY i.sort",
     ))
     .bind(encounter_id)
@@ -710,6 +784,7 @@ pub async fn consultation(db: &Db, encounter_id: &str) -> Result<Consultation> {
         .fetch_optional(db.pool())
         .await?;
     Ok(Consultation {
+        letterhead: letterhead(db, encounter_id).await?,
         phone,
         note: current_note(db, encounter_id).await?,
         vitals: vitals_of(db, encounter_id).await?,
@@ -757,7 +832,7 @@ pub struct Complete {
 /// the follow-up is noted. Refused with the warnings when a medicine matches an allergy and `allergy_ok` is not set.
 pub async fn complete(db: &Db, encounter_id: &str, c: &Complete, user: Option<&str>) -> Result<Consultation> {
     let e = encounters::get(db, encounter_id).await?;
-    let warnings = allergy_warnings(&allergies_of(db, &e.patient_id).await?, &c.medicines);
+    let warnings = allergy_warnings(&allergies_of(db, &e.patient_id).await?, &c.medicines, &generics(db, &c.medicines).await?);
     if !warnings.is_empty() && !c.allergy_ok {
         return Err(StoreError::Conflict(format!("Allergy warning: {}", warnings.join("; "))));
     }
