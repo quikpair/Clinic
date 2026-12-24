@@ -445,6 +445,15 @@ struct Rec {
     duplicates: Vec<Match>,
     money: Money,
     merged_from: Option<String>,
+    care: Care,
+}
+
+/// Whether this member of staff may read the medical record.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Care {
+    open: bool,
+    until: Option<i64>,
+    can_open: bool,
 }
 
 impl Rec {
@@ -573,6 +582,8 @@ fn Record(id: String, options: Options, open: RwSignal<Option<String>>) -> impl 
                         </div>
                         {r.merged_from.clone().map(|m| view! { <p class="section note">{format!("{m} was merged into {} — showing that record.", r.patient.mrn)}</p> })}
                         {move || note.get().map(|n| view! { <p class="section note ok" role="status">{n}</p> })}
+                        {(!r.care.open && o.clinical).then(|| view! { <ClosedRecord id=r.patient.id.clone() can_open=r.care.can_open reload=reload/> })}
+                        {r.care.until.map(|t| view! { <p class="section note warn">{format!("Another clinic's record, open for you until {}. Everything you open is noted.", crate::util::clock(t))}</p> })}
                         <div class="ptabs" role="tablist">
                             {tabs.into_iter().map(|t| view! {
                                 <button role="tab" class="ptab" class:on=move || tab.get() == t aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{t.label()}</button>
@@ -707,6 +718,7 @@ fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, erro
                 }.into_any()
             }}
         </div>
+        <Consents id=r.patient.id.clone() can_edit=o.can_edit/>
         {abdm.then(|| view! { <super::abdm::AbhaCard patient_id=pid_abha.clone() can_edit=o.can_edit reload=reload/> })}
     }
 }
@@ -949,6 +961,79 @@ fn Opened(id: String) -> impl IntoView {
                     </div>
                 }).collect_view()}</div> }.into_any(),
             }}
+        </div>
+    }
+}
+
+// ---------------------------------------------------------------- consents, and another clinic's record
+
+/// The patient was seen only at other clinics: doctors and nurses open the record with a reason.
+#[component]
+fn ClosedRecord(id: String, can_open: bool, reload: Callback<()>) -> impl IntoView {
+    let id = StoredValue::new(id);
+    let why = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let go = move |_| save(format!("/patients/{}/open", id.get_value()), json!({"reason": why.get_untracked()}), busy, error, move |_: Value| reload.run(()));
+    view! {
+        <div class="section">
+            <p class="note warn">"This patient has not been seen at your clinic, so the medical record is closed."</p>
+            {can_open.then(|| view! {
+                <label class="field"><span>"Why do you need it?"</span>
+                    <input class="input" placeholder="E.g. brought in unconscious, need allergies" prop:value=move || why.get() on:input=move |ev| why.set(event_target_value(&ev))/>
+                </label>
+                <ErrorNote error=error/>
+                <div class="row-end">
+                    <span class="muted small">"The administrators are told."</span>
+                    <button class="btn primary" disabled=move || busy.get() || why.get().trim().chars().count() < 10 on:click=go>"Open for 60 minutes"</button>
+                </div>
+            })}
+        </div>
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Consent {
+    kind: String,
+    label: String,
+    granted: bool,
+    decided_at: Option<i64>,
+    by: Option<String>,
+}
+
+#[component]
+fn Consents(id: String, can_edit: bool) -> impl IntoView {
+    let id = StoredValue::new(id);
+    let list = RwSignal::new(None::<Vec<Consent>>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    super::stock::get(format!("/patients/{}/consents", id.get_value()), list, error);
+    let decide = move |kind: String, granted: bool| {
+        save(format!("/patients/{}/consents", id.get_value()), json!({"kind": kind, "granted": granted}), busy, error, move |v: Value| {
+            list.set(serde_json::from_value(v).ok());
+        });
+    };
+    view! {
+        <div class="panel">
+            <div class="section"><span class="section-title">"What the patient agreed to"</span></div>
+            <ErrorNote error=error/>
+            <div class="list">
+                {move || list.get().unwrap_or_default().into_iter().map(|c| {
+                    let when = match (c.decided_at, c.granted) {
+                        (None, true) => "Yes, until the patient says no".to_owned(),
+                        (None, false) => "Not asked yet".to_owned(),
+                        (Some(t), g) => format!("{} {}{}", if g { "Agreed" } else { "Said no" }, ago_text(t), c.by.map(|b| format!(", noted by {b}")).unwrap_or_default()),
+                    };
+                    let (kind, granted) = (c.kind.clone(), c.granted);
+                    view! {
+                        <div class="li">
+                            <span class="grow">{c.label}<div class="sub">{when}</div></span>
+                            <Badge tone=if granted { "ok" } else { "plain" }>{if granted { "Yes" } else { "No" }}</Badge>
+                            {can_edit.then(|| view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| decide(kind.clone(), !granted)>{if granted { "Patient says no" } else { "Patient agrees" }}</button> })}
+                        </div>
+                    }
+                }).collect_view()}
+            </div>
         </div>
     }
 }

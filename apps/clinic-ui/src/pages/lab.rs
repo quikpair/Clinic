@@ -768,3 +768,18 @@ fn NewOrder(on_close: Callback<Option<String>>) -> impl IntoView {
         </Sheet>
     }
 }
+
+/// The test or scan with this name: the same words, or the only one that has them all.
+pub fn by_name(list: &[CatalogTest], name: &str) -> Option<CatalogTest> {
+    let plain = |s: &str| s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect::<String>();
+    let want = plain(name);
+    if let Some(t) = list.iter().find(|t| plain(&t.name).split_whitespace().eq(want.split_whitespace())) {
+        return Some(t.clone());
+    }
+    let mut near = list.iter().filter(|t| {
+        let has = plain(&t.name);
+        want.split_whitespace().all(|w| has.split_whitespace().any(|h| h == w))
+    });
+    let first = near.next()?;
+    near.next().is_none().then(|| first.clone())
+}

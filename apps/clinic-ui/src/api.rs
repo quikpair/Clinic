@@ -179,7 +179,7 @@ pub fn q(s: &str) -> String {
 /// Send a file as the request body (patient documents). `path` carries the other fields as a query.
 pub async fn upload<T: DeserializeOwned>(path: &str, file: &web_sys::File) -> Result<T, String> {
     let url = format!("{}/api{path}", base());
-    let mut rb = Request::post(&url).header("Content-Type", &file.type_());
+    let mut rb = Request::post(&url).header("Content-Type", &Some(file.type_()).filter(|t| !t.is_empty()).unwrap_or_else(|| "application/octet-stream".into()));
     if let Some(t) = TOKEN.with(|c| c.borrow().clone()) {
         rb = rb.header("Authorization", &format!("Bearer {t}"));
     }

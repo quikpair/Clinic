@@ -34,13 +34,29 @@ pub struct Entry {
 /// What the page can be narrowed to: (key, words, tables).
 pub const KINDS: [(&str, &str, &[&str]); 7] = [
     ("money", "Bills and payments", &["invoices", "payments", "refunds", "refund_approvals", "cash_shifts", "expenses", "payouts", "credit_accounts"]),
-    ("patients", "Patients", &["patients", "patient_contacts", "patient_relationships", "patient_documents", "patient_merges"]),
+    (
+        "patients",
+        "Patients",
+        &["patients", "patient_contacts", "patient_relationships", "patient_documents", "patient_merges", "patient_consents", "record_access_grants"],
+    ),
     (
         "visits",
         "Visits and records",
-        &["encounters", "queue_tokens", "appointments", "clinical_notes", "prescriptions", "conditions", "allergies", "certificates", "referrals"],
+        &[
+            "encounters",
+            "queue_tokens",
+            "appointments",
+            "clinical_notes",
+            "prescriptions",
+            "conditions",
+            "allergies",
+            "certificates",
+            "referrals",
+            "order_sets",
+            "form_templates",
+        ],
     ),
-    ("tests", "Lab and scans", &["lab_orders", "lab_reports", "lab_results", "specimens", "scan_orders", "scan_exams", "scan_reports"]),
+    ("tests", "Lab and scans", &["lab_orders", "lab_reports", "lab_results", "specimens", "scan_orders", "scan_exams", "scan_reports", "scan_images"]),
     (
         "stock",
         "Pharmacy and stock",
@@ -96,6 +112,8 @@ fn thing(table: &str) -> String {
         "role_permissions" => "role's permissions",
         "organization_settings" => "setting",
         "stock_batches" => "stock batch",
+        "record_access_grants" => "another clinic's record, with a reason",
+        "form_templates" => "note form",
         "help_sessions" => "this company to help",
         "data_exports" => "a data export",
         "services" => "service",
@@ -112,10 +130,11 @@ fn thing(table: &str) -> String {
     .to_owned()
 }
 
-fn verb(op: &str, data: &Value) -> &'static str {
+fn verb(table: &str, op: &str, data: &Value) -> &'static str {
     let removed = data.get("deleted_at").is_some_and(|v| !v.is_null());
     match op {
         _ if removed => "removed",
+        "insert" if table == "record_access_grants" => "opened",
         "insert" => "added",
         "issue" | "make" => "made",
         "open" => "opened",
@@ -257,7 +276,7 @@ pub async fn list(db: &Db, f: &Filter) -> Result<Vec<Entry>> {
             let who = who.map(|w| w.strip_prefix(crate::help::TEAM).map(|n| format!("ClinicFlow team ({n})")).unwrap_or(w));
             let facts = Some(detail(&table, &row, &data)).filter(|d| !d.is_empty());
             let detail = names.get(&row).cloned().into_iter().chain(facts).collect::<Vec<_>>().join(", ");
-            Entry { at: hlc >> 16, key: hlc, who, what: format!("{} {}", verb(&op, &data), thing(&table)), detail }
+            Entry { at: hlc >> 16, key: hlc, who, what: format!("{} {}", verb(&table, &op, &data), thing(&table)), detail }
         })
         .collect())
 }
@@ -272,7 +291,7 @@ mod tests {
         assert_eq!(thing("invoices"), "bill");
         assert_eq!(thing("lab_orders"), "lab order");
         assert_eq!(thing("allergies"), "allergy");
-        assert_eq!(verb("update", &json!({"deleted_at": 5})), "removed");
+        assert_eq!(verb("bills", "update", &json!({"deleted_at": 5})), "removed");
         assert_eq!(detail("invoices", "x", &json!({"invoice_no": "PMN/1", "patient_id": "p", "total": 15000})), "total ₹150.00");
         assert_eq!(detail("clinical_notes", "x", &json!({"text": "private", "status": "final"})), "status final");
         let d = json!({"category": "Other", "is_active": 0, "is_practitioner_fee": 1, "default_price": 100});

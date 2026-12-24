@@ -674,6 +674,7 @@ pub struct Exam {
     pub notes: Option<String>,
     /// Newest first.
     pub reports: Vec<Report>,
+    pub images: Vec<ScanImage>,
     pub bill_total: Option<i64>,
     pub bill_balance: Option<i64>,
     pub bill_status: Option<String>,
@@ -744,6 +745,7 @@ async fn exam_in(tx: &mut Tx, id: &str) -> Result<Exam> {
         done_at: done,
         notes,
         reports,
+        images: images_in(tx, id).await?,
         bill_total: bill.as_ref().map(|b| b.0),
         bill_balance: bill.as_ref().map(|b| b.1),
         bill_status: bill.map(|b| b.2),
@@ -1170,6 +1172,7 @@ pub struct PatientScan {
     /// The signed impression.
     pub impression: Option<String>,
     pub urgent: bool,
+    pub images: Vec<ScanImage>,
 }
 
 pub async fn of_patient(db: &Db, patient_id: &str, limit: i64) -> Result<Vec<PatientScan>> {
@@ -1185,9 +1188,10 @@ pub async fn of_patient(db: &Db, patient_id: &str, limit: i64) -> Result<Vec<Pat
     .bind(limit)
     .fetch_all(db.pool())
     .await?;
-    Ok(rows
+    let mut out: Vec<PatientScan> = rows
         .into_iter()
         .map(|(exam_id, at, scan, status, starts_at, impression, urgent)| PatientScan {
+            images: Vec::new(),
             exam_id,
             day: crate::db::day_of(at),
             scan,
@@ -1196,5 +1200,81 @@ pub async fn of_patient(db: &Db, patient_id: &str, limit: i64) -> Result<Vec<Pat
             impression,
             urgent: urgent == Some(1),
         })
-        .collect())
+        .collect();
+    let mut tx = db.begin().await?;
+    for s in out.iter_mut().filter(|s| matches!(s.status.as_str(), "in_progress" | "done" | "reported")) {
+        s.images = images_in(&mut tx, &s.exam_id).await?;
+    }
+    tx.commit().await?;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- images
+
+/// A picture, PDF or DICOM file of a scan. The file itself is one of the patient's documents.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct ScanImage {
+    pub id: String,
+    pub patient_document_id: String,
+    pub title: String,
+    pub mime: String,
+    pub size: i64,
+}
+
+async fn images_in(tx: &mut Tx, exam_id: &str) -> Result<Vec<ScanImage>> {
+    Ok(sqlx::query_as(&tx.sql(
+        "SELECT i.id, i.patient_document_id, pd.title, d.mime, d.size FROM scan_images i JOIN patient_documents pd ON pd.id = i.patient_document_id \
+         JOIN documents d ON d.id = pd.document_id WHERE i.scan_exam_id = ? AND i.deleted_at IS NULL AND pd.deleted_at IS NULL ORDER BY i.created_at, i.id",
+    ))
+    .bind(exam_id)
+    .fetch_all(&mut *tx.tx)
+    .await?)
+}
+
+/// While scanning and until the report is signed. Answers with the patient and the scan's name.
+pub async fn images_open(db: &Db, exam_id: &str) -> Result<(String, String)> {
+    let e = exam(db, exam_id).await?;
+    if !matches!(e.card.status.as_str(), "in_progress" | "done") {
+        return Err(StoreError::Conflict("Images are added after the scan starts and before the report is signed".into()));
+    }
+    Ok((e.card.patient_id, e.card.scan))
+}
+
+pub async fn add_image(db: &Db, exam_id: &str, patient_document_id: &str) -> Result<Exam> {
+    images_open(db, exam_id).await?;
+    let mut tx = db.begin().await?;
+    insert(
+        &mut tx,
+        "scan_images",
+        &new_id(),
+        &[("scan_exam_id", V::T(Some(exam_id))), ("patient_document_id", V::T(Some(patient_document_id))), ("created_at", V::N(Some(now_ms())))],
+    )
+    .await?;
+    tx.commit().await?;
+    exam(db, exam_id).await
+}
+
+/// Take a wrong file off the scan. It stays in the patient's documents.
+pub async fn remove_image(db: &Db, image_id: &str) -> Result<Exam> {
+    let exam_id: Option<String> = sqlx::query_scalar(&db.sql("SELECT scan_exam_id FROM scan_images WHERE id = ? AND deleted_at IS NULL"))
+        .bind(image_id)
+        .fetch_optional(db.pool())
+        .await?;
+    let exam_id = exam_id.ok_or(StoreError::NotFound)?;
+    images_open(db, &exam_id).await?;
+    let mut tx = db.begin().await?;
+    update(&mut tx, "scan_images", image_id, &[("deleted_at", V::N(Some(now_ms())))]).await?;
+    tx.commit().await?;
+    exam(db, &exam_id).await
+}
+
+/// (patient, their document) of an image, for opening it.
+pub async fn image_document(db: &Db, image_id: &str) -> Result<(String, String)> {
+    sqlx::query_as(&db.sql(
+        "SELECT pd.patient_id, pd.id FROM scan_images i JOIN patient_documents pd ON pd.id = i.patient_document_id WHERE i.id = ? AND i.deleted_at IS NULL",
+    ))
+    .bind(image_id)
+    .fetch_optional(db.pool())
+    .await?
+    .ok_or(StoreError::NotFound)
 }

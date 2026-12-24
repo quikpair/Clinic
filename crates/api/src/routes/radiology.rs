@@ -1,12 +1,16 @@
 //! Radiology (mock-up docs/mockups/radiology.html, port step 6b).
 
+use super::patients::{MAX_FILE, document_link, keep_document};
 use crate::error::ApiResult;
 use crate::{ApiError, AppState, Auth};
-use axum::extract::{Path, Query, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderMap, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_store::repo::{catalog as lists, encounters, lab, radiology as rad};
+use clinicflow_store::repo::patient_record::DocumentInfo;
+use clinicflow_store::repo::{catalog as lists, encounters, lab, patient_care, radiology as rad};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -24,6 +28,9 @@ pub fn routes() -> Router<AppState> {
         .route("/radiology/referring-doctors", get(referring))
         .route("/radiology/orders", post(register))
         .route("/radiology/exams/{id}", get(exam))
+        .route("/radiology/exams/{id}/images", post(add_image).layer(DefaultBodyLimit::max(MAX_FILE + 1024)))
+        .route("/radiology/images/{id}/remove", post(remove_image))
+        .route("/radiology/images/{id}/link", post(image_link))
         .route("/radiology/exams/{id}/book", post(book))
         .route("/radiology/exams/{id}/cancel", post(cancel))
         .route("/radiology/exams/{id}/start", post(start))
@@ -245,4 +252,57 @@ async fn amend(a: Auth, Path(id): Path<String>, Json(m): Json<Amend>) -> ApiResu
 async fn report(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     reader(&a)?;
     ok(rad::printed(&a.db, &id).await?)
+}
+
+// ---------------------------------------------------------------- images
+
+fn images(a: &Auth) -> Result<(), ApiError> {
+    a.module("radiology")?;
+    if a.can(Permission::ScanPerform) || a.can(Permission::ScanReport) { Ok(()) } else { Err(ApiError::forbidden("Only the scan staff add images")) }
+}
+
+#[derive(Deserialize)]
+struct FileName {
+    #[serde(default)]
+    name: String,
+}
+
+/// The file is the request body, as for a patient's document. A DICOM file is known by its mark, since browsers do
+/// not name its type.
+async fn add_image(
+    State(s): State<AppState>,
+    a: Auth,
+    Path(id): Path<String>,
+    Query(f): Query<FileName>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    images(&a)?;
+    let said = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_lowercase();
+    let (mime, ext) = match said.as_str() {
+        _ if body.get(128..132) == Some(b"DICM") => ("application/dicom", "dcm"),
+        "image/jpeg" => ("image/jpeg", "jpg"),
+        "image/png" => ("image/png", "png"),
+        "image/webp" => ("image/webp", "webp"),
+        "application/pdf" => ("application/pdf", "pdf"),
+        _ => return Err(ApiError::invalid("JPG, PNG, WebP, PDF or DICOM files only")),
+    };
+    let (patient, scan) = rad::images_open(&a.db, &id).await?;
+    let stem = f.name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&f.name).trim();
+    let title: String = if stem.is_empty() { scan } else { format!("{scan}, {stem}") }.chars().take(160).collect();
+    let info = DocumentInfo { category: "scan_image".into(), title, document_date: Some(clinicflow_store::today()) };
+    let d = keep_document(&s, &a, &patient, &info, &f.name, mime, ext, &body).await?;
+    ok(rad::add_image(&a.db, &id, &d.id).await?)
+}
+
+async fn remove_image(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    images(&a)?;
+    ok(rad::remove_image(&a.db, &id).await?)
+}
+
+async fn image_link(State(s): State<AppState>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    let (patient, doc) = rad::image_document(&a.db, &id).await?;
+    let may = staff(&a) || patient_care::care(&a.db, &a.user, &patient).await?.open;
+    document_link(&s, &a, &patient, &doc, may && a.can(Permission::ClinicalDocuments)).await
 }

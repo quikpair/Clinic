@@ -107,6 +107,8 @@ pub async fn tell(tx: &mut Tx, t: Tell<'_>) -> Result<()> {
         Some("Switched off in Settings")
     } else if phone.is_none() {
         Some("No phone number")
+    } else if !super::patient_care::agreed(tx, t.patient_id, "visit_messages").await? {
+        Some("The patient said no to messages")
     } else {
         None
     };

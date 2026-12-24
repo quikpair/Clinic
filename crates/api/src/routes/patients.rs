@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
+use clinicflow_store::repo::patient_care as care;
 use clinicflow_store::repo::patient_record::{self as rec, DocumentInfo, MatchQuery, MergeRequest, NewContact, NewRelation, StoredFile};
 use clinicflow_store::repo::patients::{self, NewPatient};
 use serde::Deserialize;
@@ -19,7 +20,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// Largest document: 20 MB (today's limit).
-const MAX_FILE: usize = 20 * 1024 * 1024;
+pub(super) const MAX_FILE: usize = 20 * 1024 * 1024;
 /// How long an opening link works.
 const LINK_SECONDS: i64 = 300;
 
@@ -45,6 +46,8 @@ pub fn routes() -> Router<AppState> {
         .route("/patients/{id}/bills", get(bills))
         .route("/patients/{id}/statement", get(statement))
         .route("/patients/{id}/access", get(access))
+        .route("/patients/{id}/open", post(open_closed))
+        .route("/patients/{id}/consents", get(consents).post(decide))
         .route("/patients/{id}/archive", post(archive))
         .route("/patients/{id}/not-duplicate", post(not_duplicate))
         .route("/patients/{id}/contacts", post(add_contact))
@@ -129,7 +132,45 @@ async fn record(a: Auth, Path(id): Path<String>, Query(o): Query<Opening>) -> Ap
     if o.open {
         rec::log_access(&a.db, &r.patient.id, Some(&a.user.id), "open", None).await?;
     }
-    ok(r)
+    let mut v = json!(r);
+    let c = care::care(&a.db, &a.user, &r.patient.id).await?;
+    v["care"] = json!({"open": c.open, "until": c.until, "can_open": may_open(&a)});
+    ok(v)
+}
+
+/// Doctors and nurses open another clinic's record with a reason.
+fn may_open(a: &Auth) -> bool {
+    a.can(Permission::VitalsRecord) && a.can(Permission::ClinicalDocuments)
+}
+
+#[derive(Deserialize)]
+struct Why {
+    reason: String,
+}
+
+async fn open_closed(a: Auth, Path(id): Path<String>, Json(w): Json<Why>) -> ApiResult<Json<Value>> {
+    if !may_open(&a) {
+        return Err(ApiError::forbidden("Only doctors and nurses open another clinic's record"));
+    }
+    ok(care::open_with_reason(&a.db, &a.user, &id, &w.reason).await?)
+}
+
+async fn consents(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    a.require(Permission::PatientsView)?;
+    ok(care::consents(&a.db, &id).await?)
+}
+
+#[derive(Deserialize)]
+struct Decision {
+    kind: String,
+    granted: bool,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+async fn decide(a: Auth, Path(id): Path<String>, Json(d): Json<Decision>) -> ApiResult<Json<Value>> {
+    a.require(Permission::PatientsEdit)?;
+    ok(care::decide(&a.db, &id, &d.kind, d.granted, d.note.as_deref(), Some(&a.user.id)).await?)
 }
 
 async fn update(a: Auth, Path(id): Path<String>, Json(p): Json<NewPatient>) -> ApiResult<Json<Value>> {
@@ -217,7 +258,7 @@ async fn remove_family(a: Auth, Path((id, rid)): Path<(String, String)>) -> ApiR
 
 async fn documents(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     a.require(Permission::PatientsView)?;
-    let clinical = a.can(Permission::ClinicalDocuments);
+    let clinical = a.can(Permission::ClinicalDocuments) && care::care(&a.db, &a.user, &id).await?.open;
     let here = a.db.device_id().to_owned();
     let list: Vec<Value> = rec::documents(&a.db, &id, clinical)
         .await?
@@ -259,6 +300,21 @@ async fn upload(
     let Some((_, ext)) = MIMES.iter().find(|(m, _)| *m == mime) else {
         return Err(ApiError::invalid("PDF or image only (JPG, PNG, WebP, HEIC)"));
     };
+    ok(keep_document(&s, &a, &id, &info, &u.name, &mime, ext, &body).await?)
+}
+
+/// Save a file in the company's storage and add it to the patient's documents.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn keep_document(
+    s: &AppState,
+    a: &Auth,
+    patient: &str,
+    info: &DocumentInfo,
+    name: &str,
+    mime: &str,
+    ext: &str,
+    body: &Bytes,
+) -> Result<rec::PatientDocument, ApiError> {
     if body.is_empty() {
         return Err(ApiError::invalid("Choose a file"));
     }
@@ -268,20 +324,20 @@ async fn upload(
     let doc_id = clinicflow_domain::new_id();
     let rel = format!("{}/{}.{ext}", a.tenant.slug, doc_id);
     let place =
-        s.put_file(&a.tenant, &rel, &body, &mime).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", "Could not save the file"))?;
-    let name = u.name.trim();
+        s.put_file(&a.tenant, &rel, body, mime).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", "Could not save the file"))?;
+    let name = name.trim();
     let f = StoredFile {
         id: doc_id,
         disk: place.disk.clone(),
         node: a.db.device_id().to_owned(),
         path: rel.clone(),
         original_name: if name.is_empty() { format!("document.{ext}") } else { name.chars().take(200).collect() },
-        mime: mime.clone(),
+        mime: mime.to_owned(),
         size: body.len() as i64,
-        checksum: hex::encode(Sha256::digest(&body)),
+        checksum: hex::encode(Sha256::digest(body)),
     };
-    match rec::add_document(&a.db, &id, &info, &f, a.user.clinic_id.as_deref(), Some(&a.user.id)).await {
-        Ok(d) => ok(d),
+    match rec::add_document(&a.db, patient, info, &f, a.user.clinic_id.as_deref(), Some(&a.user.id)).await {
+        Ok(d) => Ok(d),
         Err(e) => {
             s.drop_file(&place.disk, &rel, body.len() as i64).await;
             Err(e.into())
@@ -292,7 +348,12 @@ async fn upload(
 /// A private link to open one document, good for five minutes. The opening is logged now.
 async fn link(State(s): State<AppState>, a: Auth, Path((id, did)): Path<(String, String)>) -> ApiResult<Json<Value>> {
     a.require(Permission::PatientsView)?;
-    let (d, path) = rec::open_document(&a.db, &id, &did, a.can(Permission::ClinicalDocuments), Some(&a.user.id)).await?;
+    let clinical = a.can(Permission::ClinicalDocuments) && care::care(&a.db, &a.user, &id).await?.open;
+    document_link(&s, &a, &id, &did, clinical).await
+}
+
+pub(super) async fn document_link(s: &AppState, a: &Auth, id: &str, did: &str, clinical: bool) -> ApiResult<Json<Value>> {
+    let (d, path) = rec::open_document(&a.db, id, did, clinical, Some(&a.user.id)).await?;
     let here = if d.disk == LOCAL {
         d.node == a.db.device_id() && s.files_dir.join(&path).exists()
     } else {

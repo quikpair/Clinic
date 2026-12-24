@@ -94,7 +94,8 @@ Nothing here is used by a clinic yet.
 | 53 | Signing in safely (mock-up `my-account.html`, port step 1b): My account from one's own name: change password, two-step sign-in with an authenticator app (8 one-time codes for a lost phone, or an administrator turns it off), devices signed in and signing them out; "Forgot password?" sends a link that works once for an hour (needs `MAIL_*` and `PUBLIC_URL`); 5 wrong passwords from one place wait 5 minutes, for super admin too. Two-step sign-in is kept on the server where it was turned on, so a clinic PC has its own | done |
 | 54 | Prices, fees and activity (mock-up `prices-fees-activity.html`, port steps 9i and 1c): Settings › Services and prices, with another price at one clinic (its own administrator changes only that); what cards and online payments cost, shown beside collections, and the online fee paid by the patient on links only, never on a UPI QR or cards, as a small bill of its own; Settings › Activity: who changed what by day, person and kind, without clinical text; kept on the server where the change was made | done |
 | 55 | Plans, bills, data export and opening a company to help (mock-up `plans-export-help.html`, docs 18 and 20): super admin keeps the plans (price, modules, limits, free days) and puts each company on one, now or when its month ends, at its own price and limits. Clinics, doctors, staff, screens and WhatsApp numbers stop at the limit; patients and bookings only warn. A bill is made when a month ends (due in 7 days, no GST line, nobody is paused by itself), paid on Razorpay with ClinicFlow's own keys (`PLATFORM_RAZORPAY_KEY_ID` and `PLATFORM_RAZORPAY_KEY_SECRET` in the server's environment) or marked paid by hand. Settings › Export data makes a zip of CSV files, given once and not kept. Open to help signs super admin in as one of the staff, in a new tab, with a reason: 60 minutes looking, 30 minutes when changes are allowed, both in the company's Activity | done; ClinicFlow's Razorpay keys not tried for real; a clinic PC does not know the plan, so limits are checked on the server only |
-| 56 | Port of the rest of today's app (below) | after |
+| 56 | Doctor tools and scan images | Done 2026-12-24. A doctor saves and reuses favourite prescriptions; order sets and extra note forms (three of each to start) are edited in Settings › Doctor's templates; a filled form is kept in the note with its questions. Patients' consents (visit messages, offers, sharing the record), and no messages to one who said no. A doctor or nurse from another clinic opens a record with a written reason, for 60 minutes, and the administrators are told. Images on a scan: JPG, PNG, WebP, PDF, DICOM, 20 MB each (200 MB in today's app). Mock-up doctor-tools.html. |
+| 57 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -139,8 +140,6 @@ The "Not yet" notes in the table were true when each row was written; several ha
 
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying in advance while booking, bank and cash accounts with statements, when payment comes first by module.
-- **Doctor:** favourite prescriptions, order sets, form templates, patient consents, opening a record outside one's access with a reason.
-- **Scans:** images on a scan.
 - **WhatsApp:** booking forms (WhatsApp Flows), a simulator, contact groups, the Quikpair provider.
 - **Other:** AI connectors (MCP), choosing one's own notifications, FHIR bulk export and the types not served yet.
 - **Left out for good (decided 2026-12-24):** commission to outside referring doctors; medical ethics rules in India forbid doctors taking it.

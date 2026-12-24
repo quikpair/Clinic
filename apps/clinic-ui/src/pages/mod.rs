@@ -7,6 +7,7 @@ pub mod bookings;
 pub mod central;
 pub mod consult;
 pub mod devices;
+pub mod doctor_tools;
 pub mod doctors;
 pub mod drawer;
 pub mod imports;

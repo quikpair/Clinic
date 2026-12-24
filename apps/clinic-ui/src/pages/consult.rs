@@ -3,6 +3,7 @@
 //! makes the note final, sends medicines to the pharmacy and the visit to billing, notes the follow-up and calls the
 //! next patient. A finished visit shows its note with Amend.
 
+use super::doctor_tools::{ExtraForm, FavMed, Favourites, Filled, Item, OrderSets, Tools, filled_rows};
 use super::letters::{Letter, LetterList, Letters, Patient, PrintedLetter, WriteCertificate, WriteReferral, Writing};
 use super::vitals::{Obs, VitalsSheet, unit_text};
 use crate::api::{self, Data};
@@ -51,6 +52,8 @@ struct Note {
     note_version: i64,
     #[serde(default)]
     amendment_reason: Option<String>,
+    #[serde(default)]
+    form: Option<String>,
     updated_at: i64,
 }
 
@@ -156,6 +159,14 @@ struct ScanSeen {
     #[serde(default)]
     impression: Option<String>,
     urgent: bool,
+    #[serde(default)]
+    images: Vec<ImageSeen>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct ImageSeen {
+    id: String,
+    title: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -219,6 +230,18 @@ impl Med {
         }
         m.days.set(r.duration_days.unwrap_or(0).to_string());
         m.instructions.set(r.instructions.clone().unwrap_or_default());
+        m
+    }
+    /// From a favourite.
+    fn from(key: u32, f: &FavMed) -> Self {
+        let m = Med::new(key);
+        m.id.set(f.medicine_id.clone());
+        m.name.set(f.medicine_name.clone());
+        m.morning.set(f.morning.to_string());
+        m.noon.set(f.noon.to_string());
+        m.night.set(f.night.to_string());
+        m.days.set(f.duration_days.to_string());
+        m.instructions.set(f.instructions.clone());
         m
     }
     fn json(&self) -> Value {
@@ -554,6 +577,7 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
                                 <li>
                                     <strong>{crate::pages::bookings::day_text(&x.day)}</strong>{format!(" · {} · {state}", x.scan)}
                                     {x.impression.clone().map(|imp| view! { <div class:hi=x.urgent>{imp}</div> })}
+                                    {x.images.iter().enumerate().map(|(i, p)| { let id = p.id.clone(); view! { <button class="btn small ghost" title=p.title.clone() on:click=move |_| super::scans::open_image(id.clone(), error)>{format!("Image {}", i + 1)}</button> } }).collect_view()}
                                 </li>
                             }
                         }).collect_view()}
@@ -592,6 +616,16 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
     let nav = expect_context::<Nav>();
     let eid = StoredValue::new(c.encounter.id.clone());
     let n = c.note.clone().unwrap_or_default();
+    let tools = RwSignal::new(None::<Tools>);
+    spawn_local(async move {
+        if let Ok(t) = api::get::<Data<Tools>>("/doctor-tools").await {
+            tools.set(Some(t.data));
+        }
+    });
+    let was = Filled::read(&n.form);
+    // Until the forms are here, a draft saved now would drop the answers: keep them out of the way.
+    let waiting = was.is_some();
+    let extra = RwSignal::new(None::<(String, Vec<String>)>);
     let s = |v: Option<String>| RwSignal::new(v.unwrap_or_default());
     let complaint = s(n.chief_complaint);
     let history = s(n.history);
@@ -634,10 +668,11 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
 
     let note_json = move || {
         json!({"chief_complaint": complaint.get_untracked(), "history": history.get_untracked(), "examination": exam.get_untracked(),
-               "plan": plan.get_untracked(), "advice": advice.get_untracked()})
+               "plan": plan.get_untracked(), "advice": advice.get_untracked(),
+               "form": extra.get_untracked().map(|(id, answers)| json!({"form_id": id, "answers": answers}))})
     };
     let save_draft = move || {
-        if !dirty.get_untracked() {
+        if !dirty.get_untracked() || (waiting && tools.with_untracked(Option::is_none)) {
             return;
         }
         dirty.set(false);
@@ -722,6 +757,79 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
         });
     };
 
+    // Medicines join the list; a name already there is not written twice.
+    // The rows belong to the form, not to the button's part of the page: that part closes right after the click and
+    // would take their signals with it.
+    let form_owner = StoredValue::new(Owner::current().map(|o| o.downgrade()));
+    let add_meds = Callback::new(move |list: Vec<FavMed>| {
+        let Some(owner) = form_owner.get_value().and_then(|o| o.upgrade()) else { return };
+        let mut k = next_key.get_value();
+        meds.update(|v| {
+            v.retain(|m| !m.name.get_untracked().trim().is_empty());
+            for f in &list {
+                if !v.iter().any(|m| m.name.get_untracked().trim().eq_ignore_ascii_case(&f.medicine_name)) {
+                    v.push(owner.with(|| Med::from(k, f)));
+                    k += 1;
+                }
+            }
+        });
+        next_key.set_value(k);
+    });
+    let written = Callback::new(move |()| {
+        let n = |s: RwSignal<String>| s.get_untracked().trim().parse::<i64>().unwrap_or(0);
+        meds.get_untracked()
+            .iter()
+            .filter(|m| !m.name.get_untracked().trim().is_empty())
+            .map(|m| FavMed {
+                medicine_id: m.id.get_untracked(),
+                medicine_name: m.name.get_untracked().trim().to_owned(),
+                morning: n(m.morning),
+                noon: n(m.noon),
+                night: n(m.night),
+                duration_days: n(m.days),
+                instructions: m.instructions.get_untracked().trim().to_owned(),
+            })
+            .collect::<Vec<_>>()
+    });
+    // Tests and scans are ordered when the clinic's list has them; otherwise they are written in the plan.
+    let add_set = Callback::new(move |items: Vec<Item>| {
+        let mut plan_lines = Vec::new();
+        for x in &items {
+            let (catalog, chosen) = match x.kind.as_str() {
+                "lab" => (lab_catalog, lab_chosen),
+                "scan" => (scan_catalog, scans_chosen),
+                "medicine" => {
+                    add_meds.run(vec![FavMed {
+                        medicine_id: None,
+                        medicine_name: x.name.clone(),
+                        morning: x.morning,
+                        noon: x.noon,
+                        night: x.night,
+                        duration_days: x.days,
+                        instructions: x.instructions.clone(),
+                    }]);
+                    continue;
+                }
+                _ => {
+                    advice.update(|a| *a = [a.trim(), &x.name].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"));
+                    continue;
+                }
+            };
+            match catalog.with_untracked(|c| crate::pages::lab::by_name(c, &x.name)) {
+                Some(t) => chosen.update(|v| {
+                    if !v.iter().any(|y| y.id == t.id) {
+                        v.push(t);
+                    }
+                }),
+                None => plan_lines.push(format!("{}: {}", if x.kind == "lab" { "Lab test" } else { "Scan" }, x.name)),
+            }
+        }
+        if !plan_lines.is_empty() {
+            plan.update(|p| *p = [p.trim(), &plan_lines.join("\n")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"));
+        }
+        dirty.set(true);
+    });
+
     let diagnoses = move || data.with(|d| d.as_ref().map(|c| c.diagnoses.clone()).unwrap_or_default());
     view! {
         <section class="consult-form" aria-label="Consultation">
@@ -786,7 +894,9 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                     }>"Repeat last medicines"</button>
                 })}
                 </div>
+                <Favourites tools=tools now=written on_use=add_meds/>
             </fieldset>
+            <OrderSets tools=tools on_add=add_set/>
             {has_lab.then(|| view! {
                 <fieldset class="field">
                     <legend class="label">"Lab tests"</legend>
@@ -805,6 +915,7 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                     </Show>
                 </fieldset>
             })}
+            <ExtraForm tools=tools value=extra dirty=dirty was=was/>
             {area("Plan", plan, dirty, 2)}
             {area("Advice for the patient", advice, dirty, 2)}
             <fieldset class="field">
@@ -979,6 +1090,7 @@ fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>, pri
                 {row("Main complaint", note.chief_complaint.clone())}
                 {row("History", note.history.clone())}
                 {row("Examination", note.examination.clone())}
+                {Filled::read(&note.form).map(filled_rows)}
                 {(!c.diagnoses.is_empty()).then(|| view! { <div><dt>"Diagnosis"</dt><dd>{c.diagnoses.iter().map(|d| d.text.clone()).collect::<Vec<_>>().join(", ")}</dd></div> })}
                 {(!c.medicines.is_empty()).then(|| view! { <div><dt>"Medicines"</dt><dd><ul class="plain">{c.medicines.iter().map(|m| view! { <li>{rx_text(m)}</li> }).collect_view()}</ul></dd></div> })}
                 {row("Plan", note.plan.clone())}

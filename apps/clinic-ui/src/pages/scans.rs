@@ -94,6 +94,26 @@ struct Exam {
     bill_balance: Option<i64>,
     #[serde(default)]
     bill_status: Option<String>,
+    #[serde(default)]
+    images: Vec<Image>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Image {
+    id: String,
+    title: String,
+    mime: String,
+    size: i64,
+}
+
+/// Open an image of a scan in a new tab, through a private link; the opening is noted in the record.
+pub(super) fn open_image(id: String, error: RwSignal<Option<String>>) {
+    spawn_local(async move {
+        match api::post::<Data<Value>>(&format!("/radiology/images/{id}/link"), json!({})).await {
+            Ok(d) => api::open(d.data["url"].as_str().unwrap_or_default()),
+            Err(e) => error.set(Some(e)),
+        }
+    });
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -420,6 +440,9 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                         {e.started_at.map(|t| view! { <p class="small">{format!("Started {}{}", clock(t), e.done_at.map(|d| format!(" · done {}", clock(d))).unwrap_or_default())}</p> })}
                         {e.notes.clone().map(|n| view! { <p class="small">{format!("Scan notes: {n}")}</p> })}
                     </div>
+                    {(!e.images.is_empty() || (desk && matches!(s1.as_str(), "in_progress" | "done"))).then(|| view! {
+                        <Images exam=id.get_value() images=e.images.clone() can_change=desk && matches!(s1.as_str(), "in_progress" | "done") on_change=Callback::new(move |()| load())/>
+                    })}
                     {match s1.as_str() {
                         "to_book" | "booked" if desk => view! {
                             <div class="section">
@@ -709,5 +732,74 @@ fn NewScan(on_close: Callback<Option<String>>) -> impl IntoView {
                 })}
             </div>
         </Sheet>
+    }
+}
+
+/// The scan's pictures, PDFs and DICOM files; staff add them while scanning and until the report is signed.
+#[component]
+fn Images(exam: String, images: Vec<Image>, can_change: bool, on_change: Callback<()>) -> impl IntoView {
+    let exam = StoredValue::new(exam);
+    let busy = RwSignal::new(None::<String>);
+    let error = RwSignal::new(None::<String>);
+    let add = move |ev: web_sys::Event| {
+        let input = event_target::<web_sys::HtmlInputElement>(&ev);
+        let Some(list) = input.files() else { return };
+        let files: Vec<web_sys::File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
+        error.set(None);
+        spawn_local(async move {
+            let n = files.len();
+            for (i, f) in files.iter().enumerate() {
+                busy.set(Some(format!("Adding {} of {n}…", i + 1)));
+                if f.size() > 20.0 * 1024.0 * 1024.0 {
+                    error.set(Some(format!("{} is larger than 20 MB", f.name())));
+                    break;
+                }
+                if let Err(e) = api::upload::<Data<Value>>(&format!("/radiology/exams/{}/images?name={}", exam.get_value(), q(&f.name())), f).await {
+                    error.set(Some(format!("{}: {e}", f.name())));
+                    break;
+                }
+            }
+            busy.set(None);
+            input.set_value("");
+            if error.get_untracked().is_none() {
+                on_change.run(());
+            }
+        });
+    };
+    let size = |b: i64| if b >= 1_048_576 { format!("{}.{} MB", b / 1_048_576, b % 1_048_576 * 10 / 1_048_576) } else { format!("{} KB", (b / 1024).max(1)) };
+    view! {
+        <div class="section">
+            <h3>"Images"</h3>
+            <ErrorNote error=error/>
+            {(!images.is_empty()).then(|| view! {
+                <div class="list picks">
+                    {images.into_iter().map(|i| {
+                        let (a, b) = (i.id.clone(), i.id.clone());
+                        let kind = match i.mime.as_str() { "application/pdf" => "PDF", "application/dicom" => "DICOM", _ => "Image" };
+                        view! {
+                            <div class="li">
+                                <span class="grow">{i.title.clone()}<div class="sub">{format!("{kind}, {}", size(i.size))}</div></span>
+                                <button class="btn small" on:click=move |_| open_image(a.clone(), error)>"Open"</button>
+                                {can_change.then(|| view! { <button class="btn small ghost" on:click=move |_| {
+                                    let b = b.clone();
+                                    spawn_local(async move {
+                                        match api::post::<Value>(&format!("/radiology/images/{b}/remove"), json!({})).await {
+                                            Ok(_) => on_change.run(()),
+                                            Err(e) => error.set(Some(e)),
+                                        }
+                                    });
+                                }>"Take off"</button> })}
+                            </div>
+                        }
+                    }).collect_view()}
+                </div>
+            })}
+            {can_change.then(|| view! {
+                <label class="btn small file-btn"><Icon name="plus"/>{move || busy.get().unwrap_or_else(|| "Add images".into())}
+                    <input type="file" multiple=true accept=".jpg,.jpeg,.png,.webp,.pdf,.dcm,.dicom,application/dicom" disabled=move || busy.get().is_some() on:change=add/>
+                </label>
+                <p class="muted small">"JPG, PNG, WebP, PDF or DICOM, up to 20 MB each."</p>
+            })}
+        </div>
     }
 }

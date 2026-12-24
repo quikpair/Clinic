@@ -1,0 +1,70 @@
+//! A server with the demo clinic, talked to over HTTP.
+
+use clinicflow_api::{AppState, router};
+use clinicflow_notify::config::Config;
+use clinicflow_notify::graph::FakeGraph;
+use clinicflow_notify::pay::{FakeGateway, Payments};
+use clinicflow_notify::whatsapp::WhatsApp;
+use clinicflow_store::repo::demo;
+use clinicflow_store::{Db, Sealer, Tenants};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+pub struct Web {
+    pub http: reqwest::Client,
+    pub at: String,
+    pub db: Db,
+    pub dir: std::path::PathBuf,
+}
+
+impl Web {
+    pub async fn start(name: &str, modules: &str) -> Web {
+        let dir = std::env::temp_dir().join(format!("cf-{name}-{}", clinicflow_domain::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let control = Db::connect(&clinicflow_store::testing::database_url(&dir, "control").await.unwrap(), "test").await.unwrap();
+        control.migrate_control().await.unwrap();
+        let tenants = Tenants::new(control, Sealer::from_base64(&Sealer::generate_base64()).unwrap());
+        let url = clinicflow_store::testing::database_url(&dir, "t").await.unwrap();
+        let t = tenants.create("demo", "Demo", &url, modules, 2).await.unwrap();
+        let db = tenants.db(&t).await.unwrap();
+        demo::seed(&db).await.unwrap();
+        let app = router(AppState {
+            tenants: tenants.clone(),
+            whatsapp: WhatsApp::new(Config::fake(), Arc::new(FakeGraph::default()), tenants.clone()),
+            payments: Payments::new(Arc::new(FakeGateway::default()), tenants.clone(), None),
+            abdm: clinicflow_abdm::Abdm::new(Arc::new(clinicflow_abdm::Fake::default()), tenants.clone()),
+            max_discount_pct: 20,
+            ui_dir: None,
+            first_run_setup: false,
+            files_dir: dir.join("files"),
+            links: Default::default(),
+            tickets: Default::default(),
+        });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        Web { http: reqwest::Client::new(), at, db, dir }
+    }
+
+    pub async fn sign_in(&self, email: &str, password: &str) -> String {
+        let v = self.call("", "/auth/login", Some(json!({"clinic": "demo", "email": email, "password": password}))).await.1;
+        v["token"].as_str().unwrap_or_else(|| panic!("{v}")).to_owned()
+    }
+
+    pub async fn call(&self, token: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let url = format!("{}/api{path}", self.at);
+        let r = match body {
+            Some(b) => self.http.post(url).json(&b),
+            None => self.http.get(url),
+        };
+        let r = r.bearer_auth(token).send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    /// A call that must work; its data.
+    pub async fn data(&self, token: &str, path: &str, body: Option<Value>) -> Value {
+        let (code, v) = self.call(token, path, body).await;
+        assert_eq!(code, 200, "{path}: {v}");
+        v["data"].clone()
+    }
+}

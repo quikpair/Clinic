@@ -8,6 +8,7 @@ use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
 use clinicflow_store::repo::clinical::{self as cl, AllergyIn, Complete, ConditionIn, NoteIn, VitalsIn};
 use clinicflow_store::repo::letters::{self, CertificateIn, Kind, ReferralIn};
+use clinicflow_store::repo::patient_care::care;
 use clinicflow_store::repo::{doctors, encounters, patient_record, prescription};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -52,6 +53,24 @@ fn read(a: &Auth) -> Result<(), ApiError> {
     }
 }
 
+/// The patient has been seen at one of the user's clinics, or the user opened the record with a reason.
+async fn seen_here(a: &Auth, patient: &str) -> Result<(), ApiError> {
+    if care(&a.db, &a.user, patient).await?.open {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        axum::http::StatusCode::FORBIDDEN,
+        "other_clinic",
+        "This patient has not been seen at your clinic. Open the record in Patients, with a reason.",
+    ))
+}
+
+async fn visit_seen_here(a: &Auth, encounter: &str) -> Result<(), ApiError> {
+    read(a)?;
+    let patient = encounters::get(&a.db, encounter).await?.patient_id;
+    seen_here(a, &patient).await
+}
+
 fn doctor(a: &Auth) -> Result<(), ApiError> {
     a.module("reception")?;
     a.require(Permission::EncountersFinish)
@@ -64,7 +83,7 @@ async fn worklist(a: Auth) -> ApiResult<Json<Value>> {
 }
 
 async fn vitals_of(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    read(&a)?;
+    visit_seen_here(&a, &id).await?;
     ok(cl::vitals_of(&a.db, &id).await?)
 }
 
@@ -82,20 +101,20 @@ async fn mine(a: Auth) -> ApiResult<Json<Value>> {
 }
 
 async fn consultation(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    read(&a)?;
+    visit_seen_here(&a, &id).await?;
     ok(cl::consultation(&a.db, &id).await?)
 }
 
 /// A link to the prescription as a PDF, good for five minutes.
 async fn prescription_pdf(State(s): State<AppState>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    read(&a)?;
+    visit_seen_here(&a, &id).await?;
     let p = prescription::pdf(&a.db, &id).await?;
     patient_record::log_access(&a.db, &p.patient_id, Some(&a.user.id), "document", Some("Opened the prescription")).await?;
     super::patients::paper_link(&s, &a.tenant.slug, p.name, p.bytes)
 }
 
 async fn prescription_send(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    read(&a)?;
+    visit_seen_here(&a, &id).await?;
     a.module("whatsapp")?;
     prescription::send(&a.db, &id, &a.user.id).await?;
     ok(true)
@@ -165,7 +184,7 @@ async fn cancel_referral(a: Auth, Path(id): Path<String>, Json(w): Json<Why>) ->
 }
 
 async fn versions(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    read(&a)?;
+    visit_seen_here(&a, &id).await?;
     ok(cl::note_versions(&a.db, &id).await?)
 }
 
@@ -183,6 +202,7 @@ async fn amend(a: Auth, Path(id): Path<String>, Json(m): Json<Amend>) -> ApiResu
 
 async fn allergies(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     read(&a)?;
+    seen_here(&a, &id).await?;
     ok(cl::allergies_of(&a.db, &id).await?)
 }
 

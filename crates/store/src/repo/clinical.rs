@@ -209,10 +209,12 @@ pub struct Note {
     pub amendment_reason: Option<String>,
     pub finalized_at: Option<i64>,
     pub updated_at: i64,
+    /// The extra form as filled: its name, and each question with the answer (JSON).
+    pub form: Option<String>,
 }
 
 const NOTE: &str = "SELECT id, clinic_id, patient_id, encounter_id, practitioner_id, chief_complaint, history, examination, assessment, plan, advice, \
-    status, note_version, supersedes_id, amendment_reason, finalized_at, updated_at FROM clinical_notes";
+    status, note_version, supersedes_id, amendment_reason, finalized_at, updated_at, form FROM clinical_notes";
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct NoteIn {
@@ -228,6 +230,9 @@ pub struct NoteIn {
     pub plan: Option<String>,
     #[serde(default)]
     pub advice: Option<String>,
+    /// The extra form for this speciality, if one is used. An amendment without it keeps the old answers.
+    #[serde(default)]
+    pub form: Option<super::doctor_tools::Filled>,
 }
 
 impl NoteIn {
@@ -238,6 +243,13 @@ impl NoteIn {
         n.assessment = clean(&self.assessment);
         n.plan = clean(&self.plan);
         n.advice = clean(&self.advice);
+    }
+}
+
+async fn form_of(tx: &mut Tx, n: &NoteIn) -> Result<Option<String>> {
+    match &n.form {
+        Some(f) => super::doctor_tools::fill(tx, f).await,
+        None => Ok(None),
     }
 }
 
@@ -288,7 +300,7 @@ async fn draft_in(tx: &mut Tx, e: &EncounterRow, user: Option<&str>) -> Result<N
 async fn write_note(tx: &mut Tx, n: &Note) -> Result<()> {
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&tx.sql(
-        "UPDATE clinical_notes SET chief_complaint = ?, history = ?, examination = ?, assessment = ?, plan = ?, advice = ?, \
+        "UPDATE clinical_notes SET chief_complaint = ?, history = ?, examination = ?, assessment = ?, plan = ?, advice = ?, form = ?, \
          version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND status = 'draft'",
     ))
     .bind(&n.chief_complaint)
@@ -297,6 +309,7 @@ async fn write_note(tx: &mut Tx, n: &Note) -> Result<()> {
     .bind(&n.assessment)
     .bind(&n.plan)
     .bind(&n.advice)
+    .bind(&n.form)
     .bind(hlc)
     .bind(dev)
     .bind(&n.id)
@@ -314,6 +327,7 @@ pub async fn save_draft(db: &Db, encounter_id: &str, input: &NoteIn, user: Optio
     }
     let mut n = draft_in(&mut tx, &e, user).await?;
     input.apply(&mut n);
+    n.form = form_of(&mut tx, input).await?;
     write_note(&mut tx, &n).await?;
     tx.commit().await?;
     current_note(db, encounter_id).await?.ok_or(StoreError::NotFound)
@@ -341,13 +355,16 @@ pub async fn amend(db: &Db, note_id: &str, input: &NoteIn, reason: &str, user: O
     tx.log("clinical_notes", note_id, "update", &json!({"status": "superseded"})).await?;
     let mut n = old.clone();
     input.apply(&mut n);
+    if input.form.is_some() {
+        n.form = form_of(&mut tx, input).await?;
+    }
     let id = clinicflow_domain::new_id();
     let now = now_ms();
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&tx.sql(
-        "INSERT INTO clinical_notes (id, clinic_id, patient_id, encounter_id, practitioner_id, author_user_id, chief_complaint, history, examination, assessment, plan, advice, \
+        "INSERT INTO clinical_notes (id, clinic_id, patient_id, encounter_id, practitioner_id, author_user_id, chief_complaint, history, examination, assessment, plan, advice, form, \
          status, note_version, supersedes_id, amendment_reason, finalized_by, finalized_at, created_at, version, updated_at, updated_by_device) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'final', ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'final', ?, ?, ?, ?, ?, ?, 1, ?, ?)",
     ))
     .bind(&id)
     .bind(&old.clinic_id)
@@ -361,6 +378,7 @@ pub async fn amend(db: &Db, note_id: &str, input: &NoteIn, reason: &str, user: O
     .bind(&n.assessment)
     .bind(&n.plan)
     .bind(&n.advice)
+    .bind(&n.form)
     .bind(old.note_version + 1)
     .bind(note_id)
     .bind(reason)
@@ -868,6 +886,7 @@ pub async fn complete(db: &Db, encounter_id: &str, c: &Complete, user: Option<&s
     }
     let mut n = draft_in(&mut tx, &e, user).await?;
     c.note.apply(&mut n);
+    n.form = form_of(&mut tx, &c.note).await?;
     write_note(&mut tx, &n).await?;
     let now = now_ms();
     let (hlc, dev) = (tx.hlc(), tx.device());

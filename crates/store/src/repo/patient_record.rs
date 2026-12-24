@@ -62,7 +62,7 @@ pub async fn log_access(db: &Db, patient_id: &str, user_id: Option<&str>, action
     tx.commit().await
 }
 
-async fn log_in(tx: &mut Tx, patient_id: &str, user_id: Option<&str>, action: &str, detail: Option<&str>) -> Result<()> {
+pub(crate) async fn log_in(tx: &mut Tx, patient_id: &str, user_id: Option<&str>, action: &str, detail: Option<&str>) -> Result<()> {
     let id = clinicflow_domain::new_id();
     let (hlc, dev) = stamp(tx);
     sqlx::query(&tx.sql(
@@ -917,9 +917,10 @@ pub async fn remove_relation(db: &Db, pid: &str, rel_id: &str, user: Option<&str
 
 // ---------------------------------------------------------------- documents
 
-pub const CATEGORIES: [(&str, &str, bool); 11] = [
+pub const CATEGORIES: [(&str, &str, bool); 12] = [
     ("lab_report", "Lab report", true),
     ("scan_report", "Scan report", true),
+    ("scan_image", "Scan image", true),
     ("prescription", "Prescription", true),
     ("medical_certificate", "Medical certificate", true),
     ("discharge_summary", "Discharge summary", true),
@@ -1072,7 +1073,7 @@ pub async fn open_document(db: &Db, pid: &str, doc_id: &str, clinical_staff: boo
 // ---------------------------------------------------------------- merge
 
 /// Tables whose rows move to the record that is kept.
-const MOVES: [&str; 31] = [
+const MOVES: [&str; 33] = [
     "patient_identifiers",
     "patient_contacts",
     "patient_documents",
@@ -1104,6 +1105,8 @@ const MOVES: [&str; 31] = [
     "abdm_consents",
     "certificates",
     "referrals",
+    "patient_consents",
+    "record_access_grants",
 ];
 
 /// Tables the merge brings together in their own way: one row per clinic, and both ends of a family link.
