@@ -7,7 +7,7 @@ use clinicflow_store::repo::bookings::{self as bk, BookInput, BulkInput, Move, O
 use clinicflow_store::repo::closures::{self, ClosureInput};
 use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput, Session, TimeOffInput};
 use clinicflow_store::repo::patients::{self, NewPatient};
-use clinicflow_store::repo::{admin, patient_messages as pm, reminders, setup};
+use clinicflow_store::repo::{admin, encounters, patient_messages as pm, reminders, setup};
 use clinicflow_store::{Db, today};
 
 async fn company() -> (Db, String, String, std::path::PathBuf) {
@@ -297,5 +297,80 @@ async fn reminders_once_each() {
     assert_eq!(count("appointment.reminder", &fathima).await, 2);
     assert_eq!(count("appointment.reminder", &rajan).await, 0, "cancelled");
     assert_eq!(count("followup.reminder", &lakshmi).await, 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Port step 3c: patients who never came become no-shows by themselves.
+#[tokio::test]
+async fn no_shows_by_themselves() {
+    const HOUR: i64 = 3_600_000;
+    let (db, owner, main, dir) = company().await;
+    let all = admin::scope(&db, &owner).await.unwrap();
+    let d = doctors::save_doctor(&db, &all, None, &DoctorInput { title: Some("Dr.".into()), name: "Anu Mathew".into(), ..Default::default() }).await.unwrap();
+    doctors::save_clinic_fee(&db, &all, &d.id, &ClinicFee { clinic_id: main.clone(), consultation_fee: Some(30_000), ..Default::default() }).await.unwrap();
+    let week: Vec<Session> = (1..=7).flat_map(|w| [sess(w, "09:00", "10:00", "slot", 15, None), sess(w, "11:00", "16:00", "token", 10, Some(20))]).collect();
+    doctors::save_hours(&db, &all, &d.id, &main, &week).await.unwrap();
+    let day = add_days(&today(), 1).unwrap();
+    let midnight = clinicflow_store::day_ms(&day);
+    let mut ids = vec![];
+    for (name, phone, time) in [
+        ("Fathima", "98950 11111", Some("09:00")),
+        ("Rajan M", "98950 22222", Some("09:15")),
+        ("Lakshmi Devi", "98950 33333", None),
+        ("Sara", "98950 44444", Some("09:30")),
+    ] {
+        let p = register(&db, name, phone, &main).await;
+        let b = BookInput {
+            patient_id: p.clone(),
+            practitioner_id: d.id.clone(),
+            clinic_id: main.clone(),
+            date: day.clone(),
+            time: time.map(Into::into),
+            session: time.is_none().then(|| "11:00".into()),
+            ..Default::default()
+        };
+        ids.push((bk::book(&db, &b, None).await.unwrap().id, p));
+    }
+    let status = async |i: usize| bk::get(&db, &ids[i].0).await.unwrap().status;
+    // Sara came as a walk-in that day; her booking was never checked in.
+    let mut tx = db.begin().await.unwrap();
+    let c = encounters::CheckIn {
+        patient_id: ids[3].1.clone(),
+        practitioner_id: d.id.clone(),
+        clinic_id: Some(main.clone()),
+        reason: String::new(),
+        pay_first: false,
+        charges: vec![],
+        follow_up: false,
+    };
+    let e = encounters::check_in(&mut tx, &c, None).await.unwrap();
+    sqlx::query(&db.sql("UPDATE encounters SET visit_date = ? WHERE id = ?")).bind(&day).bind(&e.id).execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(bk::mark_missed(&db, midnight + 11 * HOUR).await.unwrap(), 0, "2 hours are not over");
+    // A clinic PC that was last seen at 10:00 may have checked them in since.
+    let node = "INSERT INTO sync_nodes (id, code, name, device_id, token_hash, status, created_at, last_seen_at) VALUES ('n1', 'S1', 'Desk', 'dev-1', 'x', 'active', 0, ?)";
+    sqlx::query(&db.sql(node)).bind(midnight + 10 * HOUR).execute(db.pool()).await.unwrap();
+    assert_eq!(bk::mark_missed(&db, midnight + 13 * HOUR).await.unwrap(), 0, "the PC is offline");
+    sqlx::query(&db.sql("UPDATE sync_nodes SET last_seen_at = ?")).bind(midnight + 13 * HOUR + HOUR / 2).execute(db.pool()).await.unwrap();
+    // 13:30: both morning times are missed; Lakshmi's token session runs until 16:00.
+    assert_eq!(bk::mark_missed(&db, midnight + 13 * HOUR + HOUR / 2).await.unwrap(), 2);
+    assert_eq!(
+        (status(0).await.as_str(), status(1).await.as_str(), status(2).await.as_str(), status(3).await.as_str()),
+        ("no_show", "no_show", "booked", "booked")
+    );
+    let h = bk::history_of(&db, &ids[0].0).await.unwrap();
+    assert_eq!(h.last().unwrap().reason.as_deref(), Some("Not checked in"));
+    // The PC never came back: three days are enough.
+    assert_eq!(bk::mark_missed(&db, midnight + 40 * HOUR).await.unwrap(), 0);
+    assert_eq!(bk::mark_missed(&db, midnight + 90 * HOUR).await.unwrap(), 1);
+    assert_eq!(status(2).await, "no_show");
+
+    // Late, but the same day: checked in all the same.
+    let moved =
+        sqlx::query(&db.sql("UPDATE appointments SET starts_at = ? WHERE id = ?")).bind(format!("{}T00:05", today())).bind(&ids[1].0).execute(db.pool()).await;
+    assert_eq!(moved.unwrap().rows_affected(), 1);
+    assert_eq!(bk::check_in(&db, &ids[1].0, None).await.unwrap().0.status, "checked_in");
+    assert!(bk::check_in(&db, &ids[0].0, None).await.is_err(), "not on another day");
     let _ = std::fs::remove_dir_all(dir);
 }

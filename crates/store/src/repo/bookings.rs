@@ -493,6 +493,42 @@ pub async fn mark(db: &Db, id: &str, to: &str, user: Option<&str>) -> Result<App
     Ok(a)
 }
 
+/// Mark patients who never came as no-shows (today's 2 hours after the time; for tokens, once the session has ended
+/// too). Not when the clinic was closed, nor when the patient saw that doctor without checking the booking in.
+/// While a clinic PC is offline its check-ins are not known here, so its bookings wait until it has synced, for at
+/// most 3 days.
+pub async fn mark_missed(db: &Db, now: i64) -> Result<usize> {
+    use super::reminders::local;
+    const HOUR: i64 = 3_600_000;
+    let seen: Option<i64> =
+        sqlx::query_scalar(&db.sql("SELECT MIN(COALESCE(last_seen_at, created_at)) FROM sync_nodes WHERE status = 'active'")).fetch_one(db.pool()).await?;
+    let known = seen.map_or(now, |s| s.min(now));
+    let ids: Vec<String> = sqlx::query_scalar(&db.sql(
+        "SELECT a.id FROM appointments a WHERE a.status IN ('booked', 'confirmed') AND a.deleted_at IS NULL \
+         AND ((a.starts_at < ? AND (a.token_session_ends_at IS NULL OR a.token_session_ends_at < ?)) OR a.starts_at < ?) \
+         AND NOT EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = a.patient_id AND e.clinic_id = a.clinic_id AND e.practitioner_id = a.practitioner_id \
+            AND e.visit_date = SUBSTR(a.starts_at, 1, 10) AND e.status <> 'cancelled' AND e.deleted_at IS NULL) \
+         ORDER BY a.starts_at",
+    ))
+    .bind(local(known - 2 * HOUR))
+    .bind(local(known))
+    .bind(local(now - 72 * HOUR))
+    .fetch_all(db.pool())
+    .await?;
+    let mut n = 0;
+    for id in ids {
+        let mut tx = db.begin().await?;
+        let a = get_tx(&mut tx, &id).await?;
+        if !booking::can_move(&a.status, "no_show") || super::closures::covers(&mut tx, &a.clinic_id, &a.starts_at).await? {
+            continue;
+        }
+        set_status(&mut tx, &a, "no_show", None, Some("Not checked in")).await?;
+        tx.commit().await?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 /// Offer a freed time to the first patient waiting for that doctor (or any doctor) on that day and part of day.
 async fn offer_freed(tx: &mut Tx, a: &Appointment) -> Result<()> {
     let date = &a.starts_at[..10];

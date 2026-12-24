@@ -163,7 +163,9 @@ pub fn add_days(date: &str, n: i64) -> Option<String> {
 pub fn can_move(from: &str, to: &str) -> bool {
     match to {
         "confirmed" => from == "booked",
-        "checked_in" | "no_show" => matches!(from, "booked" | "confirmed"),
+        // A no-show who turns up late the same day is still checked in.
+        "checked_in" => matches!(from, "booked" | "confirmed" | "no_show"),
+        "no_show" => matches!(from, "booked" | "confirmed"),
         "cancelled" | "rescheduled" => matches!(from, "booked" | "confirmed"),
         "completed" => matches!(from, "checked_in" | "waiting" | "in_consultation"),
         _ => false,

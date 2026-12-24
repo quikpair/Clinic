@@ -78,7 +78,8 @@ Nothing here is used by a clinic yet.
 | 37 | Statement of account (port step 9i): Patients › a patient › Bills prints the bills and payments of a period (3 months unless changed) on the clinic's paper, with what was given back and what is due; bills to an insurance or company are marked and not counted as the patient's due | done |
 | 38 | Days closed (mock-up `clinic-closures.html`, port step 3b): Settings › Clinics closes a clinic for days or part of a day with a reason patients see; no booking at the desk or online then; bookings already made are cancelled with a WhatsApp message, or left for staff to move. "Cancel bookings" for a doctor now also messages the patients. Scan times are not stopped by a closure | done |
 | 39 | Dues reminders (port step 7h): Bills › Who owes › Patients has a Remind button that sends the amount by WhatsApp (template `cf_dues_reminder`: first name, amount, clinic) or as a notification, once a day at most as in today's app; the list shows when a patient was last reminded; can be switched off in Settings › Patient messages. Never sent on its own | done |
-| 40 | Port of the rest of today's app (below) | after |
+| 40 | No-shows on a timer (port step 3c): 2 hours after the time (as today), for tokens once the session has ended too; not when the clinic was closed or the patient saw that doctor anyway; bookings wait for a clinic PC that is offline (3 days at most). A no-show who comes late the same day can still be checked in | done |
+| 41 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -122,7 +123,7 @@ Order of the port, each with its screens from the agreed mock-ups:
 The "Not yet" notes in the table were true when each row was written; several have been done since. This list counts.
 
 - **Messages:** SMS and email, quiet hours and patient preferences, template sync from Meta.
-- **Bookings:** no-shows marked on a timer; closed days for scan times.
+- **Bookings:** closed days for scan times.
 - **Lab and scans:** editing the test and scan lists, printed barcode labels, health packages ordering their lab and scan work.
 - **Pharmacy:** a central warehouse. Purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying online (needs the payment provider), requiring an open drawer for cash.
