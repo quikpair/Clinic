@@ -1,10 +1,10 @@
 //! Paying online (mock-up docs/mockups/online-payments.html, port step 9h): Settings › Online payment, and the link or
 //! UPI QR for one bill.
 
-use super::settings::{save, text, text_with};
+use super::settings::{save, text, text_with, tick};
 use super::stock::get;
 use crate::util::ago;
-use clinicflow_ui_kit::{Badge, ErrorNote, rs};
+use clinicflow_ui_kit::{Badge, ErrorNote, parse_rupees, rs};
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -79,6 +79,69 @@ pub fn OnlinePart() -> impl IntoView {
                 </div>
             })}
         </div>
+        <FeesPart/>
+    }
+}
+
+/// "1.8" → 180 hundredths of a percent.
+fn percent(s: &str) -> Option<i64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Some(0);
+    }
+    parse_rupees(s)
+}
+
+fn shown(v: i64) -> String {
+    if v == 0 { String::new() } else { super::lists::rupees(Some(v)) }
+}
+
+/// What the bank and Razorpay keep, and who pays it online.
+#[component]
+fn FeesPart() -> impl IntoView {
+    let data = RwSignal::new(None::<Value>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let said = RwSignal::new(false);
+    let form = RwSignal::new(json!({}));
+    get("/online-payment/fees".into(), data, error);
+    Effect::new(move |_| {
+        if let Some(d) = data.get() {
+            let n = |way: &str, k: &str| shown(d[way][k].as_i64().unwrap_or(0));
+            form.set(json!({
+                "card_percent": n("card", "percent"), "card_fixed": n("card", "fixed"), "online_percent": n("online", "percent"),
+                "online_fixed": n("online", "fixed"), "patient": d["patient_pays_online"],
+            }));
+        }
+    });
+    let keep = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        said.set(false);
+        let f = form.get_untracked();
+        let n = |k: &str| percent(f[k].as_str().unwrap_or_default());
+        let (Some(cp), Some(cf), Some(op), Some(of)) = (n("card_percent"), n("card_fixed"), n("online_percent"), n("online_fixed")) else {
+            error.set(Some("Type the fees as numbers, like 1.8".into()));
+            return;
+        };
+        let body = json!({"card": {"percent": cp, "fixed": cf}, "online": {"percent": op, "fixed": of}, "patient_pays_online": f["patient"] == true});
+        save("/online-payment/fees".into(), body, busy, error, move |_| said.set(true));
+    };
+    view! {
+        <div class="panel"><form class="section" on:submit=keep>
+            <span class="section-title">"What taking payments costs"</span>
+            <p class="muted">"What your bank and Razorpay keep. Bills › Collections then shows it beside what was received."</p>
+            <div class="two">
+                {text("Card machine, %", form, "card_percent")}
+                {text("Card machine, ₹ each", form, "card_fixed")}
+                {text("Online, %", form, "online_percent")}
+                {text("Online, ₹ each", form, "online_fixed")}
+            </div>
+            {tick("The patient pays the online fee", form, "patient")}
+            <p class="hint">"It is added to payment links and shown before they pay. It is never added to a UPI QR or to cards at the counter."</p>
+            <ErrorNote error=error/>
+            {move || said.get().then(|| view! { <p class="note ok" role="status">"Saved"</p> })}
+            <div class="row-end"><button class="btn primary" disabled=move || busy.get()>"Save"</button></div>
+        </form></div>
     }
 }
 
@@ -99,6 +162,8 @@ struct Request {
 struct Online {
     ready: bool,
     practice: bool,
+    #[serde(default)]
+    fee: i64,
     requests: Vec<Request>,
 }
 
@@ -148,6 +213,7 @@ pub fn PayOnline(bill: String, paid: Callback<()>) -> impl IntoView {
                         <button class="btn" disabled=move || busy.get() on:click=move |_| ask("link", true)>"Send payment link"</button>
                         <button class="btn" disabled=move || busy.get() on:click=move |_| ask("upi_qr", false)>"Show UPI QR"</button>
                     </div>
+                    {(d.fee > 0).then(|| view! { <p class="muted small">{format!("{} is added to the link for paying online. The QR has no fee.", rs(d.fee))}</p> })}
                     <ul class="moves">
                         {d.requests.into_iter().map(|r| {
                             let (id1, id2) = (r.id.clone(), r.id.clone());

@@ -47,3 +47,19 @@ pub async fn sleep_ms(ms: i32) {
     });
     let _ = wasm_bindgen_futures::JsFuture::from(p).await;
 }
+
+/// "Today", "Yesterday" or "Tue 22 Dec", in India time.
+pub fn day_label(ms: i64) -> String {
+    let day = |ms: i64| (ms + 19_800_000).div_euclid(86_400_000);
+    match day(now_ms()) - day(ms) {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ => {
+            let opts = js_sys::Object::new();
+            for (k, v) in [("weekday", "short"), ("day", "numeric"), ("month", "short"), ("timeZone", "Asia/Kolkata")] {
+                let _ = js_sys::Reflect::set(&opts, &k.into(), &v.into());
+            }
+            js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64)).to_locale_date_string("en-IN", &opts).into()
+        }
+    }
+}

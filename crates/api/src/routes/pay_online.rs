@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::{Permission, Role};
-use clinicflow_store::repo::pay_online as po;
+use clinicflow_store::repo::{billing, pay_online as po};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -17,6 +17,7 @@ pub fn routes() -> Router<AppState> {
         .route("/online-payment", get(settings).post(connect))
         .route("/online-payment/disconnect", post(disconnect))
         .route("/online-payment/webhook-secret", post(webhook_secret))
+        .route("/online-payment/fees", get(fees).post(save_fees))
         .route("/billing/bills/{id}/online", get(of_bill).post(ask))
         .route("/online-payment/requests/{id}/{what}", post(act))
 }
@@ -70,6 +71,19 @@ async fn disconnect(a: Auth) -> ApiResult<Json<Value>> {
     ok(true)
 }
 
+async fn fees(a: Auth) -> ApiResult<Json<Value>> {
+    owner(&a)?;
+    ok(billing::fees(&a.db).await?)
+}
+
+async fn save_fees(a: Auth, Json(b): Json<billing::Fees>) -> ApiResult<Json<Value>> {
+    owner(&a)?;
+    let mut tx = a.db.begin().await?;
+    billing::save_fees(&mut tx, &b).await?;
+    tx.commit().await?;
+    ok(true)
+}
+
 async fn webhook_secret(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
     owner(&a)?;
     ok(json!({"secret": s.payments.webhook_secret(&a.db).await?}))
@@ -77,7 +91,10 @@ async fn webhook_secret(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Va
 
 async fn of_bill(State(s): State<AppState>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     collect(&a)?;
-    ok(json!({"ready": s.payments.ready(&a.tenant, &a.db).await?, "practice": s.payments.practice(), "requests": po::of_bill(&a.db, &id).await?}))
+    let due = po::bill_due(&a.db, &id).await?;
+    ok(
+        json!({"fee": po::patient_fee(&a.db, due).await?, "ready": s.payments.ready(&a.tenant, &a.db).await?, "practice": s.payments.practice(), "requests": po::of_bill(&a.db, &id).await?}),
+    )
 }
 
 #[derive(Deserialize)]

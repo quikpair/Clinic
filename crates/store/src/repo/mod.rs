@@ -1,6 +1,7 @@
 //! Repositories, one per module. Each write goes through a [`crate::Tx`] and the change log.
 
 pub mod abdm;
+pub mod activity;
 pub mod admin;
 pub mod approvals;
 pub mod auth;
@@ -30,6 +31,7 @@ pub mod payouts;
 pub mod pharmacy;
 pub mod portal;
 pub mod prescription;
+pub mod price_list;
 pub mod purchasing;
 pub mod queue;
 pub mod radiology;
@@ -38,6 +40,7 @@ pub mod report_email;
 pub mod reports;
 pub mod sale_returns;
 pub mod setup;
+pub mod sign_in;
 pub mod stock;
 pub mod stock_alerts;
 pub mod transfers;

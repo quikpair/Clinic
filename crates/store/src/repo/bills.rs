@@ -569,6 +569,8 @@ pub struct Collections {
     pub bills: i64,
     /// Cash received − cash given back.
     pub cash_in_hand: i64,
+    /// Kept by the bank and the payment gateway (Settings › Online payment).
+    pub fees: i64,
     pub by_method: Vec<Line>,
     pub by_department: Vec<Line>,
     pub by_staff: Vec<Line>,
@@ -648,6 +650,13 @@ pub async fn collections(db: &Db, day: &str) -> Result<Collections> {
             .or_insert_with(|| (uname.clone().unwrap_or_else(|| if uid.is_none() { "Paid online" } else { "—" }.into()), 0))
             .1 += amount;
     }
+    let fees: i64 = sqlx::query_scalar(&db.sql(
+        "SELECT CAST(COALESCE(SUM(charge_amount), 0) AS BIGINT) FROM payments WHERE paid_at >= ? AND paid_at < ? AND status = 'completed' AND deleted_at IS NULL",
+    ))
+    .bind(start)
+    .bind(end)
+    .fetch_one(db.pool())
+    .await?;
     let refunded: i64 = refunds.iter().map(|r| r.amount).sum();
     for r in &refunds {
         method.entry(r.method_code.clone()).or_insert_with(|| (method_label(&r.method_code), 0)).1 -= r.amount;
@@ -662,6 +671,7 @@ pub async fn collections(db: &Db, day: &str) -> Result<Collections> {
         billed,
         bills,
         cash_in_hand: cash_in - cash_out,
+        fees,
         by_method: lines(method),
         by_department: lines(dept),
         by_staff: lines(staff),

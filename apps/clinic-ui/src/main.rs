@@ -24,6 +24,9 @@ fn main() {
     } else if path.starts_with("/p/") {
         // The patient portal: patients sign in with a phone code.
         leptos::mount::mount_to_body(portal::Portal);
+    } else if path == "/reset" {
+        // The link in the "forgot password" email.
+        leptos::mount::mount_to_body(pages::account::ResetPage);
     } else if path == "/tv" || path == "/kiosk" {
         // A paired waiting-room TV or check-in kiosk: no staff sign-in.
         let kind = if path == "/tv" { screens::Kind::Tv } else { screens::Kind::Kiosk };

@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------- small write helpers
 
+#[derive(Clone, Copy)]
 pub(crate) enum V<'a> {
     T(Option<&'a str>),
     N(Option<i64>),

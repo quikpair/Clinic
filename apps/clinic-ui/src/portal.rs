@@ -105,6 +105,8 @@ struct Overview {
     /// What can be paid online now; 0 when the clinic does not take online payment.
     #[serde(default)]
     payable: i64,
+    #[serde(default)]
+    pay_fee: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -545,7 +547,7 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                     </div></section> }.into_any()
                 },
                 "bills" => if d.bills.is_empty() { view! { <Empty title="No bills yet"/> }.into_any() } else {
-                    let (due, payable) = (d.due, d.payable);
+                    let (due, payable, fee) = (d.due, d.payable, d.pay_fee);
                     view! {
                         <Show when=move || practiced.get()><p class="note-ok">"Practice clinic: the bill was marked paid and no money was taken."</p></Show>
                         {(due > 0 && payable == 0).then(|| view! { <p class="note-warn">{format!("{} to pay. You can pay at the clinic.", rs(due))}</p> })}
@@ -553,7 +555,8 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                             <section class="panel section">
                                 <strong>{format!("{} to pay", rs(payable))}</strong>
                                 <p class="muted">"Pay by UPI, card or net banking, or at the clinic."</p>
-                                <button class="btn primary" disabled=move || paying.get() on:click=pay>{format!("Pay {} online", rs(payable))}</button>
+                                <button class="btn primary" disabled=move || paying.get() on:click=pay>{format!("Pay {} online", rs(payable + fee))}</button>
+                                {(fee > 0).then(|| view! { <p class="muted small">{format!("Includes {} for paying online. At the clinic there is no fee.", rs(fee))}</p> })}
                             </section>
                         })}
                         <section class="panel"><div class="list">

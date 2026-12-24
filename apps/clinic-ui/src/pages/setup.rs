@@ -16,7 +16,7 @@ pub fn Setup() -> impl IntoView {
     let f = || RwSignal::new(String::new());
     let (name, slug, code, clinic_name, clinic_code) = (f(), f(), f(), f(), f());
     let (owner_name, owner_email, owner_password) = (f(), f(), f());
-    let (cloud, account, admin_email, admin_password, pc_name) = (f(), f(), f(), f(), f());
+    let (cloud, account, admin_email, admin_password, app_code, pc_name) = (f(), f(), f(), f(), f(), f());
     let mode = RwSignal::new("new".to_owned());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
@@ -64,7 +64,7 @@ pub fn Setup() -> impl IntoView {
         let (email, password) = (admin_email.get_untracked().trim().to_owned(), admin_password.get_untracked());
         let body = json!({
             "cloud": cloud.get_untracked(), "clinic": account.get_untracked().trim().to_lowercase(),
-            "email": email, "password": password, "name": pc_name.get_untracked(),
+            "email": email, "password": password, "code": app_code.get_untracked(), "name": pc_name.get_untracked(),
         });
         spawn_local(async move {
             let done = async {
@@ -133,6 +133,11 @@ pub fn Setup() -> impl IntoView {
                             {input("cn-account", "Account name", account, "text", "The name staff type to sign in online")}
                             {input("cn-email", "Clinic admin email", admin_email, "email", "")}
                             {input("cn-pass", "Password", admin_password, "password", "")}
+                            <div class="field">
+                                <label for="cn-code">"Code from your app"</label>
+                                <input id="cn-code" class="input" type="text" inputmode="numeric" autocomplete="one-time-code" prop:value=move || app_code.get() on:input=move |ev| app_code.set(event_target_value(&ev))/>
+                                <span class="hint">"Only if two-step sign-in is on for you"</span>
+                            </div>
                             <div class="field">
                                 <label for="cn-name">"Name for this PC"</label>
                                 <input id="cn-name" class="input" type="text" autocomplete="off" placeholder="Front desk" prop:value=move || pc_name.get() on:input=move |ev| pc_name.set(event_target_value(&ev))/>

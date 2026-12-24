@@ -138,6 +138,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .rail .nav.on::before{content:"";position:absolute;left:-6px;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--haldi)}
 .rail-end{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:12px}
 .rail-end .avatar{background:var(--ink-2);color:#fff}
+.me{border:0;background:none;padding:4px;border-radius:50%;cursor:pointer}
 .top{grid-area:top;display:flex;align-items:center;gap:10px;min-height:60px;padding:8px var(--pad);background:var(--paper);border-bottom:1px solid var(--line);position:relative;z-index:5}
 .top-title{flex:1;min-width:0;display:grid;gap:1px}
 .top-sub{display:flex;gap:10px;color:var(--muted);font-size:var(--fs-s);white-space:nowrap;overflow:hidden}
@@ -724,3 +725,8 @@ tr.muted td{color:var(--muted)}
 .quiet .field{flex:1 1 120px}
 .mono.wrap{overflow-wrap:anywhere}
 .pay-qr{display:block;width:min(260px,100%);height:auto;margin-top:10px;border-radius:var(--r-s)}
+
+.form-grid{display:grid;gap:10px}
+.two-qr{width:200px;background:#fff;padding:8px;border-radius:var(--r-s)}
+.two-qr svg{display:block;width:100%;height:auto}
+.codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px;margin:10px 0;padding:0;list-style:none}

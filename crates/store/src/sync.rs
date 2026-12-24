@@ -20,8 +20,21 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// Tables that stay on each database. `stock` is worked out here from the movements that are copied.
-const LOCAL_ONLY: &[&str] =
-    &["stock", "change_log", "outbox", "webhook_inbox", "number_sequences", "sessions", "schema_migrations", "sync_nodes", "sync_state", "sync_issues"];
+const LOCAL_ONLY: &[&str] = &[
+    "stock",
+    "change_log",
+    "outbox",
+    "webhook_inbox",
+    "number_sequences",
+    "sessions",
+    "two_step",
+    "sign_in_tickets",
+    "sign_in_failures",
+    "schema_migrations",
+    "sync_nodes",
+    "sync_state",
+    "sync_issues",
+];
 
 /// MRNs the cloud reserves for a PC at a time, and when the PC asks for more.
 pub const MRN_BLOCK: i64 = 200;

@@ -1,4 +1,6 @@
 pub mod abdm;
+pub mod account;
+pub mod activity;
 pub mod billing;
 pub mod bills;
 pub mod bookings;
@@ -19,6 +21,7 @@ pub mod patients;
 pub mod pay_online;
 pub mod payouts;
 pub mod pharmacy;
+pub mod prices;
 mod prints;
 pub mod queue;
 pub mod reports;

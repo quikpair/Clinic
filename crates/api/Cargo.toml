@@ -23,6 +23,8 @@ sha2.workspace = true
 hmac.workspace = true
 hex.workspace = true
 rand.workspace = true
+# The QR an authenticator app scans.
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # Excel files in Settings › Import data; zip only to limit what a file unpacks to (same version as calamine's).
 calamine = "0.40"
 zip = { version = "9.1", default-features = false, features = ["deflate"] }

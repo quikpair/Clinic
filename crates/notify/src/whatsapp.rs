@@ -107,6 +107,20 @@ impl WhatsApp {
         (self.sms.is_some(), self.mail.is_some())
     }
 
+    /// Can this server send a staff member a link by email?
+    pub fn can_mail_links(&self) -> bool {
+        self.mail.is_some() && self.public_url.is_some()
+    }
+
+    /// Email a staff member a link to this server. Never kept in the outbox: the link opens an account.
+    pub async fn mail_link(&self, to: &str, subject: &str, link: impl Fn(&str) -> String, body: impl Fn(&str) -> String) {
+        if let (Some(mail), Some(base)) = (&self.mail, &self.public_url)
+            && let Err(e) = mail.send(to, "ClinicFlow", subject, &body(&link(base))).await
+        {
+            tracing::warn!(error = %e.message, "email not sent");
+        }
+    }
+
     pub fn session(&self) -> Session {
         Session {
             driver: self.cfg.driver,

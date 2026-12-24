@@ -91,7 +91,9 @@ Nothing here is used by a clinic yet.
 | 50 | Live updates: the queue, vitals, lab, scans, WhatsApp inbox, bell and waiting-room TV wait for the next change (`/api/live`, `/api/device/live`) instead of asking every few seconds, and still ask once a minute in case the connection was lost | done |
 | 51 | Reports by email: anyone who may see reports can get the summary each evening, each Monday or on the 1st, at the address they sign in with; nothing is sent for a day without work (port step 9g, `docs/mockups/report-email.html`) | done |
 | 52 | Paying online with the clinic's own Razorpay account: a link sent to the patient or a UPI QR from Bills, and Pay in the portal; written down as an ordinary receipt when Razorpay's signed webhook comes or when it is asked every two minutes, once however often it is heard; money for a bill already settled is flagged to refund (port step 9h, `docs/mockups/online-payments.html`) | done |
-| 53 | Port of the rest of today's app (below) | after |
+| 53 | Signing in safely (mock-up `my-account.html`, port step 1b): My account from one's own name: change password, two-step sign-in with an authenticator app (8 one-time codes for a lost phone, or an administrator turns it off), devices signed in and signing them out; "Forgot password?" sends a link that works once for an hour (needs `MAIL_*` and `PUBLIC_URL`); 5 wrong passwords from one place wait 5 minutes, for super admin too. Two-step sign-in is kept on the server where it was turned on, so a clinic PC has its own | done |
+| 54 | Prices, fees and activity (mock-up `prices-fees-activity.html`, port steps 9i and 1c): Settings › Services and prices, with another price at one clinic (its own administrator changes only that); what cards and online payments cost, shown beside collections, and the online fee paid by the patient on links only, never on a UPI QR or cards, as a small bill of its own; Settings › Activity: who changed what by day, person and kind, without clinical text; kept on the server where the change was made | done |
+| 55 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -135,7 +137,12 @@ Order of the port, each with its screens from the agreed mock-ups:
 The "Not yet" notes in the table were true when each row was written; several have been done since. This list counts.
 
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
-- **Billing:** paying in advance while booking, a fee added for paying online, and paying ClinicFlow's own subscription online.
+- **Billing:** paying in advance while booking, bank and cash accounts with statements, when payment comes first by module.
+- **Company:** data export (CSV), plans with limits, ClinicFlow's own bills and paying them online, super admin opening a company to help (impersonation).
+- **Doctor:** favourite prescriptions, order sets, form templates, patient consents, opening a record outside one's access with a reason.
+- **Scans:** images on a scan.
+- **WhatsApp:** booking forms (WhatsApp Flows), a simulator, contact groups, the Quikpair provider.
+- **Other:** AI connectors (MCP), choosing one's own notifications, FHIR bulk export and the types not served yet.
 - **Left out for good (decided 2026-12-24):** commission to outside referring doctors; medical ethics rules in India forbid doctors taking it.
 
 ## Running it

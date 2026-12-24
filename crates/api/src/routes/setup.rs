@@ -52,6 +52,8 @@ struct ConnectPc {
     email: String,
     password: String,
     #[serde(default)]
+    code: String,
+    #[serde(default)]
     name: String,
 }
 
@@ -82,7 +84,7 @@ async fn connect(State(s): State<AppState>, Json(b): Json<ConnectPc>) -> ApiResu
         &client,
         &format!("{cloud}/api/sync/connect"),
         None,
-        &json!({"clinic": b.clinic.trim(), "email": b.email.trim(), "password": b.password, "name": name, "device_id": device}),
+        &json!({"clinic": b.clinic.trim(), "email": b.email.trim(), "password": b.password, "code": b.code, "name": name, "device_id": device}),
     )
     .await?;
     let text = |v: &Value| {

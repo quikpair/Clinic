@@ -28,6 +28,8 @@ pub enum Page {
     WhatsApp,
     TimeOff,
     Settings,
+    /// One's own account: opened from the name, not in the menu.
+    Account,
 }
 
 impl Page {
@@ -51,6 +53,7 @@ impl Page {
             Page::Stock => "Stock",
             Page::WhatsApp => "WhatsApp",
             Page::Settings => "Settings",
+            Page::Account => "My account",
         }
     }
     fn icon(self) -> &'static str {
@@ -73,6 +76,7 @@ impl Page {
             Page::Stock => "stock",
             Page::WhatsApp => "whatsapp",
             Page::Settings => "settings",
+            Page::Account => "user",
         }
     }
 }
@@ -280,7 +284,7 @@ fn Shell(session: Session) -> impl IntoView {
                 <Logo/>
                 {nav()}
                 <div class="rail-end">
-                    <span class="avatar" title=who.clone()>{short}</span>
+                    <button class="me" title=who.clone() aria-label="My account" on:click=move |_| page.set(Page::Account)><span class="avatar">{short}</span></button>
                     <button class="nav" on:click=sign_out>
                         <Icon name="logout"/>
                         <span>"Sign out"</span>
@@ -340,6 +344,7 @@ fn Shell(session: Session) -> impl IntoView {
                         </dialog>
                     </Show>
                 </div>
+                <button class="btn icon signout" aria-label="My account" on:click=move |_| page.set(Page::Account)><Icon name="user"/></button>
                 <button class="btn icon signout" aria-label="Sign out" on:click=sign_out><Icon name="logout"/></button>
             </header>
             <main class="content">
@@ -361,6 +366,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
                     Page::Stock => view! { <pages::stock::Stock/> }.into_any(),
                     Page::WhatsApp => view! { <pages::whatsapp::WhatsApp is_admin=is_admin/> }.into_any(),
+                    Page::Account => view! { <pages::account::Account/> }.into_any(),
                     Page::Settings => view! { <pages::settings::Settings company_admin=company_admin/> }.into_any(),
                 }}
             </main>

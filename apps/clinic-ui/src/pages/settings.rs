@@ -20,6 +20,7 @@ enum Part {
     Doctors,
     Staff,
     Roles,
+    Prices,
     Tests,
     Scans,
     Devices,
@@ -28,6 +29,7 @@ enum Part {
     Import,
     Sharing,
     Abdm,
+    Activity,
     Plan,
     Sync,
 }
@@ -40,6 +42,7 @@ impl Part {
             Part::Doctors => "Doctors",
             Part::Staff => "Staff",
             Part::Roles => "Roles",
+            Part::Prices => "Services and prices",
             Part::Tests => "Lab tests",
             Part::Scans => "Scans and rooms",
             Part::Devices => "TVs and kiosks",
@@ -48,6 +51,7 @@ impl Part {
             Part::Import => "Import data",
             Part::Sharing => "Data sharing",
             Part::Abdm => "ABHA (ABDM)",
+            Part::Activity => "Activity",
             Part::Plan => "Plan",
             Part::Sync => "Cloud sync",
         }
@@ -75,6 +79,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Doctors,
             Part::Staff,
             Part::Roles,
+            Part::Prices,
             Part::Tests,
             Part::Scans,
             Part::Devices,
@@ -83,11 +88,24 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Import,
             Part::Sharing,
             Part::Abdm,
+            Part::Activity,
             Part::Plan,
             Part::Sync,
         ]
     } else {
-        vec![Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Tests, Part::Scans, Part::Devices, Part::Messages, Part::Import, Part::Sync]
+        vec![
+            Part::Clinics,
+            Part::Doctors,
+            Part::Staff,
+            Part::Roles,
+            Part::Prices,
+            Part::Tests,
+            Part::Scans,
+            Part::Devices,
+            Part::Messages,
+            Part::Import,
+            Part::Sync,
+        ]
     };
     let has = |module: &str| expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has(module)));
     let parts: Vec<Part> = parts
@@ -118,6 +136,8 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Doctors => view! { <super::doctors::DoctorsPart/> }.into_any(),
                     Part::Staff => view! { <StaffPart company_admin=company_admin/> }.into_any(),
                     Part::Roles => view! { <RolesPart/> }.into_any(),
+                    Part::Prices => view! { <super::prices::PricesPart company_admin=company_admin/> }.into_any(),
+                    Part::Activity => view! { <super::activity::ActivityPart/> }.into_any(),
                     Part::Tests => view! { <super::lists::TestsPart/> }.into_any(),
                     Part::Scans => view! { <super::lists::ScansPart/> }.into_any(),
                     Part::Devices => view! { <super::devices::DevicesPart/> }.into_any(),
@@ -891,6 +911,13 @@ fn StaffSheet(who: Option<StaffRow>, clinics: Vec<ClinicRow>, company_admin: boo
         });
     };
 
+    let id4 = id.clone();
+    let lost_phone = move |_| {
+        save(format!("/admin/staff/{id4}/two-step-off"), json!({}), busy, error, move |_| {
+            note.set(Some("Two-step sign-in is off for them. They sign in with the password alone until they turn it on again."));
+        });
+    };
+
     let roles_view = move || {
         let n = form.with(|f| f["roles"].as_array().map(Vec::len).unwrap_or(0));
         (0..n)
@@ -950,6 +977,7 @@ fn StaffSheet(who: Option<StaffRow>, clinics: Vec<ClinicRow>, company_admin: boo
                             <input class="input" type="text" aria-label="New password" placeholder="New password (8 or more)" prop:value=move || new_password.get() on:input=move |ev| new_password.set(event_target_value(&ev))/>
                             <button class="btn" disabled=move || busy.get() || new_password.get().chars().count() < 8 on:click=reset.clone()>"Reset password"</button>
                         </div>
+                        <button class="btn ghost small" disabled=move || busy.get() on:click=lost_phone.clone()>"Lost their phone? Turn off two-step sign-in"</button>
                         {move || note.get().map(|n| view! { <p class="note ok">{n}</p> })}
                     </div>
                     <div>

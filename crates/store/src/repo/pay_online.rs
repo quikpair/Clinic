@@ -5,7 +5,7 @@
 use super::billing::{self, PaymentIn};
 use super::notifications::notify_clinic;
 use crate::{Db, Result, StoreError, Tx, now_ms};
-use clinicflow_domain::billing::Method;
+use clinicflow_domain::billing::{Line, Method};
 use clinicflow_domain::roles::Role;
 use clinicflow_domain::{Paise, new_id};
 use serde::Serialize;
@@ -61,7 +61,10 @@ pub struct Request {
     pub invoice_ids: String,
     #[serde(skip)]
     pub first_invoice_id: String,
+    /// The fee included.
     pub amount: i64,
+    /// Of it, the fee the patient pays for paying online.
+    pub fee: i64,
     pub status: String,
     #[serde(skip)]
     pub external_id: Option<String>,
@@ -75,7 +78,7 @@ pub struct Request {
     pub excess: i64,
 }
 
-const COLS: &str = "SELECT id, kind, invoice_ids, first_invoice_id, amount, status, external_id, url, image_url, created_at, expires_at, checked_at, receipt_no, excess FROM payment_requests";
+const COLS: &str = "SELECT id, kind, invoice_ids, first_invoice_id, amount, fee, status, external_id, url, image_url, created_at, expires_at, checked_at, receipt_no, excess FROM payment_requests";
 
 impl Request {
     pub fn bills(&self) -> Vec<String> {
@@ -132,6 +135,12 @@ pub async fn dues_of(db: &Db, patient_id: &str) -> Result<Vec<String>> {
     .await?)
 }
 
+/// What is due on one bill.
+pub async fn bill_due(db: &Db, id: &str) -> Result<i64> {
+    let q = db.sql("SELECT balance FROM invoices WHERE id = ?");
+    Ok(sqlx::query_scalar(&q).bind(id).fetch_optional(db.pool()).await?.unwrap_or(0))
+}
+
 /// What a patient can pay now.
 pub async fn due_of(db: &Db, patient_id: &str) -> Result<i64> {
     Ok(sqlx::query_scalar(&db.sql(
@@ -141,6 +150,25 @@ pub async fn due_of(db: &Db, patient_id: &str) -> Result<i64> {
     .bind(patient_id)
     .fetch_one(db.pool())
     .await?)
+}
+
+/// The fee a patient pays on top when paying this much by a link, in whole rupees like every bill.
+pub async fn patient_fee(db: &Db, amount: i64) -> Result<i64> {
+    let f = billing::fees(db).await?;
+    Ok(if f.patient_pays_online { (f.online.on(amount) + 50) / 100 * 100 } else { 0 })
+}
+
+async fn fee_bill(tx: &mut Tx, clinic_id: &str, patient_id: Option<&str>, fee: i64) -> Result<String> {
+    let h = billing::Header { source_module: "billing", clinic_id, patient_id, encounter_id: None, credit_account_id: None, discount_pct: 0, user_id: "" };
+    let line = billing::LineIn {
+        line: Line { name: "Online payment fee".into(), unit_price: Paise(fee), qty: 1, gst_pct: 0, price_includes_gst: true },
+        service_id: None,
+        medicine_id: None,
+        batch_id: None,
+        practitioner_id: None,
+        health_package_id: None,
+    };
+    Ok(billing::issue_invoice(tx, None, &h, &[line]).await?.0)
 }
 
 /// What the gateway is asked for.
@@ -183,6 +211,8 @@ pub async fn begin(db: &Db, bills: &[String], kind: &str, user_id: Option<&str>)
     if amount < 100 {
         return Err(StoreError::Invalid("Less than ₹1 cannot be paid online".into()));
     }
+    let fee = if kind == "link" { patient_fee(db, amount).await? } else { 0 };
+    let amount = amount + fee;
     let now = now_ms();
     let ids = json!(open.iter().map(|o| &o.id).collect::<Vec<_>>()).to_string();
     let same = db.sql(&format!("{COLS} WHERE first_invoice_id = ? AND invoice_ids = ? AND kind = ? AND amount = ? AND status = 'created' AND expires_at > ? ORDER BY created_at DESC LIMIT 1"));
@@ -211,8 +241,8 @@ pub async fn begin(db: &Db, bills: &[String], kind: &str, user_id: Option<&str>)
         expires_at: now + ends,
     };
     let q = db.sql(
-        "INSERT INTO payment_requests (id, kind, invoice_ids, first_invoice_id, amount, status, created_by_user_id, created_at, expires_at, excess) \
-         VALUES (?, ?, ?, ?, ?, 'creating', ?, ?, ?, 0)",
+        "INSERT INTO payment_requests (id, kind, invoice_ids, first_invoice_id, amount, fee, status, created_by_user_id, created_at, expires_at, excess) \
+         VALUES (?, ?, ?, ?, ?, ?, 'creating', ?, ?, ?, 0)",
     );
     sqlx::query(&q)
         .bind(&ask.request_id)
@@ -220,6 +250,7 @@ pub async fn begin(db: &Db, bills: &[String], kind: &str, user_id: Option<&str>)
         .bind(ids)
         .bind(&first.id)
         .bind(amount)
+        .bind(fee)
         .bind(user_id)
         .bind(now)
         .bind(ask.expires_at)
@@ -290,7 +321,9 @@ pub async fn settle(db: &Db, id: &str, gateway_payment_id: &str, amount: i64) ->
     }
     let open: Vec<Open> = q.fetch_all(&mut *tx.tx).await?;
     let due: i64 = open.iter().map(|o| o.balance).sum();
-    let take = amount.min(due);
+    // The fee is a small bill of its own, made only when it was really paid on top of what was due.
+    let fee = if due > 0 && r.fee > 0 && amount >= due + r.fee { r.fee } else { 0 };
+    let take = amount.min(due + fee);
     let excess = amount - take;
     let mut receipt = None;
     if let Some(first) = open.first() {
@@ -300,7 +333,10 @@ pub async fn settle(db: &Db, id: &str, gateway_payment_id: &str, amount: i64) ->
             tendered: None,
             reference: Some(gateway_payment_id.to_owned()),
         };
-        let bills: Vec<String> = open.iter().map(|o| o.id.clone()).collect();
+        let mut bills: Vec<String> = open.iter().map(|o| o.id.clone()).collect();
+        if fee > 0 {
+            bills.insert(0, fee_bill(&mut tx, &first.clinic_id, first.patient_id.as_deref(), fee).await?);
+        }
         let paid = billing::pay(&mut tx, &first.clinic_id, first.patient_id.as_deref(), &bills, false, &p, "", &first.source_module).await?;
         if let Some(patient) = &first.patient_id {
             billing::queue_receipt(&mut tx, patient, &paid.receipt_no, take).await?;

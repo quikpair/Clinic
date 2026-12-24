@@ -4,13 +4,14 @@
 use crate::error::ApiResult;
 use crate::routes::platform::MODULES;
 use crate::{ApiError, AppState, Auth};
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
 use clinicflow_store::repo::admin::{self, Clinic, Department, Organisation, Room, Scope, StaffInput};
 use clinicflow_store::repo::closures::{self, ClosureInput};
+use clinicflow_store::repo::{activity, price_list};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -28,6 +29,10 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/staff/{id}", post(save_staff))
         .route("/admin/staff/{id}/access", post(access))
         .route("/admin/staff/{id}/password", post(password))
+        .route("/admin/prices", get(prices).post(price_add))
+        .route("/admin/prices/{id}", post(price_change))
+        .route("/admin/activity", get(activity_list))
+        .route("/admin/staff/{id}/two-step-off", post(two_step_off))
         .route("/admin/roles", get(roles))
         .route("/admin/roles/{key}", post(save_role))
         .route("/admin/plan", get(plan))
@@ -165,6 +170,39 @@ struct Password {
 
 async fn password(ad: Admin, Path(id): Path<String>, Json(b): Json<Password>) -> ApiResult<Json<Value>> {
     admin::reset_password(&ad.a.db, &ad.scope, &id, &b.password).await?;
+    ok(json!({"ok": true}))
+}
+
+async fn prices(ad: Admin) -> ApiResult<Json<Value>> {
+    ok(json!({"services": price_list::list(&ad.a.db).await?, "clinics": admin::clinics(&ad.a.db, &ad.scope).await?}))
+}
+
+async fn price_save(ad: &Admin, id: Option<&str>, b: &price_list::ItemIn) -> ApiResult<Json<Value>> {
+    let mut tx = ad.a.db.begin().await?;
+    let id = price_list::save(&mut tx, &ad.scope, id, b).await?;
+    tx.commit().await?;
+    ok(json!({"id": id}))
+}
+
+async fn price_add(ad: Admin, Json(b): Json<price_list::ItemIn>) -> ApiResult<Json<Value>> {
+    price_save(&ad, None, &b).await
+}
+
+async fn price_change(ad: Admin, Path(id): Path<String>, Json(b): Json<price_list::ItemIn>) -> ApiResult<Json<Value>> {
+    price_save(&ad, Some(&id), &b).await
+}
+
+/// The whole company's, so for its administrators only.
+async fn activity_list(ad: Admin, Query(f): Query<activity::Filter>) -> ApiResult<Json<Value>> {
+    ad.company()?;
+    let kinds: Vec<Value> = activity::KINDS.iter().map(|k| json!({"key": k.0, "label": k.1})).collect();
+    ok(json!({"entries": activity::list(&ad.a.db, &f).await?, "kinds": kinds, "page": activity::PAGE}))
+}
+
+/// They lost their phone: the password alone lets them in, until they turn it on again.
+async fn two_step_off(ad: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    admin::staff_one(&ad.a.db, &ad.scope, &id).await?;
+    clinicflow_store::repo::sign_in::remove(&ad.a.db, &id).await?;
     ok(json!({"ok": true}))
 }
 

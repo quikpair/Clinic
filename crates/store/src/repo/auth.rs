@@ -135,49 +135,72 @@ pub async fn users_with_role(tx: &mut Tx, role: Role) -> Result<Vec<String>> {
 }
 
 /// Check the password and open a session. Returns the raw token (shown once) and the user.
-/// The same error for a wrong email and a wrong password, so accounts cannot be guessed.
 pub async fn login(db: &Db, email: &str, password: &str, device_id: &str) -> Result<(String, User)> {
+    let id = check_password(db, email, password).await?;
+    open_session(db, &id, device_id, None).await
+}
+
+/// The same error for a wrong email and a wrong password, so accounts cannot be guessed.
+pub(crate) async fn check_password(db: &Db, email: &str, password: &str) -> Result<String> {
     let row: Option<(String, String)> =
         sqlx::query_as(&db.sql("SELECT id, password_hash FROM users WHERE email = ? AND status = 'active' AND deleted_at IS NULL"))
             .bind(email.trim().to_lowercase())
             .fetch_optional(db.pool())
             .await?;
-    let id = match row {
-        Some((id, hash)) if verify_password(password, &hash) => id,
-        Some(_) => return Err(StoreError::Invalid("Wrong email or password".into())),
+    match row {
+        Some((id, hash)) if verify_password(password, &hash) => Ok(id),
+        Some(_) => Err(StoreError::Invalid("Wrong email or password".into())),
         None => {
             // Spend the same time on unknown emails, so accounts cannot be found by timing.
             static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
             let _ = verify_password(password, DUMMY.get_or_init(|| hash_password("not-a-real-password").unwrap_or_default()));
-            return Err(StoreError::Invalid("Wrong email or password".into()));
+            Err(StoreError::Invalid("Wrong email or password".into()))
         }
-    };
+    }
+}
+
+pub(crate) fn new_token() -> String {
     let mut raw = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut raw);
-    let token = hex::encode(raw);
+    hex::encode(raw)
+}
+
+pub(crate) async fn open_session(db: &Db, user_id: &str, device_id: &str, device_name: Option<&str>) -> Result<(String, User)> {
+    let token = new_token();
     let now = now_ms();
-    sqlx::query(&db.sql("INSERT INTO sessions (token_hash, user_id, device_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"))
+    let q = db.sql("INSERT INTO sessions (token_hash, user_id, device_id, device_name, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    sqlx::query(&q)
         .bind(token_hash(&token))
-        .bind(&id)
+        .bind(user_id)
         .bind(device_id)
+        .bind(device_name.unwrap_or("Unknown device"))
+        .bind(now)
         .bind(now)
         .bind(now + SESSION_MS)
         .execute(db.pool())
         .await?;
-    sqlx::query(&db.sql("UPDATE users SET last_login_at = ? WHERE id = ?")).bind(now).bind(&id).execute(db.pool()).await?;
-    let user = user_by_id(db, &id).await?;
-    Ok((token, user))
+    sqlx::query(&db.sql("UPDATE users SET last_login_at = ? WHERE id = ?")).bind(now).bind(user_id).execute(db.pool()).await?;
+    Ok((token, user_by_id(db, user_id).await?))
 }
 
+/// "Last used" in the list of devices is kept to about this.
+const SEEN_EVERY_MS: i64 = 10 * 60_000;
+
 pub async fn user_by_token(db: &Db, token: &str) -> Result<User> {
-    let id: Option<String> = sqlx::query_scalar(&db.sql(
-        "SELECT u.id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active' AND u.deleted_at IS NULL",
+    let (hash, now) = (token_hash(token), now_ms());
+    let found: Option<(String, Option<i64>)> = sqlx::query_as(&db.sql(
+        "SELECT u.id, s.last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active' AND u.deleted_at IS NULL",
     ))
-    .bind(token_hash(token))
-    .bind(now_ms())
+    .bind(&hash)
+    .bind(now)
     .fetch_optional(db.pool())
     .await?;
-    user_by_id(db, &id.ok_or(StoreError::NotFound)?).await
+    let (id, seen) = found.ok_or(StoreError::NotFound)?;
+    if seen.unwrap_or(0) < now - SEEN_EVERY_MS {
+        // Only for the list of devices: never a reason to refuse the request.
+        let _ = sqlx::query(&db.sql("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?")).bind(now).bind(&hash).execute(db.pool()).await;
+    }
+    user_by_id(db, &id).await
 }
 
 pub async fn user_by_id(db: &Db, id: &str) -> Result<User> {

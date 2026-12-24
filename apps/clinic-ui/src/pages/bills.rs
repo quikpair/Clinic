@@ -177,6 +177,8 @@ struct Collections {
     billed: i64,
     bills: i64,
     cash_in_hand: i64,
+    #[serde(default)]
+    fees: i64,
     by_method: Vec<Line>,
     by_department: Vec<Line>,
     by_staff: Vec<Line>,
@@ -721,6 +723,7 @@ fn CollectionsPart() -> impl IntoView {
                 <span><b>{rs(c.refunded)}</b>" given back"</span>
                 <span><b>{rs(c.net)}</b>" net"</span>
                 <span><b>{rs(c.cash_in_hand)}</b>" cash in hand"</span>
+                {(c.fees > 0).then(|| view! { <span><b>{rs(c.fees)}</b>" kept by the bank and Razorpay"</span> })}
                 <span><b>{rs(c.billed)}</b>{format!(" billed on {} bill{}", c.bills, if c.bills == 1 { "" } else { "s" })}</span>
             </div>
             <div class="collect-grid">

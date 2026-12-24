@@ -47,9 +47,16 @@ pub struct Db {
     device_id: Arc<str>,
     clock: Arc<Mutex<Clock>>,
     live: Arc<Live>,
+    /// Who is working through this handle, for the activity log.
+    actor: Option<Arc<str>>,
 }
 
 impl Db {
+    /// The same database, with what it changes noted as this person's.
+    pub fn acting(&self, user_id: &str) -> Db {
+        Db { actor: Some(user_id.into()), ..self.clone() }
+    }
+
     /// Who waits for changes here.
     pub fn live(&self) -> &Live {
         &self.live
@@ -107,7 +114,7 @@ impl Db {
             })
             .connect(&url)
             .await?;
-        Ok(Db { pool, backend, device_id: device_id.into(), clock: Arc::new(Mutex::new(Clock::default())), live: Arc::new(Live::new(now_ms())) })
+        Ok(Db { pool, backend, device_id: device_id.into(), clock: Arc::new(Mutex::new(Clock::default())), live: Arc::new(Live::new(now_ms())), actor: None })
     }
 
     pub async fn migrate_tenant(&self) -> Result<()> {
@@ -216,7 +223,7 @@ impl Tx {
 
     /// Append a change to the change log (same transaction), so sync can replay it on other devices.
     pub async fn log(&mut self, table: &str, row_id: &str, op: &str, data: &Value) -> Result<()> {
-        let q = self.sql("INSERT INTO change_log (id, hlc, device_id, table_name, row_id, op, data) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        let q = self.sql("INSERT INTO change_log (id, hlc, device_id, table_name, row_id, op, data, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
         sqlx::query(&q)
             .bind(clinicflow_domain::new_id())
             .bind(self.hlc())
@@ -225,6 +232,7 @@ impl Tx {
             .bind(row_id)
             .bind(op)
             .bind(data.to_string())
+            .bind(self.db.actor.as_deref())
             .execute(&mut *self.tx)
             .await?;
         self.touch(table);

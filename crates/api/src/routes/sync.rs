@@ -8,7 +8,7 @@ use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use clinicflow_store::repo::auth;
+use clinicflow_store::repo::{auth, sign_in};
 use clinicflow_store::sync::{self, Node, PullBody, PushBody};
 use clinicflow_store::{Db, Tenant};
 use serde::Deserialize;
@@ -55,18 +55,26 @@ pub struct Connect {
     pub clinic: String,
     pub email: String,
     pub password: String,
+    /// From the authenticator app, when two-step sign-in is on.
+    #[serde(default)]
+    pub code: String,
     #[serde(default)]
     pub name: String,
     pub device_id: String,
 }
 
 /// Cloud: connect a clinic PC. Only a company or clinic admin may.
-async fn connect(State(s): State<AppState>, Json(b): Json<Connect>) -> ApiResult<Json<Value>> {
+async fn connect(State(s): State<AppState>, h: axum::http::HeaderMap, Json(b): Json<Connect>) -> ApiResult<Json<Value>> {
     let wrong = || ApiError::invalid("Wrong account, email or password");
     let tenant = s.tenants.by_slug(b.clinic.trim().to_lowercase().as_str()).await.map_err(|_| wrong())?;
     crate::auth::open_for_staff(&tenant)?;
     let db = s.tenants.db(&tenant).await?;
-    let (session, user) = auth::login(&db, &b.email, &b.password, "sync-connect").await.map_err(|_| wrong())?;
+    let signed = sign_in::sign_in(&db, &b.email, &b.password, &super::account::from(&h), "sync-connect", "Clinic PC").await;
+    let (session, user) = match signed.map_err(|e| super::account::wrong_or(e, "Wrong account, email or password"))? {
+        sign_in::SignedIn::Yes(x) => *x,
+        sign_in::SignedIn::Code(_) if b.code.trim().is_empty() => return Err(ApiError::invalid("Two-step sign-in is on: also enter the code from your app")),
+        sign_in::SignedIn::Code(t) => sign_in::finish(&db, s.tenants.sealer(), &t, &b.code, "sync-connect", "Clinic PC").await?,
+    };
     auth::logout(&db, &session).await?;
     if !user.is_admin() {
         return Err(ApiError::forbidden("Only a clinic admin can connect a PC"));

@@ -26,7 +26,7 @@ async fn ready(a: Auth) -> ApiResult<Json<Value>> {
 }
 
 async fn services(a: Auth) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"data": billing::services(&a.db).await?})))
+    Ok(Json(json!({"data": billing::services(&a.db, a.user.clinic_id.as_deref()).await?})))
 }
 
 async fn accounts(a: Auth) -> ApiResult<Json<Value>> {

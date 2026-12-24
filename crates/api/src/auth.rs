@@ -40,7 +40,7 @@ impl FromRequestParts<AppState> for Auth {
         open_for_staff(&tenant)?;
         let db = state.tenants.db(&tenant).await?;
         let user = auth::user_by_token(&db, token).await.map_err(|_| ApiError::unauthorized())?;
-        Ok(Auth { tenant, db, user, token: token.to_owned() })
+        Ok(Auth { tenant, db: db.acting(&user.id), user, token: token.to_owned() })
     }
 }
 

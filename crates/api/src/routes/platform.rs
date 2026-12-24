@@ -74,8 +74,14 @@ struct Login {
     password: String,
 }
 
-async fn login(State(s): State<AppState>, Json(b): Json<Login>) -> ApiResult<Json<Value>> {
-    let (token, admin) = platform::login(s.tenants.control(), &b.email, &b.password).await.map_err(|_| ApiError::invalid("Wrong email or password"))?;
+async fn login(State(s): State<AppState>, h: axum::http::HeaderMap, Json(b): Json<Login>) -> ApiResult<Json<Value>> {
+    if super::account::platform_wait(&b.email, &h, false) {
+        return Err(ApiError::new(axum::http::StatusCode::CONFLICT, "conflict", "Too many wrong tries. Wait 5 minutes and try again."));
+    }
+    let (token, admin) = platform::login(s.tenants.control(), &b.email, &b.password).await.map_err(|_| {
+        super::account::platform_wait(&b.email, &h, true);
+        ApiError::invalid("Wrong email or password")
+    })?;
     Ok(Json(json!({"token": format!("platform.{token}"), "admin": admin})))
 }
 

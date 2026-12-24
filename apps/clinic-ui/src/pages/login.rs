@@ -4,6 +4,7 @@ use crate::model::Session;
 use clinicflow_ui_kit::{ErrorNote, Logo};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use serde::Deserialize;
 use serde_json::json;
 
 /// Sign in; on a desktop app that has no clinic yet, "Set up this clinic" instead. The desktop app starts its own
@@ -39,6 +40,13 @@ pub fn Login() -> impl IntoView {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Answer {
+    Code { two_step: String },
+    In(Box<Session>),
+}
+
 #[component]
 fn SignIn() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
@@ -49,6 +57,9 @@ fn SignIn() -> impl IntoView {
     let more = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
+    let ticket = RwSignal::new(None::<String>);
+    let code = RwSignal::new(String::new());
+    let note = RwSignal::new(None::<&'static str>);
 
     let submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
@@ -62,11 +73,49 @@ fn SignIn() -> impl IntoView {
         error.set(None);
         spawn_local(async move {
             let body = json!({"clinic": clinic.get_untracked(), "email": email.get_untracked(), "password": password.get_untracked()});
-            match api::post::<Session>("/auth/login", body).await {
+            match api::post::<Answer>("/auth/login", body).await {
+                Ok(Answer::In(s)) => {
+                    api::set_token(Some(s.token.clone()));
+                    ctx.session.set(Some(*s));
+                }
+                Ok(Answer::Code { two_step }) => ticket.set(Some(two_step)),
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    let submit_code = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        if busy.get() {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::post::<Session>("/auth/login/code", json!({"ticket": ticket.get_untracked(), "code": code.get_untracked()})).await {
                 Ok(s) => {
                     api::set_token(Some(s.token.clone()));
                     ctx.session.set(Some(s));
                 }
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    let forgot = move |_| {
+        note.set(None);
+        if clinic.get_untracked().trim().is_empty() || email.get_untracked().trim().is_empty() {
+            error.set(Some("Enter your clinic account and email first".into()));
+            return;
+        }
+        if more.get_untracked() {
+            api::save_server(&server.get_untracked());
+        }
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::post::<serde_json::Value>("/auth/forgot", json!({"clinic": clinic.get_untracked(), "email": email.get_untracked()})).await {
+                Ok(_) => note.set(Some("If this email signs in here, a link to set a new password is on its way. It works for an hour.")),
                 Err(e) => error.set(Some(e)),
             }
             busy.set(false);
@@ -88,7 +137,20 @@ fn SignIn() -> impl IntoView {
                 </div>
             </div>
             <div class="signin-form">
-                <form on:submit=submit>
+                <Show when=move || ticket.get().is_some()>
+                    <form on:submit=submit_code>
+                        <h1>"Enter the code"</h1>
+                        <div class="field">
+                            <label for="code">"Code from your authenticator app"</label>
+                            <input id="code" class="input" autocomplete="one-time-code" inputmode="numeric" autofocus required prop:value=move || code.get() on:input=move |ev| code.set(event_target_value(&ev))/>
+                            <span class="hint">"Lost your phone? Use one of your saved codes, or ask your administrator."</span>
+                        </div>
+                        <ErrorNote error=error/>
+                        <button class="btn primary wide" type="submit" disabled=move || busy.get()>"Sign in"</button>
+                        <button class="btn ghost small" type="button" on:click=move |_| { error.set(None); code.set(String::new()); ticket.set(None) }>"Back"</button>
+                    </form>
+                </Show>
+                <form on:submit=submit hidden=move || ticket.get().is_some()>
                     <h1>"Sign in"</h1>
                     <div class="field">
                         <label for="clinic">"Clinic account"</label>
@@ -113,6 +175,8 @@ fn SignIn() -> impl IntoView {
                     <button class="btn primary wide" type="submit" disabled=move || busy.get()>
                         {move || if busy.get() { "Signing in…" } else { "Sign in" }}
                     </button>
+                    {move || note.get().map(|n| view! { <p class="note ok" role="status">{n}</p> })}
+                    <button class="btn ghost small" type="button" disabled=move || busy.get() on:click=forgot>"Forgot password?"</button>
                     <button class="btn ghost small" type="button" on:click=move |_| more.update(|m| *m = !*m)>
                         {move || if more.get() { "Hide server" } else { "Change server" }}
                     </button>

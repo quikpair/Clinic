@@ -24,10 +24,14 @@ pub struct Service {
     pub is_practitioner_fee: i64,
 }
 
-pub async fn services(db: &Db) -> Result<Vec<Service>> {
-    Ok(sqlx::query_as(
-        "SELECT id, code, name, category, module, default_price, tax_rate, is_practitioner_fee FROM services WHERE is_active = 1 AND deleted_at IS NULL ORDER BY category, name",
-    )
+/// What can be billed, at this clinic's prices.
+pub async fn services(db: &Db, clinic_id: Option<&str>) -> Result<Vec<Service>> {
+    Ok(sqlx::query_as(&db.sql(
+        "SELECT s.id, s.code, s.name, s.category, s.module, COALESCE(sp.price, s.default_price) AS default_price, COALESCE(sp.tax_rate, s.tax_rate) AS tax_rate, s.is_practitioner_fee \
+         FROM services s LEFT JOIN service_prices sp ON sp.service_id = s.id AND sp.clinic_id = ? AND sp.is_active = 1 AND sp.deleted_at IS NULL \
+         WHERE s.is_active = 1 AND s.deleted_at IS NULL ORDER BY s.category, s.name",
+    ))
+    .bind(clinic_id.unwrap_or_default())
     .fetch_all(db.pool())
     .await?)
 }
@@ -298,6 +302,50 @@ pub(crate) async fn issue_invoice(tx: &mut Tx, draft: Option<&str>, h: &Header<'
     Ok((id, invoice_no, t))
 }
 
+/// What taking a payment costs (today's charge_percent and charge_fixed).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fee {
+    /// Hundredths of a percent: 1.8 % is 180.
+    pub percent: i64,
+    /// Paise for each payment.
+    pub fixed: i64,
+}
+
+impl Fee {
+    pub fn on(self, amount: i64) -> i64 {
+        if amount <= 0 { 0 } else { ((i128::from(amount) * i128::from(self.percent) + 5_000) / 10_000) as i64 + self.fixed }
+    }
+}
+
+/// `way`: card | online
+pub(crate) async fn fee(tx: &mut Tx, way: &str) -> Result<Fee> {
+    Ok(tx.setting(&format!("fee.{way}")).await?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Fees {
+    pub card: Fee,
+    pub online: Fee,
+    /// The online fee is added to payment links. Never to a UPI QR or to cards at the counter: UPI costs the clinic
+    /// nothing by law, and banks do not allow passing on what a debit card costs.
+    pub patient_pays_online: bool,
+}
+
+pub async fn fees(db: &Db) -> Result<Fees> {
+    let mut tx = db.begin().await?;
+    let patient = tx.setting("fee.online_patient").await?.as_deref() == Some("1");
+    Ok(Fees { card: fee(&mut tx, "card").await?, online: fee(&mut tx, "online").await?, patient_pays_online: patient })
+}
+
+pub async fn save_fees(tx: &mut Tx, f: &Fees) -> Result<()> {
+    if [f.card, f.online].iter().any(|x| !(0..=1_000).contains(&x.percent) || !(0..=10_000).contains(&x.fixed)) {
+        return Err(StoreError::Invalid("A fee is at most 10 % and ₹100".into()));
+    }
+    tx.set_setting("fee.card", &json!(f.card).to_string()).await?;
+    tx.set_setting("fee.online", &json!(f.online).to_string()).await?;
+    tx.set_setting("fee.online_patient", if f.patient_pays_online { "1" } else { "0" }).await
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct PaymentIn {
     pub method: Method,
@@ -372,13 +420,19 @@ pub(crate) async fn pay(
         (Method::Cash, Some(t)) => Some(billing::change(Paise(t), amount).ok_or_else(|| StoreError::Invalid("Cash given is less than the amount".into()))?.0),
         _ => None,
     };
+    // What the bank or the gateway keeps of it, so the reports can show what really arrives.
+    let charge = match p.method {
+        _ if user_id.is_empty() => fee(tx, "online").await?.on(amount.0),
+        Method::Card => fee(tx, "card").await?.on(amount.0),
+        _ => 0,
+    };
     let receipt_no = tx.issue_number(numbering::RECEIPT, clinic_id).await?;
     let pay_id = clinicflow_domain::new_id();
     // Cash goes into the collector's open drawer.
     let drawer = if p.method == Method::Cash { super::cash::drawer_for(tx, user_id, clinic_id).await? } else { None };
     let q = tx.sql(
         "INSERT INTO payments (id, receipt_no, clinic_id, patient_id, method_code, amount, amount_refunded, charge_amount, tendered, reference, status, source_module, collected_by_user_id, cash_shift_id, paid_at, version, updated_at, updated_by_device) \
-         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'completed', ?, ?, ?, ?, 1, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'completed', ?, ?, ?, ?, 1, ?, ?)",
     );
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&q)
@@ -388,6 +442,7 @@ pub(crate) async fn pay(
         .bind(patient_id)
         .bind(p.method.as_str())
         .bind(amount.0)
+        .bind(charge)
         .bind(p.tendered)
         .bind(&p.reference)
         .bind(source_module)
@@ -515,12 +570,25 @@ pub(crate) async fn bill_for(
             health_package_id: None,
         });
     }
+    let clinic = match (&b.encounter_id, clinic_id) {
+        (Some(e), _) => sqlx::query_scalar::<_, String>(&tx.sql("SELECT clinic_id FROM encounters WHERE id = ?")).bind(e).fetch_one(&mut *tx.tx).await?,
+        (None, Some(c)) => c.to_owned(),
+        (None, None) => {
+            sqlx::query_scalar::<_, String>("SELECT id FROM clinics WHERE status = 'active' AND deleted_at IS NULL ORDER BY code LIMIT 1")
+                .fetch_one(&mut *tx.tx)
+                .await?
+        }
+    };
     for e in &b.extra {
-        let row: Option<(String, i64, i64)> =
-            sqlx::query_as(&tx.sql("SELECT name, default_price, tax_rate FROM services WHERE id = ? AND is_active = 1 AND deleted_at IS NULL"))
-                .bind(&e.service_id)
-                .fetch_optional(&mut *tx.tx)
-                .await?;
+        let row: Option<(String, i64, i64)> = sqlx::query_as(&tx.sql(
+            "SELECT s.name, COALESCE(sp.price, s.default_price), COALESCE(sp.tax_rate, s.tax_rate) FROM services s \
+                 LEFT JOIN service_prices sp ON sp.service_id = s.id AND sp.clinic_id = ? AND sp.is_active = 1 AND sp.deleted_at IS NULL \
+                 WHERE s.id = ? AND s.is_active = 1 AND s.deleted_at IS NULL",
+        ))
+        .bind(&clinic)
+        .bind(&e.service_id)
+        .fetch_optional(&mut *tx.tx)
+        .await?;
         let (name, price, tax) = row.ok_or_else(|| StoreError::Invalid("Unknown service".into()))?;
         lines.push(LineIn {
             line: Line { name, unit_price: Paise(price), qty: e.quantity, gst_pct: tax, price_includes_gst: false },
@@ -543,15 +611,6 @@ pub(crate) async fn bill_for(
                 .ok_or_else(|| StoreError::Invalid("Unknown account".into()))?,
         ),
         None => None,
-    };
-    let clinic = match (&b.encounter_id, clinic_id) {
-        (Some(e), _) => sqlx::query_scalar::<_, String>(&tx.sql("SELECT clinic_id FROM encounters WHERE id = ?")).bind(e).fetch_one(&mut *tx.tx).await?,
-        (None, Some(c)) => c.to_owned(),
-        (None, None) => {
-            sqlx::query_scalar::<_, String>("SELECT id FROM clinics WHERE status = 'active' AND deleted_at IS NULL ORDER BY code LIMIT 1")
-                .fetch_one(&mut *tx.tx)
-                .await?
-        }
     };
     let header = Header {
         source_module: module,

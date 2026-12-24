@@ -164,6 +164,7 @@ async fn overview(State(s): State<AppState>, Path((slug, id)): Path<(String, Str
     let payable = if pay { pay_online::due_of(&db, &id).await? } else { 0 };
     let mut v = json!(o);
     v["payable"] = json!(payable);
+    v["pay_fee"] = json!(pay_online::patient_fee(&db, payable).await?);
     ok(v)
 }
 
