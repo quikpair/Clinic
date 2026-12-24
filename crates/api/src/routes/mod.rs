@@ -13,6 +13,7 @@ mod imports;
 pub(crate) mod lab;
 pub(crate) mod messages;
 pub(crate) mod patients;
+mod pay_online;
 pub(crate) mod payouts;
 mod pharmacy;
 pub mod platform;
@@ -87,9 +88,10 @@ pub fn router(state: AppState) -> Router {
         .merge(abdm::routes())
         .merge(bills::routes())
         .merge(cash::routes())
-        .merge(payouts::routes());
+        .merge(payouts::routes())
+        .merge(pay_online::routes());
 
-    let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes()).merge(download::routes());
+    let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes()).merge(pay_online::webhook_routes()).merge(download::routes());
     if let Some(dir) = &state.ui_dir {
         // The web app (PWA); unknown paths get index.html so client-side routes work on reload.
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));

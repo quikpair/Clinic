@@ -44,6 +44,6 @@ jobs:
       - name: Tests on Postgres (store, WhatsApp)
         env:
           CF_TEST_POSTGRES: postgres://postgres:postgres@127.0.0.1:5432/postgres
-        run: cargo test -p clinicflow-store -p clinicflow-notify
+        run: cargo test -p clinicflow-store -p clinicflow-notify -p clinicflow-api
       - name: Web app builds for the browser
         run: cargo check -p clinicflow-clinic-ui --target wasm32-unknown-unknown

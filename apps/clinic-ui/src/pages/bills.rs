@@ -207,6 +207,7 @@ pub(crate) fn method_label(m: &str) -> &'static str {
         "upi" => "UPI",
         "card" => "Card",
         "bank" => "Bank transfer",
+        "online" => "Online",
         _ => "Other",
     }
 }
@@ -446,6 +447,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                             </ul>
                         })}
                     </div>
+                    {(r.balance > 0 && r.account_name.is_none()).then(|| view! { <super::pay_online::PayOnline bill=r.id.clone() paid=Callback::new(move |_| { load(); reload.run(()); })/> })}
                     {(!b.approvals.is_empty()).then(|| view! {
                         <div class="section">
                             <h3>"Refund requests"</h3>
@@ -486,7 +488,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                                         <input id="rf-amt" class="input" inputmode="decimal" prop:value=move || amount.get() on:input=move |ev| amount.set(event_target_value(&ev))/></div>
                                     <div class="field"><label for="rf-how">"Given back by"</label>
                                         <select id="rf-how" class="input" on:change=move |ev| method.set(event_target_value(&ev))>
-                                            <option value="cash">"Cash"</option><option value="upi">"UPI"</option><option value="card">"Card"</option><option value="bank">"Bank transfer"</option>
+                                            <option value="cash">"Cash"</option><option value="upi">"UPI"</option><option value="card">"Card"</option><option value="bank">"Bank transfer"</option><option value="online">"Online (refunded in Razorpay)"</option>
                                         </select></div>
                                     <div class="field"><label for="rf-ref">"Reference"</label>
                                         <input id="rf-ref" class="input" autocomplete="off" prop:value=move || reference.get() on:input=move |ev| reference.set(event_target_value(&ev))/></div>

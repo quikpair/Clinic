@@ -25,6 +25,7 @@ pub mod packages;
 pub mod patient_messages;
 pub mod patient_record;
 pub mod patients;
+pub mod pay_online;
 pub mod payouts;
 pub mod pharmacy;
 pub mod portal;

@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod graph;
+pub mod pay;
 pub mod push;
 pub mod reach;
 pub mod templates;

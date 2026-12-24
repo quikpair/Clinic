@@ -135,7 +135,7 @@ pub async fn people(db: &Db, phone: &str) -> Result<Vec<Person>> {
 }
 
 /// This patient, if the phone may see them.
-pub(crate) async fn allowed(db: &Db, phone: &str, patient_id: &str) -> Result<()> {
+pub async fn allowed(db: &Db, phone: &str, patient_id: &str) -> Result<()> {
     if people(db, phone).await?.iter().any(|p| p.id == patient_id) { Ok(()) } else { Err(StoreError::NotFound) }
 }
 

@@ -145,6 +145,23 @@ pub async fn run(a: Options) -> std::io::Result<()> {
         }
     });
 
+    // Paying online (port step 9h): only the demo has a stand-in, so nobody can pretend to pay a real bill.
+    let gateway: Arc<dyn clinicflow_notify::pay::Gateway> = if a.demo {
+        Arc::new(clinicflow_notify::pay::FakeGateway::default())
+    } else {
+        Arc::new(clinicflow_notify::pay::Razorpay::new(&env("RAZORPAY_BASE_URL").unwrap_or_else(|| "https://api.razorpay.com/v1".into())))
+    };
+    let payments = clinicflow_notify::pay::Payments::new(gateway, tenants.clone(), env("PUBLIC_URL"));
+    let worker = payments.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = worker.sweep().await {
+                tracing::warn!(error = %e, "online payments not checked");
+            }
+            tokio::time::sleep(Duration::from_secs(120)).await;
+        }
+    });
+
     // ABDM (port step 9f): the demo talks to a stand-in unless ABDM_DRIVER says otherwise.
     let driver = env("ABDM_DRIVER").unwrap_or_else(|| if a.demo { "fake" } else { "v3" }.into());
     let abdm = Abdm::new(
@@ -176,6 +193,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
     let app = router(AppState {
         tenants,
         whatsapp,
+        payments,
         abdm,
         max_discount_pct,
         ui_dir: a.ui,

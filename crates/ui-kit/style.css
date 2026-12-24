@@ -722,3 +722,5 @@ tr.muted td{color:var(--muted)}
 }
 .quiet{display:flex;gap:12px;flex-wrap:wrap}
 .quiet .field{flex:1 1 120px}
+.mono.wrap{overflow-wrap:anywhere}
+.pay-qr{display:block;width:min(260px,100%);height:auto;margin-top:10px;border-radius:var(--r-s)}

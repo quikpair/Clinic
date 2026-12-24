@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use clinicflow_notify::push;
 use clinicflow_store::Db;
 use clinicflow_store::repo::patient_messages as pm;
-use clinicflow_store::repo::{feedback, patients, portal, prescription};
+use clinicflow_store::repo::{feedback, patients, pay_online, portal, prescription};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/portal/{slug}/sign-out", post(sign_out))
         .route("/portal/{slug}/me", get(me))
         .route("/portal/{slug}/people/{id}", get(overview))
+        .route("/portal/{slug}/people/{id}/pay", post(pay))
         .route("/portal/{slug}/people/{id}/reports/{kind}/{report}", get(report))
         .route("/portal/{slug}/people/{id}/visits/{visit}/prescription", post(prescription_pdf))
         .route("/portal/{slug}/bookings/{id}/cancel", post(cancel))
@@ -142,7 +143,44 @@ async fn me(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap) -
 
 async fn overview(State(s): State<AppState>, Path((slug, id)): Path<(String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let (db, phone) = patient(&s, &slug, &h).await?;
-    ok(portal::overview(&db, &phone, &id).await?)
+    let t = s.tenants.by_slug(&slug).await?;
+    let pay = s.payments.ready(&t, &db).await?;
+    let mut o = portal::overview(&db, &phone, &id).await?;
+    // Back from paying: hear from the gateway now rather than in a few minutes.
+    if pay && o.due > 0 {
+        let mut asked = false;
+        for bill in pay_online::dues_of(&db, &id).await? {
+            for r in pay_online::of_bill(&db, &bill).await?.iter().filter(|r| r.status == "created") {
+                asked = true;
+                if let Err(e) = s.payments.check(&db, r).await {
+                    tracing::warn!("payment not checked: {e}");
+                }
+            }
+        }
+        if asked {
+            o = portal::overview(&db, &phone, &id).await?;
+        }
+    }
+    let payable = if pay { pay_online::due_of(&db, &id).await? } else { 0 };
+    let mut v = json!(o);
+    v["payable"] = json!(payable);
+    ok(v)
+}
+
+/// Pay everything this person owes, on the gateway's own page. In practice mode the bills are simply marked paid.
+async fn pay(State(s): State<AppState>, Path((slug, id)): Path<(String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (db, phone) = patient(&s, &slug, &h).await?;
+    portal::allowed(&db, &phone, &id).await?;
+    let t = s.tenants.by_slug(&slug).await?;
+    if !s.payments.ready(&t, &db).await? {
+        return Err(ApiError::invalid("Please pay at the clinic"));
+    }
+    let r = s.payments.request(&t, &db, &pay_online::dues_of(&db, &id).await?, "link", None).await?;
+    if s.payments.practice() {
+        s.payments.pretend(&db, &r).await?;
+        return ok(json!({"practice": true}));
+    }
+    ok(json!({"url": r.url}))
 }
 
 async fn report(State(s): State<AppState>, Path((slug, id, kind, report)): Path<(String, String, String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {

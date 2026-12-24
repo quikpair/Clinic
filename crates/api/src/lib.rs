@@ -18,6 +18,8 @@ use clinicflow_store::Tenants;
 pub struct AppState {
     pub tenants: Tenants,
     pub whatsapp: WhatsApp,
+    /// Port step 9h.
+    pub payments: clinicflow_notify::pay::Payments,
     /// Port step 9f.
     pub abdm: Abdm,
     /// Non-administrators may give up to this discount (organisation setting; default 20 %).

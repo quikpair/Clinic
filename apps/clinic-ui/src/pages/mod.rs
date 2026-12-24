@@ -16,6 +16,7 @@ pub mod messages;
 pub mod orders;
 pub mod packages;
 pub mod patients;
+pub mod pay_online;
 pub mod payouts;
 pub mod pharmacy;
 mod prints;

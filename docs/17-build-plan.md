@@ -90,7 +90,8 @@ Nothing here is used by a clinic yet.
 | 49 | Messages when WhatsApp does not reach the patient: SMS (MSG91), then email, each with an on/off switch for the clinic; in the portal the patient chooses the kinds of messages, the ways, and quiet hours (the queue and early bookings are never held back). Sign-in codes go by SMS when WhatsApp cannot. Server settings as in today's app: `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_*`, `MAIL_*`, and `PUBLIC_URL` for links (port step 8e, `docs/mockups/message-choices.html`) | done |
 | 50 | Live updates: the queue, vitals, lab, scans, WhatsApp inbox, bell and waiting-room TV wait for the next change (`/api/live`, `/api/device/live`) instead of asking every few seconds, and still ask once a minute in case the connection was lost | done |
 | 51 | Reports by email: anyone who may see reports can get the summary each evening, each Monday or on the 1st, at the address they sign in with; nothing is sent for a day without work (port step 9g, `docs/mockups/report-email.html`) | done |
-| 52 | Port of the rest of today's app (below) | after |
+| 52 | Paying online with the clinic's own Razorpay account: a link sent to the patient or a UPI QR from Bills, and Pay in the portal; written down as an ordinary receipt when Razorpay's signed webhook comes or when it is asked every two minutes, once however often it is heard; money for a bill already settled is flagged to refund (port step 9h, `docs/mockups/online-payments.html`) | done |
+| 53 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -134,7 +135,7 @@ Order of the port, each with its screens from the agreed mock-ups:
 The "Not yet" notes in the table were true when each row was written; several have been done since. This list counts.
 
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
-- **Billing:** paying online (needs the payment provider).
+- **Billing:** paying in advance while booking, a fee added for paying online, and paying ClinicFlow's own subscription online.
 - **Needs a decision:** referral commission.
 
 ## Running it

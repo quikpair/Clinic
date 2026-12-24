@@ -144,6 +144,8 @@ pub enum Method {
     Card,
     /// Bank transfer (NEFT / RTGS / cheque): insurance and company accounts pay this way.
     Bank,
+    /// Paid by the patient on a payment link; written down when the gateway confirms it, never by hand.
+    Online,
     /// Charged to the patient's account, paid later.
     Credit,
 }
@@ -155,12 +157,13 @@ impl Method {
             Method::Upi => "upi",
             Method::Card => "card",
             Method::Bank => "bank",
+            Method::Online => "online",
             Method::Credit => "credit",
         }
     }
     /// Card, UPI and bank need a reference (slip, UTR or transfer no.).
     pub fn needs_reference(self) -> bool {
-        matches!(self, Method::Upi | Method::Card | Method::Bank)
+        matches!(self, Method::Upi | Method::Card | Method::Bank | Method::Online)
     }
 }
 

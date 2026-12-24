@@ -287,7 +287,7 @@ pub async fn pay(tx: &mut Tx, clinic_id: &str, p: &PayIn, user_id: &str) -> Resu
     if p.upto.len() != 10 || p.upto > today() {
         return Err(StoreError::Invalid("Pick a day up to today".into()));
     }
-    if p.method == Method::Credit {
+    if matches!(p.method, Method::Credit | Method::Online) {
         return Err(StoreError::Invalid("Pay by cash, UPI, card or bank transfer (cheque)".into()));
     }
     let reference = p.reference.as_deref().map(str::trim).filter(|r| !r.is_empty());

@@ -581,6 +581,7 @@ fn method_label(m: &str) -> String {
         "upi" => "UPI",
         "card" => "Card",
         "bank" => "Bank transfer",
+        "online" => "Online",
         other => other,
     }
     .to_string()
@@ -642,7 +643,10 @@ pub async fn collections(db: &Db, day: &str) -> Result<Collections> {
         method.entry(m.clone()).or_insert_with(|| (method_label(m), 0)).1 += amount;
         let label = module_label(module);
         dept.entry(label.clone()).or_insert_with(|| (label, 0)).1 += amount;
-        staff.entry(uid.clone().unwrap_or_default()).or_insert_with(|| (uname.clone().unwrap_or_else(|| "—".into()), 0)).1 += amount;
+        staff
+            .entry(uid.clone().unwrap_or_default())
+            .or_insert_with(|| (uname.clone().unwrap_or_else(|| if uid.is_none() { "Paid online" } else { "—" }.into()), 0))
+            .1 += amount;
     }
     let refunded: i64 = refunds.iter().map(|r| r.amount).sum();
     for r in &refunds {

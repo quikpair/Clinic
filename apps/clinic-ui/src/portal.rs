@@ -102,6 +102,9 @@ struct Overview {
     reports: Vec<ReportRow>,
     bills: Vec<Bill>,
     due: i64,
+    /// What can be paid online now; 0 when the clinic does not take online payment.
+    #[serde(default)]
+    payable: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -466,6 +469,31 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
             }
         });
     };
+    let paying = RwSignal::new(false);
+    let practiced = RwSignal::new(false);
+    let pay = move |_| {
+        let id = who.get_untracked();
+        error.set(None);
+        paying.set(true);
+        spawn_local(async move {
+            match api::post::<Data<Value>>(&path(&format!("/people/{id}/pay")), json!({})).await {
+                Ok(d) => match d.data["url"].as_str() {
+                    // The same tab: phones block a new one opened after a wait. Razorpay brings the patient back here.
+                    Some(url) => {
+                        if let Some(w) = web_sys::window() {
+                            let _ = w.location().set_href(url);
+                        }
+                    }
+                    None => {
+                        practiced.set(true);
+                        load();
+                    }
+                },
+                Err(e) => failed(e),
+            }
+            paying.set(false);
+        });
+    };
     let cancel = move |id: String| {
         spawn_local(async move {
             match api::post::<Value>(&path(&format!("/bookings/{id}/cancel")), json!({})).await {
@@ -517,9 +545,17 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                     </div></section> }.into_any()
                 },
                 "bills" => if d.bills.is_empty() { view! { <Empty title="No bills yet"/> }.into_any() } else {
-                    let due = d.due;
+                    let (due, payable) = (d.due, d.payable);
                     view! {
-                        {(due > 0).then(|| view! { <p class="note-warn">{format!("{} to pay. You can pay at the clinic.", rs(due))}</p> })}
+                        <Show when=move || practiced.get()><p class="note-ok">"Practice clinic: the bill was marked paid and no money was taken."</p></Show>
+                        {(due > 0 && payable == 0).then(|| view! { <p class="note-warn">{format!("{} to pay. You can pay at the clinic.", rs(due))}</p> })}
+                        {(payable > 0).then(|| view! {
+                            <section class="panel section">
+                                <strong>{format!("{} to pay", rs(payable))}</strong>
+                                <p class="muted">"Pay by UPI, card or net banking, or at the clinic."</p>
+                                <button class="btn primary" disabled=move || paying.get() on:click=pay>{format!("Pay {} online", rs(payable))}</button>
+                            </section>
+                        })}
                         <section class="panel"><div class="list">
                             {d.bills.into_iter().map(|b| view! {
                                 <div class="li">

@@ -52,7 +52,9 @@ Off until these are in the env file (then restart `clinicflow2`). The demo (`--d
 - SMS (MSG91): `MSG91_AUTH_KEY` and the approved template ids `MSG91_TEMPLATE_OTP`, `MSG91_TEMPLATE_APPOINTMENTS`,
   `MSG91_TEMPLATE_QUEUE`, `MSG91_TEMPLATE_REPORTS`, `MSG91_TEMPLATE_BILLING`.
 - Email: `MAIL_HOST`, `MAIL_PORT` (587, or 465), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`.
-- `PUBLIC_URL=https://clinic-dev.quikpair.com` for the portal link in both.
+- `PUBLIC_URL=https://clinic-dev.quikpair.com` for the portal link in both. Online payment needs it too, for the
+  webhook address in Settings and to bring patients back to the portal after paying. The Razorpay keys are not here:
+  each company enters its own in Settings › Online payment.
 
 ## Download page
 `https://clinic-dev.quikpair.com/download` (no login) shows the newest Windows and Mac installers from the public

@@ -26,6 +26,7 @@ pub const EVENTS: &[(&str, &str, &str)] = &[
     ("prescription.sent", "Prescription as a PDF, when staff press Send", "Reports"),
     ("lab.report_released", "Lab report ready", "Reports"),
     ("radiology.report_released", "Scan report ready", "Reports"),
+    ("payment.link", "Link to pay a bill online, when staff press Send", "Bills"),
     ("payment.received", "Payment received", "Bills"),
     ("payment.refunded", "Refund given", "Bills"),
     ("billing.dues_reminder", "Reminder of an unpaid bill, when staff press Remind", "Bills"),
@@ -179,8 +180,9 @@ pub fn goes_by(event: &str, way: &str) -> bool {
                 | "radiology.report_released"
                 | "payment.refunded"
                 | "billing.dues_reminder"
+                | "payment.link"
         ),
-        "email" => matches!(event, "lab.report_released" | "radiology.report_released" | "payment.received"),
+        "email" => matches!(event, "lab.report_released" | "radiology.report_released" | "payment.received" | "payment.link"),
         _ => true,
     }
 }

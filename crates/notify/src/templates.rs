@@ -23,6 +23,7 @@ enum Kind {
     /// With a button to the patient portal, when the clinic has one.
     Portal(&'static str),
     Replies(&'static [&'static str]),
+    Plain,
     /// A PDF above the text.
     Document,
     /// Meta writes the text of sign-in codes itself.
@@ -125,6 +126,13 @@ pub const WANTED: &[Wanted] = &[
         "Scan report ready",
         Kind::Portal("View report"),
         "Hello {{1}}, your scan report is now ready: {{2}} at {{3}}. You can collect a copy at the clinic or reply to this message, and our team will help you with the next steps.",
+    ),
+    t(
+        "payment.link",
+        "cf_payment_link",
+        "Link to pay online",
+        Kind::Plain,
+        "Hello {{1}}, you can pay your clinic bill online: {{2}} for {{3}}. The link works for three days. If you have already paid at the clinic, please ignore this message.",
     ),
     t(
         "payment.received",

@@ -315,7 +315,8 @@ pub(crate) struct Paid {
     pub change: Option<i64>,
 }
 
-/// Take one payment for `invoice_ids` (and, when asked, the patient's earlier dues), oldest first.
+/// Take one payment for `invoice_ids` (and, when asked, the patient's earlier dues), oldest first. An empty `user_id`:
+/// nobody at the clinic took it, the payment gateway did.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn pay(
     tx: &mut Tx,
@@ -329,6 +330,9 @@ pub(crate) async fn pay(
 ) -> Result<Paid> {
     if p.method == Method::Credit {
         return Err(StoreError::Invalid("Use Bill to account for credit".into()));
+    }
+    if p.method == Method::Online && !user_id.is_empty() {
+        return Err(StoreError::Invalid("Online payments are written down by themselves".into()));
     }
     if p.method.needs_reference() && p.reference.as_deref().is_none_or(|r| r.trim().is_empty()) {
         return Err(StoreError::Invalid(format!(
@@ -387,7 +391,7 @@ pub(crate) async fn pay(
         .bind(p.tendered)
         .bind(&p.reference)
         .bind(source_module)
-        .bind(user_id)
+        .bind((!user_id.is_empty()).then_some(user_id))
         .bind(&drawer)
         .bind(now_ms())
         .bind(hlc)
