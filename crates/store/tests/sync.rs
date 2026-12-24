@@ -1,7 +1,7 @@
 //! A clinic PC and the cloud, as two databases: first copy, work on both sides, newest change wins, reserved MRNs,
 //! PC codes in numbers, clashes kept for a person. On Postgres when CF_TEST_POSTGRES is set, else SQLite.
 
-use clinicflow_store::repo::{billing, cash, demo, encounters, patients};
+use clinicflow_store::repo::{billing, cash, demo, encounters, patients, stock};
 use clinicflow_store::sync::{self, Applied, Link, Node, PullBody, PullReply, PushBody};
 use clinicflow_store::{Db, Result};
 
@@ -190,5 +190,76 @@ async fn clinic_pc_and_cloud_stay_in_step() {
     let r = sync::round(&pc, &link).await.unwrap();
     assert_eq!(r.mrn_left, 200, "back online: a new block");
     assert_eq!(name_of(&cloud, &late.id).await, "Offline Late");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn shelf(db: &Db, batch: &str) -> i64 {
+    sqlx::query_scalar(&db.sql("SELECT qty_available FROM stock WHERE batch_id = ?")).bind(batch).fetch_one(db.pool()).await.unwrap()
+}
+
+/// Every count equals the sum of its movements.
+async fn counts_add_up(db: &Db) {
+    let off: i64 = sqlx::query_scalar(
+        "SELECT CAST(COUNT(*) AS BIGINT) FROM stock s WHERE s.qty_available <> (SELECT COALESCE(SUM(m.quantity), 0) FROM stock_movements m \
+         WHERE m.location_id = s.location_id AND m.batch_id = s.batch_id AND m.bucket = 'available')",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(off, 0);
+}
+
+/// The internet is down and the same batch is sold at the counter and online: both sales come off, on both sides.
+#[tokio::test]
+async fn stock_sold_on_both_sides() {
+    let dir = std::env::temp_dir().join(format!("cf-sync-stock-{}", clinicflow_domain::new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cloud = db(&dir, "cloud", "cloud-server").await;
+    assert!(demo::seed(&cloud).await.unwrap());
+    let pc = db(&dir, "pc", "pc-device-1").await;
+    let (node, _) = sync::register_node(&cloud, "Front desk", "pc-device-1", None).await.unwrap();
+    sync::become_node(&pc, "https://cloud.example", "S1", "sealed").await.unwrap();
+    let link = Direct { cloud: cloud.clone(), node, online: true };
+    sync::round(&pc, &link).await.unwrap();
+    counts_add_up(&pc).await;
+
+    let clinic: String = sqlx::query_scalar("SELECT id FROM clinics").fetch_one(cloud.pool()).await.unwrap();
+    let user: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'pharmacy@demo'").fetch_one(cloud.pool()).await.unwrap();
+    let (batch, had): (String, i64) =
+        sqlx::query_as("SELECT batch_id, qty_available FROM stock WHERE qty_available > 20 ORDER BY id LIMIT 1").fetch_one(cloud.pool()).await.unwrap();
+    let change = async |db: &Db, qty: i64| {
+        let mut tx = db.begin().await.unwrap();
+        let a = stock::Adjust { batch_id: batch.clone(), action: "count".into(), qty, reason: "test".into() };
+        stock::adjust(&mut tx, &clinic, &a, &user).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    change(&pc, -3).await;
+    change(&cloud, -5).await;
+    change(&pc, -2).await;
+    sync::round(&pc, &link).await.unwrap();
+    sync::round(&pc, &link).await.unwrap();
+    assert_eq!((shelf(&pc, &batch).await, shelf(&cloud, &batch).await), (had - 10, had - 10));
+
+    // Each side takes all but 4: the count goes below zero, and both are told to count the shelf, once.
+    change(&pc, -(had - 14)).await;
+    change(&cloud, -(had - 14)).await;
+    sync::round(&pc, &link).await.unwrap();
+    sync::round(&pc, &link).await.unwrap();
+    let below = 18 - had;
+    assert_eq!((shelf(&pc, &batch).await, shelf(&cloud, &batch).await), (below, below));
+    for db in [&pc, &cloud] {
+        let open = sync::open_issues(db).await.unwrap();
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert!(open[0].problem.contains("Count the shelf"), "{open:?}");
+        counts_add_up(db).await;
+    }
+    // Part of it found, then the rest: adding works while below zero, and the issue closes on both sides.
+    change(&cloud, 1).await;
+    change(&cloud, 5 - below).await;
+    sync::round(&pc, &link).await.unwrap();
+    change(&pc, 1).await;
+    sync::round(&pc, &link).await.unwrap();
+    assert_eq!((shelf(&pc, &batch).await, shelf(&cloud, &batch).await), (7, 7));
+    assert_eq!((sync::open_issues(&pc).await.unwrap().len(), sync::open_issues(&cloud).await.unwrap().len()), (0, 0));
     let _ = std::fs::remove_dir_all(&dir);
 }

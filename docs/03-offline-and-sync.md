@@ -129,3 +129,8 @@ numbering, no server-only defaults (no `SERIAL` business numbers, no DB triggers
   need a person. Online: the PCs connected to the account, with *Disconnect* (its token stops working at once).
 - **Not yet:** per-device scopes (§2; a PC gets the whole company), LAN discovery (§7), WhatsApp messages sent from a
   PC (they are queued on the PC; sending stays online), merging a standalone PC's data into an online account.
+
+**Stock counts (2026-12-24).** The `stock` table is not copied. Each `stock_movements` row that arrives is added to the
+count on the receiving side, so a sale at the counter and one online during an outage both come off. When both sold the
+same units the count goes below zero and one sync issue asks staff to count the shelf; it closes by itself once the
+count is right again.

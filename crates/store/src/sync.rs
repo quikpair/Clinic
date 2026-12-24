@@ -6,6 +6,9 @@
 //! the other PCs. A row a unique index refuses (the same queue made in two places) is kept in `sync_issues` for a
 //! person to look at; nothing is dropped silently.
 //!
+//! Stock counts are the exception: `stock` is not copied. Each movement that arrives is added to the count here, so
+//! a sale at the counter and one online during an outage both come off, whichever was later ([`add_movement`]).
+//!
 //! The cloud side keeps `sync_nodes` (the PCs connected to the company); the PC keeps `sync_state` (where the cloud
 //! is, its PC code and token, how far push and pull have got). Neither table is synced.
 
@@ -16,9 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// Tables that stay on each database.
+/// Tables that stay on each database. `stock` is worked out here from the movements that are copied.
 const LOCAL_ONLY: &[&str] =
-    &["change_log", "outbox", "webhook_inbox", "number_sequences", "sessions", "schema_migrations", "sync_nodes", "sync_state", "sync_issues"];
+    &["stock", "change_log", "outbox", "webhook_inbox", "number_sequences", "sessions", "schema_migrations", "sync_nodes", "sync_state", "sync_issues"];
 
 /// MRNs the cloud reserves for a PC at a time, and when the PC asks for more.
 pub const MRN_BLOCK: i64 = 200;
@@ -233,6 +236,9 @@ pub async fn apply(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>]) -> Resul
             Ok(_) => {
                 sqlx::query("RELEASE SAVEPOINT sync_row").execute(&mut *tx.tx).await?;
                 out.applied += 1;
+                if t.name == "stock_movements" && here.is_none() && add_movement(tx, &row).await? {
+                    out.issues += 1;
+                }
             }
             Err(e) => {
                 let unique = matches!(&e, sqlx::Error::Database(d) if d.is_unique_violation());
@@ -262,6 +268,71 @@ pub async fn apply(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>]) -> Resul
         }
     }
     Ok(out)
+}
+
+/// Add a stock movement that arrived from elsewhere to the count here. True when both sides sold the same units and
+/// the count went below zero: that is kept as an issue, because only counting the shelf can tell.
+async fn add_movement(tx: &mut Tx, row: &Map<String, Value>) -> Result<bool> {
+    let text = |c: &str| row.get(c).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let (location, batch, medicine, bucket) = (text("location_id"), text("batch_id"), text("medicine_id"), text("bucket"));
+    let qty = row.get("quantity").and_then(Value::as_i64).unwrap_or(0);
+    if !["available", "reserved", "damaged", "quarantine", "in_transit"].contains(&bucket.as_str()) {
+        return Err(StoreError::Invalid(format!("Unknown stock state {bucket}")));
+    }
+    let make = tx.sql(
+        "INSERT INTO stock (id, location_id, batch_id, medicine_id, qty_available, qty_reserved, qty_damaged, qty_quarantine, qty_in_transit, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, 0, 0, 0, 0, 0, 1, ?, ?) ON CONFLICT (location_id, batch_id) DO NOTHING",
+    );
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&make).bind(clinicflow_domain::new_id()).bind(&location).bind(&batch).bind(&medicine).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+    let add = tx.sql(&format!(
+        "UPDATE stock SET qty_{bucket} = qty_{bucket} + ?, version = version + 1, updated_at = ?, updated_by_device = ? \
+         WHERE location_id = ? AND batch_id = ? RETURNING qty_{bucket}"
+    ));
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    let left: i64 = sqlx::query_scalar(&add).bind(qty).bind(hlc).bind(dev).bind(&location).bind(&batch).fetch_one(&mut *tx.tx).await?;
+    // Below zero only just now: one issue, not one for each later movement. A batch's movements can also arrive out of
+    // order, so [`settle_stock`] clears it when the rest brings the count back.
+    if left >= 0 || left - qty < 0 {
+        return Ok(false);
+    }
+    let what: Option<(String, String)> =
+        sqlx::query_as(&tx.sql("SELECT m.name, b.batch_no FROM stock_batches b JOIN medicines m ON m.id = b.medicine_id WHERE b.id = ?"))
+            .bind(&batch)
+            .fetch_optional(&mut *tx.tx)
+            .await?;
+    let what = what.map(|(m, b)| format!("{m}, batch {b}")).unwrap_or_else(|| "A medicine".into());
+    sqlx::query(&tx.sql("INSERT INTO sync_issues (id, table_name, row_key, problem, row_data, origin_device, at) VALUES (?, 'stock', ?, ?, ?, ?, ?)"))
+        .bind(clinicflow_domain::new_id())
+        .bind(format!("{location}:{batch}"))
+        .bind(format!("{what}: more was sold in two places than there was. Count the shelf and correct it in Stock"))
+        .bind(Value::Object(row.clone()).to_string())
+        .bind(text("updated_by_device"))
+        .bind(now_ms())
+        .execute(&mut *tx.tx)
+        .await?;
+    Ok(true)
+}
+
+/// Close the below-zero issues whose count is right again, after movements that arrived later or a correction.
+async fn settle_stock(db: &Db) -> Result<()> {
+    let open: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, row_key FROM sync_issues WHERE table_name = 'stock' AND resolved_at IS NULL").fetch_all(db.pool()).await?;
+    for (id, key) in open {
+        let (location, batch) = key.split_once(':').unwrap_or((&key, ""));
+        let below: i64 = sqlx::query_scalar(&db.sql(
+            "SELECT CAST(COUNT(*) AS BIGINT) FROM stock WHERE location_id = ? AND batch_id = ? \
+             AND (qty_available < 0 OR qty_reserved < 0 OR qty_damaged < 0 OR qty_quarantine < 0)",
+        ))
+        .bind(location)
+        .bind(batch)
+        .fetch_one(db.pool())
+        .await?;
+        if below == 0 {
+            resolve_issue(db, &id).await?;
+        }
+    }
+    Ok(())
 }
 
 // ---------- this PC's sync settings (`sync_state`) ----------
@@ -559,6 +630,9 @@ pub async fn serve_push(db: &Db, node: &Node, body: &PushBody) -> Result<Applied
         crate::outbox::enqueue(&mut tx, &j.kind, &j.dedupe_key, &payload).await?;
     }
     tx.commit().await?;
+    if body.tables.contains_key("stock_movements") {
+        settle_stock(db).await?;
+    }
     Ok(out)
 }
 
@@ -686,6 +760,7 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
         }
     }
     set_state(db, "pull.at", &now_ms().to_string()).await?;
+    settle_stock(db).await?;
 
     // Reserved MRNs.
     if mrn_left(db).await? < MRN_LOW && state(db, "mrn.spare").await?.is_none() {
