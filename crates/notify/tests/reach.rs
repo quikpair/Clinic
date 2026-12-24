@@ -6,6 +6,7 @@ use clinicflow_notify::whatsapp::{Complete, WhatsApp};
 use clinicflow_notify::{Config, FakeGraph};
 use clinicflow_store::repo::patient_messages::{self as pm, Choices, Tell};
 use clinicflow_store::repo::patients::{self, NewPatient};
+use clinicflow_store::repo::{demo, report_email};
 use clinicflow_store::{Db, Sealer, Tenants, now_ms};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -135,6 +136,44 @@ async fn the_next_way_when_whatsapp_does_not_reach() {
     assert!(wa.can_send_codes(&db).await.unwrap());
     wa.send_code(&db, PHONE, "123456").await.unwrap();
     assert_eq!(reach.sent().last().unwrap(), "sms +919544446002 otp 123456");
+    let _ = std::fs::remove_dir_all(p);
+}
+
+/// Port step 9g: reports by email go to people who asked and may still see them, once for each period.
+#[tokio::test]
+async fn reports_by_email() {
+    let p = std::env::temp_dir().join(format!("cf-report-mail-{}", clinicflow_domain::new_id()));
+    std::fs::create_dir_all(&p).unwrap();
+    let url = |n: &'static str| clinicflow_store::testing::database_url(&p, n);
+    let control = Db::connect(&url("control").await.unwrap(), "cloud").await.unwrap();
+    control.migrate_control().await.unwrap();
+    let tenants = Tenants::new(control, Sealer::from_base64(&Sealer::generate_base64()).unwrap());
+    tenants.create("alshifa", "Al Shifa", &url("alshifa").await.unwrap(), "booking,billing", 1).await.unwrap();
+    let reach = Arc::new(FakeReach::default());
+    let wa = WhatsApp::new(Config::fake(), Arc::new(FakeGraph::default()), tenants.clone()).with_reach(None, Some(reach.clone()), None);
+    let db = tenants.db(&tenants.by_slug("alshifa").await.unwrap()).await.unwrap();
+    demo::seed(&db).await.unwrap();
+    for who in ["owner@demo", "nurse@demo"] {
+        let id: String = sqlx::query_scalar(&db.sql("SELECT id FROM users WHERE email = ?")).bind(who).fetch_one(db.pool()).await.unwrap();
+        let mut tx = db.begin().await.unwrap();
+        report_email::set(&mut tx, &id, &["month".to_owned(), "day".to_owned()]).await.unwrap();
+        assert!(report_email::set(&mut tx, &id, &["hour".to_owned()]).await.is_err());
+        tx.commit().await.unwrap();
+        assert_eq!(report_email::of(&db, &id).await.unwrap(), ["day", "month"]);
+    }
+    let today = clinicflow_store::today();
+    let evening = clinicflow_store::day_ms(&today) + 21 * 3_600_000 + 60_000;
+    let n = report_email::sweep(&db, evening).await.unwrap();
+    assert!(n == 2 || (n == 4 && today.ends_with("-01")), "{n}");
+    assert_eq!(report_email::sweep(&db, evening + 300_000).await.unwrap(), 0, "once");
+    wa.run_outbox(&db).await.unwrap();
+    let sent: Vec<String> = reach.sent().into_iter().filter(|m| m.contains("Day report")).collect();
+    // The nurse may not see reports.
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].starts_with("mail owner@demo ClinicFlow Day report: ") && sent[0].contains("\nVisits: ") && sent[0].contains(" before)"), "{sent:?}");
+    // A day with nothing to tell sends nothing.
+    let owner: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'owner@demo'").fetch_one(db.pool()).await.unwrap();
+    assert!(report_email::letter(&db, &owner, "day", "2020-01-05", "2020-01-05").await.unwrap().is_none());
     let _ = std::fs::remove_dir_all(p);
 }
 

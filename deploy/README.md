@@ -47,6 +47,13 @@ Remove `--demo` in the settings file and restart when real clinics move in.
 - Common company database: `clinicflow2_shared` (owner `clinicflow2`), one schema `t_<account>` per company.
 - Own databases on this server: `clinicflow_t_<account>`, created by super admin.
 
+## SMS and email
+Off until these are in the env file (then restart `clinicflow2`). The demo (`--demo`) never sends.
+- SMS (MSG91): `MSG91_AUTH_KEY` and the approved template ids `MSG91_TEMPLATE_OTP`, `MSG91_TEMPLATE_APPOINTMENTS`,
+  `MSG91_TEMPLATE_QUEUE`, `MSG91_TEMPLATE_REPORTS`, `MSG91_TEMPLATE_BILLING`.
+- Email: `MAIL_HOST`, `MAIL_PORT` (587, or 465), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`.
+- `PUBLIC_URL=https://clinic-dev.quikpair.com` for the portal link in both.
+
 ## Download page
 `https://clinic-dev.quikpair.com/download` (no login) shows the newest Windows and Mac installers from the public
 releases repository, [thamjeedpbr/Clinic-Flow-Release](https://github.com/thamjeedpbr/Clinic-Flow-Release); set

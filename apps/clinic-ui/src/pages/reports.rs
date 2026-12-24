@@ -202,9 +202,63 @@ pub fn ReportsPage() -> impl IntoView {
                 </div>
             </div>
             {move || summary.get().map(|s| view! { <SummaryView s=s/> })}
+            {move || (kind.get() == "summary").then(|| view! { <ByEmail/> })}
             {move || table.get().map(|t| view! { <TableView t=t/> })}
             {move || (summary.with(Option::is_none) && table.with(Option::is_none) && error.with(Option::is_none)).then(|| view! { <p class="muted">"Loading…"</p> })}
         </div>
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Time {
+    key: String,
+    label: String,
+    on: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Email {
+    to: String,
+    /// The server has a mail account.
+    ready: bool,
+    times: Vec<Time>,
+}
+
+/// The summary by email, for the person signed in.
+#[component]
+fn ByEmail() -> impl IntoView {
+    let data = RwSignal::new(None::<Email>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    get("/reports/email".into(), data, error);
+    let flip = move |key: String, on: bool| {
+        data.update(|d| {
+            if let Some(t) = d.as_mut().and_then(|d| d.times.iter_mut().find(|t| t.key == key)) {
+                t.on = on;
+            }
+        });
+        let on: Vec<String> = data.with_untracked(|d| d.iter().flat_map(|d| d.times.iter()).filter(|t| t.on).map(|t| t.key.clone()).collect());
+        super::settings::save("/reports/email".into(), serde_json::json!({"on": on}), busy, error, move |_| get("/reports/email".into(), data, error));
+    };
+    view! {
+        <section class="panel section no-print">
+            <h3>"Get this by email"</h3>
+            <ErrorNote error=error/>
+            {move || data.get().map(|d| view! {
+                <p class="muted">{if d.ready { format!("Sent to {}, the address you sign in with.", d.to) } else { "Email is not set up yet. Ask ClinicFlow to turn it on.".into() }}</p>
+                <div class="switch-list">
+                    {d.times.into_iter().map(|t| {
+                        let key = t.key.clone();
+                        view! {
+                            <label class="check">
+                                <input type="checkbox" prop:checked=t.on && d.ready disabled=move || busy.get() || !d.ready on:change=move |e| flip(key.clone(), event_target_checked(&e))/>
+                                {t.label}
+                            </label>
+                        }
+                    }).collect_view()}
+                </div>
+            })}
+        </section>
     }
 }
 

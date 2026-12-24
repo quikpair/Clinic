@@ -2,16 +2,21 @@
 
 use crate::error::ApiResult;
 use crate::{ApiError, AppState, Auth};
-use axum::extract::{Path, Query};
+use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
+use clinicflow_store::repo::report_email;
 use clinicflow_store::repo::reports::{self, Period};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/reports/clinics", get(clinics)).route("/reports/summary", get(summary)).route("/reports/tables/{kind}", get(table))
+    Router::new()
+        .route("/reports/clinics", get(clinics))
+        .route("/reports/summary", get(summary))
+        .route("/reports/tables/{kind}", get(table))
+        .route("/reports/email", get(email).post(set_email))
 }
 
 fn ok<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
@@ -46,6 +51,27 @@ fn may(a: &Auth, kind: &str) -> Result<(), ApiError> {
         }
         _ => a.require(Permission::ReportsView),
     }
+}
+
+/// When the signed-in person gets the summary by email.
+async fn email(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
+    a.require(Permission::ReportsView)?;
+    let on = report_email::of(&a.db, &a.user.id).await?;
+    let times: Vec<Value> = report_email::TIMES.iter().map(|t| json!({"key": t.0, "label": t.1, "on": on.iter().any(|o| o == t.0)})).collect();
+    ok(json!({"to": a.user.email, "ready": s.whatsapp.reach().1, "times": times}))
+}
+
+#[derive(Deserialize)]
+struct Email {
+    on: Vec<String>,
+}
+
+async fn set_email(a: Auth, Json(b): Json<Email>) -> ApiResult<Json<Value>> {
+    a.require(Permission::ReportsView)?;
+    let mut tx = a.db.begin().await?;
+    report_email::set(&mut tx, &a.user.id, &b.on).await?;
+    tx.commit().await?;
+    ok(true)
 }
 
 async fn clinics(a: Auth) -> ApiResult<Json<Value>> {

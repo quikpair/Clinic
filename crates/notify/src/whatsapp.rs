@@ -12,7 +12,7 @@ use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Eve
 use clinicflow_store::repo::notifications::{self, New, To};
 use clinicflow_store::repo::patient_messages::{Choices, Timing};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
-use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, stock_alerts};
+use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, report_email, stock_alerts};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -623,6 +623,7 @@ impl WhatsApp {
             let res = match job.kind.as_str() {
                 "whatsapp.send" => self.job_send(db, &p).await,
                 "whatsapp.template" => self.job_template(db, &p).await,
+                "mail.report" => self.job_report(db, &p).await,
                 "whatsapp.coexistence_sync" => self.job_sync(db, &p).await,
                 other => Err(WaError::Invalid(format!("unknown job {other}"))),
             };
@@ -740,6 +741,16 @@ impl WhatsApp {
             Some(e) => Err(e),
             None => skip(db, mid, why).await,
         }
+    }
+
+    /// A report to someone of the staff.
+    async fn job_report(&self, db: &Db, p: &Value) -> Result<()> {
+        let v = |k: &str| p[k].as_str().unwrap_or_default();
+        let Some(mail) = &self.mail else { return Ok(()) };
+        let Some(l) = report_email::letter(db, v("user"), v("time"), v("from"), v("to")).await? else { return Ok(()) };
+        mail.send(&l.to, "ClinicFlow", &l.subject, &l.body)
+            .await
+            .map_err(|e| WaError::Graph(GraphError { status: 0, code: None, message: e.message, permanent: e.permanent }))
     }
 
     /// The patient's quiet hours: when to send instead.
@@ -936,6 +947,9 @@ impl WhatsApp {
                 if self.due(&t.slug, SWEEP_EVERY_MS) {
                     n += reminders::sweep(&db, now_ms()).await?;
                     n += bookings::mark_missed(&db, now_ms()).await?;
+                    if self.mail.is_some() {
+                        n += report_email::sweep(&db, now_ms()).await?;
+                    }
                     if t.has_module("pharmacy") {
                         n += stock_alerts::morning(&db, now_ms()).await?;
                     }

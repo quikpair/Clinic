@@ -33,6 +33,7 @@ pub mod purchasing;
 pub mod queue;
 pub mod radiology;
 pub mod reminders;
+pub mod report_email;
 pub mod reports;
 pub mod sale_returns;
 pub mod setup;
