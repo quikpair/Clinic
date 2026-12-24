@@ -3,6 +3,7 @@
 //! makes the note final, sends medicines to the pharmacy and the visit to billing, notes the follow-up and calls the
 //! next patient. A finished visit shows its note with Amend.
 
+use super::letters::{Letter, LetterList, Letters, Patient, PrintedLetter, WriteCertificate, WriteReferral, Writing};
 use super::vitals::{Obs, VitalsSheet, unit_text};
 use crate::api::{self, Data};
 use crate::app::{Ctx, Nav};
@@ -98,11 +99,11 @@ struct FollowUp {
 
 /// The top of a printed prescription.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Letterhead {
+pub(super) struct Letterhead {
     clinic: String,
     address: String,
     phone: Option<String>,
-    doctor: Option<String>,
+    pub(super) doctor: Option<String>,
     qualification: Option<String>,
     speciality: Option<String>,
     registration: Option<String>,
@@ -139,6 +140,8 @@ struct Consultation {
     lab: Vec<LabSeen>,
     #[serde(default)]
     scans: Vec<ScanSeen>,
+    #[serde(default)]
+    letters: Letters,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -302,6 +305,14 @@ fn Visit(id: String) -> impl IntoView {
     };
     load();
     let print_it = RwSignal::new(false);
+    let printing = RwSignal::new(None::<Letter>);
+    let writing = RwSignal::new(None::<Writing>);
+    let whose = move || data.with_untracked(|d| d.as_ref().map(patient));
+    let close = Callback::new(move |_| writing.set(None));
+    let written = Callback::new(move |_| {
+        writing.set(None);
+        load();
+    });
     // The form is built once per visit (typing is kept when the side panel reloads); a finished or amended note rebuilds it.
     let shape = Memo::new(move |_| {
         data.with(|d| d.as_ref().map(|c| (c.encounter.id.clone(), c.encounter.status == "finished", c.note.as_ref().map(|n| n.note_version).unwrap_or(0))))
@@ -323,25 +334,57 @@ fn Visit(id: String) -> impl IntoView {
                 view! {
                     <header class="consult-head">
                         <div><h2>{head}</h2><p class="muted small">{sub}</p></div>
-                        {(e.status == "planned").then(|| view! { <Badge tone="warn">"Paying first"</Badge> })}
+                        {if e.status == "planned" {
+                            view! { <Badge tone="warn">"Paying first"</Badge> }.into_any()
+                        } else {
+                            view! {
+                                <span class="row">
+                                    <button class="btn small" on:click=move |_| writing.set(Some(Writing::Certificate))>"Certificate"</button>
+                                    <button class="btn small" on:click=move |_| writing.set(Some(Writing::Referral))>"Refer"</button>
+                                </span>
+                            }.into_any()
+                        }}
                     </header>
                     <div class="consult">
-                        {move || data.get().map(|c| view! { <Side c=c reload=reload/> })}
+                        {move || data.get().map(|c| view! { <Side c=c reload=reload printing=printing/> })}
                         {if finished {
-                            view! { <Finished c=c.clone() reload=reload print_it=print_it/> }.into_any()
+                            view! { <Finished c=c.clone() reload=reload print_it=print_it printing=printing/> }.into_any()
                         } else {
                             view! { <Form c=c.clone() data=data reload=reload print_it=print_it/> }.into_any()
                         }}
                     </div>
                 }
             })}
+            {move || writing.get().zip(whose()).map(|(w, p)| match w {
+                Writing::Certificate => view! { <WriteCertificate p=p printing=printing on_close=close on_saved=written/> }.into_any(),
+                Writing::Referral => view! { <WriteReferral p=p printing=printing on_close=close on_saved=written/> }.into_any(),
+            })}
+            {move || printing.get().zip(whose()).map(|(l, p)| view! { <PrintedLetter l=l p=p/> })}
         </div>
     }
 }
 
+fn patient(c: &Consultation) -> Patient {
+    let list = |v: Vec<String>| v.join(", ");
+    Patient {
+        visit: c.encounter.id.clone(),
+        visit_date: c.encounter.visit_date.clone(),
+        name: c.encounter.patient_name.clone(),
+        about: about(&c.encounter),
+        mrn: c.encounter.mrn.clone(),
+        allergies: list(c.allergies.iter().map(|a| a.allergen.clone()).collect()),
+        diagnosis: list(c.diagnoses.iter().map(|d| d.text.clone()).collect()),
+    }
+}
+
+/// "36 years, female"
+fn about(e: &Enc) -> String {
+    [e.age.map(|a| format!("{a} years")), e.gender.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 /// Vitals, allergies, problems, current medicines, past visits.
 #[component]
-fn Side(c: Consultation, reload: Callback<()>) -> impl IntoView {
+fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>>) -> impl IntoView {
     let taking = RwSignal::new(false);
     let adding = RwSignal::new(false);
     let allergen = RwSignal::new(String::new());
@@ -384,6 +427,7 @@ fn Side(c: Consultation, reload: Callback<()>) -> impl IntoView {
     let can_add_vitals = c.encounter.status != "finished";
     let lab = c.lab.clone();
     let scans = c.scans.clone();
+    let letters = c.letters.clone();
     let title = format!("Vitals — {}", c.encounter.patient_name);
     view! {
         <aside class="consult-side" aria-label="Patient summary">
@@ -450,6 +494,7 @@ fn Side(c: Consultation, reload: Callback<()>) -> impl IntoView {
                     <ul class="plain small">{c.current_medicines.iter().map(|m| view! { <li>{rx_text(m)}</li> }).collect_view()}</ul>
                 </section>
             })}
+            <LetterList l=letters printing=printing reload=reload/>
             <section><h3>"Past visits"</h3>
                 {if c.past.is_empty() {
                     view! { <p class="muted small">"First visit."</p> }.into_any()
@@ -853,14 +898,20 @@ fn MedRow(m: Med, on_remove: Callback<u32>) -> impl IntoView {
 
 /// A finished visit: the final note, medicines and follow-up, with Amend.
 #[component]
-fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>) -> impl IntoView {
-    let print = || {
-        let _ = window().print();
+fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>, printing: RwSignal<Option<Letter>>) -> impl IntoView {
+    // After the page has drawn, and without a letter printed before it.
+    let print = move || {
+        printing.set(None);
+        set_timeout(
+            || {
+                let _ = window().print();
+            },
+            std::time::Duration::from_millis(300),
+        );
     };
     if print_it.get_untracked() {
         print_it.set(false);
-        // After the page has drawn.
-        set_timeout(print, std::time::Duration::from_millis(300));
+        print();
     }
     let note = c.note.clone().unwrap_or_default();
     let amending = RwSignal::new(false);
@@ -931,21 +982,29 @@ fn dose_words(f: &str) -> String {
 }
 
 /// The printed page (mock-up docs/mockups/prescription-print.html); on the screen it is hidden.
+/// The clinic and the doctor, at the top of everything printed for a patient.
+pub(super) fn print_head(h: Letterhead) -> impl IntoView {
+    let skills = [h.qualification, h.speciality].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    view! {
+        <header>
+            <div><h1>{h.clinic}</h1><p>{h.address}</p>{h.phone.map(|p| view! { <p>"Phone "{p}</p> })}</div>
+            <div class="rx-doctor"><b>{h.doctor}</b><p>{skills}</p>{h.registration.map(|r| view! { <p>"Reg. no. "{r}</p> })}</div>
+        </header>
+    }
+}
+
 #[component]
 fn Prescription(c: Consultation) -> impl IntoView {
     let h = c.letterhead;
     let e = c.encounter;
     let note = c.note.unwrap_or_default();
-    let about = [e.age.map(|a| format!("{a} years")), e.gender.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
-    let skills = [h.qualification, h.speciality].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let about = about(&e);
+    let doctor = h.doctor.clone();
     let line = |label: &'static str, v: Option<String>| v.filter(|v| !v.trim().is_empty()).map(|v| view! { <p><b>{label}</b>": "{v}</p> });
     let allergies = c.allergies.iter().map(|a| a.allergen.clone()).collect::<Vec<_>>().join(", ");
     view! {
         <article class="rx-print" aria-hidden="true">
-            <header>
-                <div><h1>{h.clinic}</h1><p>{h.address}</p>{h.phone.map(|p| view! { <p>"Phone "{p}</p> })}</div>
-                <div class="rx-doctor"><b>{h.doctor.clone()}</b><p>{skills}</p>{h.registration.map(|r| view! { <p>"Reg. no. "{r}</p> })}</div>
-            </header>
+            {print_head(h)}
             <div class="rx-patient"><span><b>{e.patient_name}</b>" "{about}</span><span>{e.mrn}</span><span>{super::bookings::day_text(&e.visit_date)}" "{e.visit_date.get(..4).unwrap_or_default().to_owned()}</span></div>
             {line("Allergies", Some(allergies))}
             {line("Complaint", note.chief_complaint)}
@@ -960,7 +1019,7 @@ fn Prescription(c: Consultation) -> impl IntoView {
             {line("Plan", note.plan)}
             {line("Advice", note.advice)}
             {c.follow_up.map(|f| view! { <p><b>"Come back on"</b>": "{super::bookings::day_text(&f.due_date)}</p> })}
-            <footer><span></span><span>"Signature"<br/>{h.doctor}</span></footer>
+            <footer><span></span><span>"Signature"<br/>{doctor}</span></footer>
         </article>
     }
 }

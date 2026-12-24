@@ -690,11 +690,13 @@ struct HeadRow {
     registration_council: Option<String>,
 }
 
-async fn letterhead(db: &Db, encounter_id: &str) -> Result<Letterhead> {
+/// The clinic of a visit and a doctor: `practitioner_id`, else the visit's own.
+pub(crate) async fn letterhead(db: &Db, encounter_id: &str, practitioner_id: Option<&str>) -> Result<Letterhead> {
     let r: HeadRow = sqlx::query_as(&db.sql(
         "SELECT c.name, c.address, COALESCE(c.phone, c.phone_e164) AS phone, d.name AS doctor, d.qualification, d.speciality, d.registration_no, d.registration_council \
-         FROM encounters e JOIN clinics c ON c.id = e.clinic_id LEFT JOIN practitioners d ON d.id = e.practitioner_id WHERE e.id = ?",
+         FROM encounters e JOIN clinics c ON c.id = e.clinic_id LEFT JOIN practitioners d ON d.id = COALESCE(CAST(? AS TEXT), e.practitioner_id) WHERE e.id = ?",
     ))
+    .bind(practitioner_id)
     .bind(encounter_id)
     .fetch_one(db.pool())
     .await?;
@@ -744,6 +746,8 @@ pub struct Consultation {
     pub lab: Vec<super::lab::PatientLab>,
     /// Scans: booked, done or reported, newest first.
     pub scans: Vec<super::radiology::PatientScan>,
+    /// Certificates and referrals, newest first.
+    pub letters: super::letters::Letters,
 }
 
 async fn rx_lines(db: &Db, encounter_id: &str) -> Result<Vec<RxLine>> {
@@ -784,7 +788,7 @@ pub async fn consultation(db: &Db, encounter_id: &str) -> Result<Consultation> {
         .fetch_optional(db.pool())
         .await?;
     Ok(Consultation {
-        letterhead: letterhead(db, encounter_id).await?,
+        letterhead: letterhead(db, encounter_id, None).await?,
         phone,
         note: current_note(db, encounter_id).await?,
         vitals: vitals_of(db, encounter_id).await?,
@@ -798,6 +802,7 @@ pub async fn consultation(db: &Db, encounter_id: &str) -> Result<Consultation> {
         follow_up,
         lab: super::lab::of_patient(db, &pid, 8).await?,
         scans: super::radiology::of_patient(db, &pid, 8).await?,
+        letters: super::letters::of_patient(db, &pid).await?,
         encounter,
     })
 }
@@ -886,6 +891,9 @@ pub async fn complete(db: &Db, encounter_id: &str, c: &Complete, user: Option<&s
         .execute(&mut *tx.tx)
         .await?;
         tx.log("follow_ups", &id, "insert", &json!({"encounter_id": encounter_id, "due_date": due})).await?;
+    }
+    if let Some(d) = &e.practitioner_id {
+        super::letters::seen(&mut tx, &e.patient_id, d).await?;
     }
     let doctor = e.practitioner_name.clone().map(|d| format!(" with {d}")).unwrap_or_default();
     super::patient_messages::tell(

@@ -8,6 +8,7 @@ pub mod doctors;
 pub mod drawer;
 pub mod imports;
 pub mod lab;
+mod letters;
 pub mod login;
 pub mod messages;
 pub mod orders;

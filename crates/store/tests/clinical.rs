@@ -70,6 +70,8 @@ async fn vitals_consultation_complete_and_amend() {
     .unwrap();
     tx.commit().await.unwrap();
 
+    letters(&db, &all, &owner, &p.id, &e.id, &d.id).await;
+
     // Vitals: impossible numbers and half a BP are refused; BMI is worked out; the visit is "Vitals done".
     assert!(cl::record_vitals(&db, &e.id, &vit(&[("bp_systolic", "1200"), ("bp_diastolic", "80")], None), None).await.is_err());
     assert!(cl::record_vitals(&db, &e.id, &vit(&[("bp_systolic", "120")], None), None).await.is_err());
@@ -162,6 +164,10 @@ async fn vitals_consultation_complete_and_amend() {
     assert_eq!(versions.iter().map(|n| n.status.as_str()).collect::<Vec<_>>(), vec!["final", "superseded"]);
 
     // The next visit shows this one as past, with its diagnoses and medicines as current.
+    // Dr. Anu finished the visit, so the referral to them is seen; the one to Dr. Rajan still waits.
+    let l = clinicflow_store::repo::letters::of_patient(&db, &p.id).await.unwrap();
+    assert_eq!(l.referrals.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(), ["sent", "cancelled", "seen"]);
+
     let mut tx = db.begin().await.unwrap();
     let e2 = encounters::check_in(
         &mut tx,
@@ -186,4 +192,64 @@ async fn vitals_consultation_complete_and_amend() {
     assert!(c2.note.is_none() && c2.vitals.is_empty());
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Certificates and referrals from one visit: checked, numbered, signed, cancelled with a reason; the colleague is told.
+async fn letters(db: &Db, all: &admin::Scope, user: &str, patient: &str, visit: &str, doctor: &str) {
+    use clinicflow_store::repo::letters::{self, CertificateIn, Kind, ReferralIn};
+    let sick = |from: &str, to: &str| CertificateIn {
+        kind: "sick_leave".into(),
+        from_date: Some(from.into()),
+        to_date: Some(to.into()),
+        diagnosis: Some("Viral fever".into()),
+        remarks: None,
+    };
+    for bad in [
+        sick("2026-12-26", "2026-12-24"),
+        sick("2026-12-24", "2028-12-24"),
+        sick("2026-02-31", "2026-03-02"),
+        CertificateIn { kind: "sick_leave".into(), ..Default::default() },
+        CertificateIn { kind: "general".into(), ..Default::default() },
+        CertificateIn { kind: "other".into(), ..Default::default() },
+    ] {
+        assert!(letters::certificate(db, visit, &bad, user).await.is_err(), "{bad:?}");
+    }
+    let id = letters::certificate(db, visit, &sick("2026-12-24", "2026-12-26"), user).await.unwrap();
+    letters::certificate(db, visit, &CertificateIn { kind: "fitness".into(), diagnosis: Some("not printed".into()), ..Default::default() }, user)
+        .await
+        .unwrap();
+    assert!(letters::cancel(db, Kind::Certificate, &id, " ", user).await.is_err());
+    letters::cancel(db, Kind::Certificate, &id, "Wrong dates", user).await.unwrap();
+    assert!(letters::cancel(db, Kind::Certificate, &id, "Again", user).await.is_err());
+
+    let other = doctors::save_doctor(
+        db,
+        all,
+        None,
+        &DoctorInput { name: "Rajan".into(), speciality: Some("Cardiology".into()), user_id: Some(user.into()), ..Default::default() },
+    )
+    .await
+    .unwrap();
+    // Signed in as Rajan now: Rajan signs, and cannot refer to himself.
+    assert_eq!(letters::colleagues(db, user).await.unwrap().iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [doctor]);
+    let to = |id: &str| ReferralIn { to_practitioner_id: Some(id.into()), reason: "Chest pain".into(), urgent: true, ..Default::default() };
+    assert!(letters::refer(db, visit, &to(&other.id), user).await.is_err());
+    assert!(letters::refer(db, visit, &ReferralIn { reason: "Chest pain".into(), ..Default::default() }, user).await.is_err(), "to nobody");
+    letters::refer(db, visit, &to(doctor), user).await.unwrap();
+    let out =
+        letters::refer(db, visit, &ReferralIn { to_external: Some("City Hospital".into()), reason: "Echo".into(), ..Default::default() }, user).await.unwrap();
+    letters::cancel(db, Kind::Referral, &out, "Went on their own", user).await.unwrap();
+    // From someone who is not a doctor, the visit's doctor signs, and Rajan is told.
+    letters::refer(db, visit, &to(&other.id), "someone-else").await.unwrap();
+    let told = clinicflow_store::repo::notifications::for_user(db, user, 10).await.unwrap();
+    assert!(told.iter().any(|n| n.kind == "referral.received" && n.title.contains("referred Fathima to you")), "{told:?}");
+
+    let l = letters::of_patient(db, patient).await.unwrap();
+    assert_eq!(l.certificates.len(), 2);
+    let (fit, sick) = (&l.certificates[0], &l.certificates[1]);
+    assert!(fit.certificate_no.ends_with("/0002") && sick.certificate_no.starts_with("MAIN/MC/"), "{} {}", fit.certificate_no, sick.certificate_no);
+    assert_eq!((fit.diagnosis.as_deref(), sick.cancel_reason.as_deref()), (None, Some("Wrong dates")));
+    assert!(sick.head.doctor.as_deref().unwrap().contains("Anu"));
+    let r: Vec<_> = l.referrals.iter().map(|r| (r.to_name.contains("Rajan"), r.status.as_str(), r.head.doctor.as_deref().unwrap().contains("Rajan"))).collect();
+    assert_eq!(r, [(true, "sent", false), (false, "cancelled", true), (false, "sent", true)]);
 }

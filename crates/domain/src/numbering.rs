@@ -62,6 +62,7 @@ pub struct Series {
 pub const MRN: Series = Series { key: "mrn", template: "{ORG}-{SEQ:6}", per_clinic: false, reset: Reset::Never };
 pub const ENCOUNTER: Series = Series { key: "encounter", template: "{CLINIC}/V/{YY}{MM}{DD}/{SEQ:3}", per_clinic: true, reset: Reset::Daily };
 pub const PRESCRIPTION: Series = Series { key: "prescription", template: "{CLINIC}/RX/{YY}{MM}/{SEQ:4}", per_clinic: true, reset: Reset::Monthly };
+pub const CERTIFICATE: Series = Series { key: "certificate", template: "{CLINIC}/MC/{YY}/{SEQ:4}", per_clinic: true, reset: Reset::Yearly };
 pub const INVOICE: Series = Series { key: "invoice", template: "{CLINIC}/INV/{YY}{MM}/{SEQ:5}", per_clinic: true, reset: Reset::Monthly };
 pub const RECEIPT: Series = Series { key: "receipt", template: "{CLINIC}/RC/{YY}{MM}/{SEQ:5}", per_clinic: true, reset: Reset::Monthly };
 pub const APPOINTMENT: Series = Series { key: "appointment", template: "APT-{SEQ:6}", per_clinic: false, reset: Reset::Never };

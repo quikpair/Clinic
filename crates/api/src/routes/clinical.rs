@@ -7,7 +7,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
 use clinicflow_store::repo::clinical::{self as cl, AllergyIn, Complete, ConditionIn, NoteIn, VitalsIn};
-use clinicflow_store::repo::{doctors, encounters};
+use clinicflow_store::repo::letters::{self, CertificateIn, Kind, ReferralIn};
+use clinicflow_store::repo::{doctors, encounters, patient_record};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,6 +24,11 @@ pub fn routes() -> Router<AppState> {
         .route("/consultations/{id}/diagnoses", post(add_diagnosis))
         .route("/consultations/{id}/complete", post(complete))
         .route("/consultations/{id}/versions", get(versions))
+        .route("/consultations/colleagues", get(colleagues))
+        .route("/consultations/{id}/certificates", post(certificate))
+        .route("/consultations/{id}/referrals", post(refer))
+        .route("/certificates/{id}/cancel", post(cancel_certificate))
+        .route("/referrals/{id}/cancel", post(cancel_referral))
         .route("/conditions/{id}/remove", post(remove_condition))
         .route("/clinical-notes/{id}/amend", post(amend))
         .route("/patients/{id}/allergies", get(allergies).post(add_allergy))
@@ -97,6 +103,48 @@ async fn remove_condition(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Val
 async fn complete(a: Auth, Path(id): Path<String>, Json(c): Json<Complete>) -> ApiResult<Json<Value>> {
     doctor(&a)?;
     ok(cl::complete(&a.db, &id, &c, Some(&a.user.id)).await?)
+}
+
+/// Doctors a patient can be referred to.
+async fn colleagues(a: Auth) -> ApiResult<Json<Value>> {
+    doctor(&a)?;
+    ok(letters::colleagues(&a.db, &a.user.id).await?)
+}
+
+/// Note the letter in the record's "Who opened" list, and answer with everything written for the patient.
+async fn written(a: &Auth, encounter: &str, id: String, what: &str) -> ApiResult<Json<Value>> {
+    let e = encounters::get(&a.db, encounter).await?;
+    patient_record::log_access(&a.db, &e.patient_id, Some(&a.user.id), "change", Some(what)).await?;
+    ok(json!({"id": id, "letters": letters::of_patient(&a.db, &e.patient_id).await?}))
+}
+
+async fn certificate(a: Auth, Path(id): Path<String>, Json(c): Json<CertificateIn>) -> ApiResult<Json<Value>> {
+    doctor(&a)?;
+    let made = letters::certificate(&a.db, &id, &c, &a.user.id).await?;
+    written(&a, &id, made, "Medical certificate").await
+}
+
+async fn refer(a: Auth, Path(id): Path<String>, Json(r): Json<ReferralIn>) -> ApiResult<Json<Value>> {
+    doctor(&a)?;
+    let made = letters::refer(&a.db, &id, &r, &a.user.id).await?;
+    written(&a, &id, made, "Referral").await
+}
+
+#[derive(Deserialize)]
+struct Why {
+    reason: String,
+}
+
+async fn cancel_certificate(a: Auth, Path(id): Path<String>, Json(w): Json<Why>) -> ApiResult<Json<Value>> {
+    doctor(&a)?;
+    letters::cancel(&a.db, Kind::Certificate, &id, &w.reason, &a.user.id).await?;
+    ok(json!({"cancelled": true}))
+}
+
+async fn cancel_referral(a: Auth, Path(id): Path<String>, Json(w): Json<Why>) -> ApiResult<Json<Value>> {
+    doctor(&a)?;
+    letters::cancel(&a.db, Kind::Referral, &id, &w.reason, &a.user.id).await?;
+    ok(json!({"cancelled": true}))
 }
 
 async fn versions(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {

@@ -16,6 +16,7 @@ pub mod feedback;
 pub mod fhir;
 pub mod imports;
 pub mod lab;
+pub mod letters;
 pub mod notifications;
 pub mod packages;
 pub mod patient_messages;
