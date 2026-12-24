@@ -80,7 +80,8 @@ Nothing here is used by a clinic yet.
 | 39 | Dues reminders (port step 7h): Bills › Who owes › Patients has a Remind button that sends the amount by WhatsApp (template `cf_dues_reminder`: first name, amount, clinic) or as a notification, once a day at most as in today's app; the list shows when a patient was last reminded; can be switched off in Settings › Patient messages. Never sent on its own | done |
 | 40 | No-shows on a timer (port step 3c): 2 hours after the time (as today), for tokens once the session has ended too; not when the clinic was closed or the patient saw that doctor anyway; bookings wait for a clinic PC that is offline (3 days at most). A no-show who comes late the same day can still be checked in | done |
 | 41 | Closed days for scans (port step 6d): no scan times while the clinic is closed, with the reason; scans already booked are listed when you close a day, stay booked, and the scan desk is told to call and move them | done |
-| 42 | Port of the rest of today's app (below) | after |
+| 42 | Editing the lab and scan lists (port step 6e, `docs/mockups/lab-scan-lists.html`): tests, panels, sections, normal values, prices, scans, report templates and scan rooms, in Settings and for the lab manager and radiologist (`lab.catalog`, `radiology.catalog`); a result keeps the normal values it was entered with; a test with results keeps its unit | done |
+| 43 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -124,7 +125,7 @@ Order of the port, each with its screens from the agreed mock-ups:
 The "Not yet" notes in the table were true when each row was written; several have been done since. This list counts.
 
 - **Messages:** SMS and email, quiet hours and patient preferences, template sync from Meta.
-- **Lab and scans:** editing the test and scan lists, printed barcode labels, health packages ordering their lab and scan work.
+- **Lab and scans:** printed barcode labels, health packages ordering their lab and scan work.
 - **Pharmacy:** a central warehouse. Purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying online (needs the payment provider), requiring an open drawer for cash.
 - **Reports and import:** reports by email; importing departments, doctors and their hours, lab tests and scans.

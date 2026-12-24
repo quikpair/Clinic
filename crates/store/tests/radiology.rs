@@ -215,3 +215,47 @@ async fn scan_order_to_signed_report() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn scans_and_rooms_are_edited() {
+    use clinicflow_store::repo::catalog::{self, RoomInput, ScanInput};
+    let (db, owner, main, dir) = company().await;
+    let new = ScanInput {
+        code: "us-thy".into(),
+        name: "Thyroid ultrasound".into(),
+        modality: "ultrasound".into(),
+        duration_minutes: 20,
+        price: Some(90_000),
+        active: true,
+        ..Default::default()
+    };
+    assert!(catalog::save_scan(&db, None, &ScanInput { duration_minutes: 2, ..new.clone() }).await.is_err());
+    let id = catalog::save_scan(&db, None, &new).await.unwrap();
+    assert!(catalog::save_scan(&db, None, &new).await.is_err(), "code in use");
+    let more = ScanInput { price: Some(95_000), template: "Both lobes normal.".into(), ..new.clone() };
+    catalog::save_scan(&db, Some(&id), &more).await.unwrap();
+    let s = rad::catalog(&db).await.unwrap().into_iter().find(|s| s.id == id).unwrap();
+    assert_eq!((s.code.as_str(), s.price, s.report_template.as_deref()), ("US-THY", Some(95_000), Some("Both lobes normal.")));
+
+    // Rooms: with a scan booked it stays; the clinic's last one stays.
+    let room =
+        catalog::save_room(&db, None, &RoomInput { clinic_id: main.clone(), name: "USG 2".into(), modalities: vec!["ultrasound".into()] }).await.unwrap();
+    assert!(catalog::save_room(&db, Some(&room), &RoomInput { name: "USG 2".into(), ..Default::default() }).await.is_err(), "no scans ticked");
+    let mut tx = db.begin().await.unwrap();
+    let p = patients::create(&mut tx, &NewPatient { name: "Mary".into(), ..Default::default() }, Some(&main), None).await.unwrap();
+    let order = NewScanOrder { patient_id: p.id, scans: vec![id.clone()], ..Default::default() };
+    let reg = rad::register(&mut tx, &order, &owner, &main, true, 0).await.unwrap();
+    tx.commit().await.unwrap();
+    let at = rad::slots(&db, &room, &tomorrow(), 20, None).await.unwrap().iter().find(|x| x.label == "11:00").unwrap().starts_at;
+    rad::book(&db, &reg.exam_id, &room, at).await.unwrap();
+    assert!(catalog::remove_room(&db, &room).await.is_err(), "a scan is booked there");
+    for r in rad::rooms(&db).await.unwrap().iter().filter(|r| r.id != room) {
+        catalog::remove_room(&db, &r.id).await.unwrap();
+    }
+    assert_eq!(rad::rooms(&db).await.unwrap().len(), 1);
+
+    catalog::save_scan(&db, Some(&id), &ScanInput { active: false, ..more }).await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    assert!(rad::register(&mut tx, &order, &owner, &main, true, 0).await.is_err(), "not in use");
+    let _ = std::fs::remove_dir_all(dir);
+}

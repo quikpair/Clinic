@@ -20,6 +20,8 @@ enum Part {
     Doctors,
     Staff,
     Roles,
+    Tests,
+    Scans,
     Devices,
     Messages,
     Import,
@@ -37,6 +39,8 @@ impl Part {
             Part::Doctors => "Doctors",
             Part::Staff => "Staff",
             Part::Roles => "Roles",
+            Part::Tests => "Lab tests",
+            Part::Scans => "Scans and rooms",
             Part::Devices => "TVs and kiosks",
             Part::Messages => "Patient messages",
             Part::Import => "Import data",
@@ -69,6 +73,8 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Doctors,
             Part::Staff,
             Part::Roles,
+            Part::Tests,
+            Part::Scans,
             Part::Devices,
             Part::Messages,
             Part::Import,
@@ -78,11 +84,19 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Sync,
         ]
     } else {
-        vec![Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Devices, Part::Messages, Part::Import, Part::Sync]
+        vec![Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Tests, Part::Scans, Part::Devices, Part::Messages, Part::Import, Part::Sync]
     };
     let has = |module: &str| expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has(module)));
-    let (shares, abdm) = (has("interoperability"), has("abdm"));
-    let parts: Vec<Part> = parts.into_iter().filter(|p| (*p != Part::Sharing || shares) && (*p != Part::Abdm || abdm)).collect();
+    let parts: Vec<Part> = parts
+        .into_iter()
+        .filter(|p| match p {
+            Part::Sharing => has("interoperability"),
+            Part::Abdm => has("abdm"),
+            Part::Tests => has("laboratory"),
+            Part::Scans => has("radiology"),
+            _ => true,
+        })
+        .collect();
     let part = RwSignal::new(parts[0]);
     view! {
         <div class="settings">
@@ -100,6 +114,8 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Doctors => view! { <super::doctors::DoctorsPart/> }.into_any(),
                     Part::Staff => view! { <StaffPart company_admin=company_admin/> }.into_any(),
                     Part::Roles => view! { <RolesPart/> }.into_any(),
+                    Part::Tests => view! { <super::lists::TestsPart/> }.into_any(),
+                    Part::Scans => view! { <super::lists::ScansPart/> }.into_any(),
                     Part::Devices => view! { <super::devices::DevicesPart/> }.into_any(),
                     Part::Messages => view! { <super::messages::MessagesPart/> }.into_any(),
                     Part::Import => view! { <super::imports::ImportPart/> }.into_any(),

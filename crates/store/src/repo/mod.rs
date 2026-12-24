@@ -8,6 +8,7 @@ pub mod billing;
 pub mod bills;
 pub mod bookings;
 pub mod cash;
+pub mod catalog;
 pub mod clinical;
 pub mod closures;
 pub mod demo;

@@ -6,13 +6,15 @@ use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_store::repo::{encounters, lab};
+use clinicflow_store::repo::{catalog as lists, encounters, lab};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/lab/catalog", get(catalog))
+        .route("/lab/tests", get(tests).post(test_add))
+        .route("/lab/tests/{id}", post(test_save))
         .route("/lab/worklist", get(worklist))
         .route("/lab/referring-doctors", get(referring))
         .route("/lab/orders", post(register))
@@ -61,6 +63,27 @@ async fn catalog(a: Auth) -> ApiResult<Json<Value>> {
         })
         .collect();
     ok(out)
+}
+
+fn keeper(a: &Auth) -> Result<(), ApiError> {
+    a.module("laboratory")?;
+    a.require(Permission::LabCatalog)
+}
+
+/// The list as its editor sees it.
+async fn tests(a: Auth) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    ok(lists::tests(&a.db).await?)
+}
+
+async fn test_add(a: Auth, Json(t): Json<lists::TestInput>) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    ok(json!({"id": lists::save_test(&a.db, None, &t).await?}))
+}
+
+async fn test_save(a: Auth, Path(id): Path<String>, Json(t): Json<lists::TestInput>) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    ok(json!({"id": lists::save_test(&a.db, Some(&id), &t).await?}))
 }
 
 #[derive(Deserialize)]

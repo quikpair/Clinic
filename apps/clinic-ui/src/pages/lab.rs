@@ -140,6 +140,14 @@ fn senior() -> bool {
 
 #[component]
 pub fn Lab() -> impl IntoView {
+    let lists = RwSignal::new(false);
+    let back = Callback::new(move |_| set_timeout(move || lists.set(false), std::time::Duration::ZERO));
+    let open = Callback::new(move |_| set_timeout(move || lists.set(true), std::time::Duration::ZERO));
+    move || if lists.get() { view! { <super::lists::ListPage scans=false on_back=back/> }.into_any() } else { view! { <LabWork on_lists=open/> }.into_any() }
+}
+
+#[component]
+fn LabWork(on_lists: Callback<()>) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let stage = RwSignal::new("collect".to_string());
     let search = RwSignal::new(String::new());
@@ -184,6 +192,7 @@ pub fn Lab() -> impl IntoView {
                 <input class="input grow" type="search" placeholder="Scan a barcode, or search order no., MRN, name, phone" aria-label="Search lab orders"
                     prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
                     on:keydown=move |ev| if ev.key() == "Enter" { load(); }/>
+                {expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.is(&["lab_manager"]))).then(|| view! { <button class="btn" on:click=move |_| on_lists.run(())>"Tests and prices"</button> })}
                 <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New lab order"</button>
             </div>
             <ErrorNote error=error/>

@@ -39,9 +39,11 @@ pub enum Permission {
     EncountersFinish,
     LabWork,
     LabVerify,
+    LabCatalog,
     ScanDesk,
     ScanPerform,
     ScanReport,
+    ScanCatalog,
     InvoicesCreate,
     PaymentsCollect,
     InvoicesDiscountAny,
@@ -174,9 +176,9 @@ impl Role {
                 PatientsView | PharmacySell | PaymentsCollect | PharmacyStock | PharmacySuppliers | PharmacyApproveOrders | PharmacyApproveTransfers
             ),
             Role::LabTechnician => matches!(p, PatientsView | ClinicalDocuments | LabWork),
-            Role::LabManager => matches!(p, PatientsView | ClinicalDocuments | LabWork | LabVerify | PaymentsCollect),
+            Role::LabManager => matches!(p, PatientsView | ClinicalDocuments | LabWork | LabVerify | LabCatalog | PaymentsCollect),
             Role::RadiologyTechnician => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform),
-            Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform | ScanReport | PaymentsCollect),
+            Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform | ScanReport | ScanCatalog | PaymentsCollect),
             Role::PurchaseOfficer => matches!(p, PharmacyStock | PharmacySuppliers),
             Role::InventoryManager | Role::WarehouseManager => matches!(p, PharmacyStock | PharmacyApproveTransfers),
             Role::TvManager => false,
@@ -186,7 +188,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 31] = [
+    pub const ALL: [Permission; 33] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -197,9 +199,11 @@ impl Permission {
         Permission::EncountersFinish,
         Permission::LabWork,
         Permission::LabVerify,
+        Permission::LabCatalog,
         Permission::ScanDesk,
         Permission::ScanPerform,
         Permission::ScanReport,
+        Permission::ScanCatalog,
         Permission::InvoicesCreate,
         Permission::PaymentsCollect,
         Permission::InvoicesDiscountAny,
@@ -232,9 +236,11 @@ impl Permission {
             Permission::EncountersFinish => "encounters.finish",
             Permission::LabWork => "lab.work",
             Permission::LabVerify => "lab.verify",
+            Permission::LabCatalog => "lab.catalog",
             Permission::ScanDesk => "radiology.register",
             Permission::ScanPerform => "radiology.perform",
             Permission::ScanReport => "radiology.report",
+            Permission::ScanCatalog => "radiology.catalog",
             Permission::InvoicesCreate => "invoices.create",
             Permission::PaymentsCollect => "payments.collect",
             Permission::InvoicesDiscountAny => "invoices.discount_any",
@@ -273,9 +279,11 @@ impl Permission {
             Permission::EncountersFinish => "Finish consultations",
             Permission::LabWork => "Lab: register tests, collect samples, enter results",
             Permission::LabVerify => "Lab: verify results and give reports",
+            Permission::LabCatalog => "Lab: change tests, normal values and prices",
             Permission::ScanDesk => "Scans: register, book and cancel",
             Permission::ScanPerform => "Scans: start and finish scans",
             Permission::ScanReport => "Scans: write, sign and amend reports",
+            Permission::ScanCatalog => "Scans: change the scan list, prices and rooms",
             Permission::InvoicesCreate => "Make bills",
             Permission::PaymentsCollect => "Take payments",
             Permission::InvoicesDiscountAny => "Give discounts above the usual limit",
@@ -312,8 +320,8 @@ impl Permission {
             | Permission::BillingPackages
             | Permission::BillingApproveRefunds
             | Permission::ReportsView => "Billing",
-            Permission::LabWork | Permission::LabVerify => "Laboratory",
-            Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport => "Radiology",
+            Permission::LabWork | Permission::LabVerify | Permission::LabCatalog => "Laboratory",
+            Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport | Permission::ScanCatalog => "Radiology",
             Permission::PharmacySell
             | Permission::PharmacyStock
             | Permission::PharmacySuppliers

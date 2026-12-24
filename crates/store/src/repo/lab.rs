@@ -98,6 +98,7 @@ pub struct Test {
     pub tat_hours: i64,
     pub is_panel: i64,
     pub is_orderable: i64,
+    pub is_active: i64,
     pub price: Option<i64>,
 }
 
@@ -108,7 +109,7 @@ impl Test {
 }
 
 const TEST_COLS: &str = "t.id, c.name AS category, t.service_id, t.code, t.name, t.loinc, t.specimen_type, t.container, t.result_type, t.options, t.unit, \
-    t.decimals, t.critical_low, t.critical_high, t.tat_hours, t.is_panel, t.is_orderable, s.default_price AS price \
+    t.decimals, t.critical_low, t.critical_high, t.tat_hours, t.is_panel, t.is_orderable, t.is_active, s.default_price AS price \
     FROM lab_tests t LEFT JOIN lab_test_categories c ON c.id = t.category_id LEFT JOIN services s ON s.id = t.service_id";
 
 /// What doctors and the lab desk can order, by section; with price.
@@ -119,7 +120,13 @@ pub async fn catalog(db: &Db) -> Result<Vec<Test>> {
         .await?)
 }
 
-async fn test_by_id(tx: &mut Tx, id: &str) -> Result<Test> {
+/// Every test and panel, also those not in use, for the list's editor.
+pub(crate) async fn all_tests(db: &Db) -> Result<Vec<Test>> {
+    provision(db).await?;
+    Ok(sqlx::query_as(&format!("SELECT {TEST_COLS} WHERE t.deleted_at IS NULL ORDER BY c.sort, t.sort, t.name")).fetch_all(db.pool()).await?)
+}
+
+pub(crate) async fn test_by_id(tx: &mut Tx, id: &str) -> Result<Test> {
     sqlx::query_as(&tx.sql(&format!("SELECT {TEST_COLS} WHERE t.id = ? AND t.deleted_at IS NULL")))
         .bind(id)
         .fetch_optional(&mut *tx.tx)
@@ -437,7 +444,7 @@ pub async fn provision(db: &Db) -> Result<()> {
 }
 
 /// The billing service `LAB-<code>` holding the price (paise); reused when it exists.
-async fn service(tx: &mut Tx, code: &str, name: &str, price: i64) -> Result<String> {
+pub(crate) async fn service(tx: &mut Tx, code: &str, name: &str, price: i64) -> Result<String> {
     let code = format!("LAB-{code}");
     if let Some(id) = sqlx::query_scalar::<_, String>(&tx.sql("SELECT id FROM services WHERE code = ?")).bind(&code).fetch_optional(&mut *tx.tx).await? {
         return Ok(id);
@@ -577,6 +584,9 @@ async fn orderable(tx: &mut Tx, ids: &[String]) -> Result<Vec<Test>> {
         let t = test_by_id(tx, id).await?;
         if t.is_orderable == 0 {
             return Err(StoreError::Invalid(format!("{} cannot be ordered on its own", t.name)));
+        }
+        if t.is_active == 0 {
+            return Err(StoreError::Invalid(format!("{} is not in use any more; choose another test", t.name)));
         }
         if out.iter().any(|o| o.id == t.id) {
             continue;
@@ -886,7 +896,20 @@ async fn patient_of(tx: &mut Tx, order_id: &str) -> Result<Patient> {
     Ok(Patient { sex: gender, age_days: birth.as_deref().and_then(|b| rules::days_between(b, &today())) })
 }
 
-type ResultRow = (String, String, Option<i64>, Option<String>, Option<String>, Option<String>, String, Option<String>);
+#[derive(sqlx::FromRow)]
+struct ResultRow {
+    lab_order_item_id: String,
+    lab_test_id: String,
+    value_milli: Option<i64>,
+    value_text: Option<String>,
+    flag: Option<String>,
+    comment: Option<String>,
+    status: String,
+    entered_by: Option<String>,
+    ref_low: Option<i64>,
+    ref_high: Option<i64>,
+    ref_text: Option<String>,
+}
 
 async fn rows(tx: &mut Tx, order_id: &str) -> Result<Vec<Row>> {
     let items: Vec<Item> = sqlx::query_as(&tx.sql(
@@ -896,26 +919,47 @@ async fn rows(tx: &mut Tx, order_id: &str) -> Result<Vec<Row>> {
     .fetch_all(&mut *tx.tx)
     .await?;
     let results: Vec<ResultRow> = sqlx::query_as(&tx.sql(
-        "SELECT r.lab_order_item_id, r.lab_test_id, r.value_milli, r.value_text, r.flag, r.comment, r.status, u.name FROM lab_results r \
+        "SELECT r.lab_order_item_id, r.lab_test_id, r.value_milli, r.value_text, r.flag, r.comment, r.status, u.name AS entered_by, r.ref_low, r.ref_high, r.ref_text FROM lab_results r \
          LEFT JOIN users u ON u.id = r.entered_by WHERE r.lab_order_id = ? AND r.deleted_at IS NULL",
     ))
     .bind(order_id)
     .fetch_all(&mut *tx.tx)
     .await?;
     let who = patient_of(tx, order_id).await?;
+    // Verified or given: a test put in the panel since is not missing here.
+    let done = matches!(status_of(tx, order_id).await?.as_str(), "verified" | "reported");
     let mut out = Vec::new();
     for item in items {
         let ordered = test_by_id(tx, &item.lab_test_id).await?;
-        for t in parts(tx, &ordered).await? {
-            let rs = ranges(tx, &t.id).await?;
-            let range = rules::pick_range(&rs, who.sex.as_deref(), who.age_days).map(|r| rules::range_text(r, t.decimals as u32)).unwrap_or_default();
-            let found = results.iter().find(|r| r.0 == item.id && r.1 == t.id);
-            let value = found.and_then(|r| match (r.2, &r.3) {
+        let mut tests = parts(tx, &ordered).await?;
+        // A test taken out of the panel since keeps the result it has here.
+        for r in results.iter().filter(|r| r.lab_order_item_id == item.id) {
+            if !tests.iter().any(|t| t.id == r.lab_test_id) {
+                tests.push(test_by_id(tx, &r.lab_test_id).await?);
+            }
+        }
+        if done {
+            tests.retain(|t| results.iter().any(|r| r.lab_order_item_id == item.id && r.lab_test_id == t.id));
+        }
+        for t in tests {
+            let found = results.iter().find(|r| r.lab_order_item_id == item.id && r.lab_test_id == t.id);
+            // A result keeps the normal values it was entered with.
+            let range = match found {
+                Some(r) => {
+                    let kept = Range { low: r.ref_low, high: r.ref_high, text: r.ref_text.clone(), ..Default::default() };
+                    rules::range_text(&kept, t.decimals as u32)
+                }
+                None => {
+                    let rs = ranges(tx, &t.id).await?;
+                    rules::pick_range(&rs, who.sex.as_deref(), who.age_days).map(|r| rules::range_text(r, t.decimals as u32)).unwrap_or_default()
+                }
+            };
+            let value = found.and_then(|r| match (r.value_milli, &r.value_text) {
                 (Some(m), _) => Some(rules::show_milli(m, t.decimals as u32)),
                 (None, Some(text)) => Some(text.clone()),
                 _ => None,
             });
-            let flag = found.and_then(|r| r.4.clone());
+            let flag = found.and_then(|r| r.flag.clone());
             out.push(Row {
                 item_id: item.id.clone(),
                 group: ordered.name.clone(),
@@ -929,9 +973,9 @@ async fn rows(tx: &mut Tx, order_id: &str) -> Result<Vec<Row>> {
                 value,
                 flag_label: flag.as_deref().map(rules::flag_label).unwrap_or("").to_string(),
                 flag,
-                comment: found.and_then(|r| r.5.clone()),
-                status: found.map(|r| r.6.clone()).unwrap_or_else(|| "none".into()),
-                entered_by: found.and_then(|r| r.7.clone()),
+                comment: found.and_then(|r| r.comment.clone()),
+                status: found.map(|r| r.status.clone()).unwrap_or_else(|| "none".into()),
+                entered_by: found.and_then(|r| r.entered_by.clone()),
             });
         }
     }
@@ -1379,11 +1423,12 @@ pub async fn amend(db: &Db, order_id: &str, values: &[ResultIn], reason: &str, u
     if status_of(&mut tx, order_id).await? != "reported" {
         return Err(StoreError::Conflict("Only a given report can be amended".into()));
     }
-    let who = patient_of(&mut tx, order_id).await?;
     for v in values {
         let t = test_by_id(&mut tx, &v.test_id).await?;
-        let id: String = sqlx::query_scalar(
-            &tx.sql("SELECT id FROM lab_results WHERE lab_order_item_id = ? AND lab_test_id = ? AND lab_order_id = ? AND deleted_at IS NULL"),
+        // Judged by the normal values the result was entered with, also when the list has changed since.
+        type Kept = (String, Option<i64>, Option<i64>, Option<String>);
+        let (id, low, high, expected): Kept = sqlx::query_as(
+            &tx.sql("SELECT id, ref_low, ref_high, ref_text FROM lab_results WHERE lab_order_item_id = ? AND lab_test_id = ? AND lab_order_id = ? AND deleted_at IS NULL"),
         )
         .bind(&v.item_id)
         .bind(&v.test_id)
@@ -1391,8 +1436,7 @@ pub async fn amend(db: &Db, order_id: &str, values: &[ResultIn], reason: &str, u
         .fetch_optional(&mut *tx.tx)
         .await?
         .ok_or(StoreError::NotFound)?;
-        let rs = ranges(&mut tx, &t.id).await?;
-        let range = rules::pick_range(&rs, who.sex.as_deref(), who.age_days).cloned();
+        let range = Some(Range { low, high, text: expected, ..Default::default() });
         let typed = v.value.trim();
         let (milli, text, flag) = if t.result_type == "numeric" {
             let m = rules::parse_milli(typed, t.decimals as u32).ok_or_else(|| StoreError::Invalid(format!("{}: type a number", t.name)))?;

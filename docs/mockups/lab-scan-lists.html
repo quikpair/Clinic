@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Lab tests and scans</title><style>
+*{box-sizing:border-box}body{font:15px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;background:#F2F5F3;color:#1B2430;margin:0;padding:24px}main{max-width:980px;margin:auto;display:grid;gap:20px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0}p{margin:0}.m{color:#5A6672}.panel{background:#fff;border:1px solid #D9DFDC;border-radius:10px;padding:16px;display:grid;gap:10px}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #E6EAE8;padding:8px 0}.b{padding:8px 14px;border:1px solid #8A949E;border-radius:8px;background:#fff;font-weight:700}.p{background:#2F64A3;border-color:#2F64A3;color:#fff}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.i{border:1px solid #8A949E;border-radius:8px;padding:8px 10px}ul{margin:0}</style></head><body><main>
+<h1>Lab tests, scans and rooms</h1>
+<p>Settings, Lab tests and Settings, Scans and rooms. The lab manager opens the same page from Lab, the radiologist from Scans.</p>
+<section class="panel"><div class="row"><h2>Lab tests</h2><span><button class="b">New panel</button> <button class="b p">New test</button></span></div>
+<div class="i m">Search by name or code</div><b>Haematology</b>
+<div class="row"><span><b>Haemoglobin</b><br><span class="m">HB, g/dL, EDTA (lavender)</span></span><b>₹100.00</b></div>
+<div class="row"><span><b>Complete blood count</b><br><span class="m">CBC, panel of 5 tests</span></span><b>₹300.00</b></div>
+<div class="row"><span><b>RBC count</b><br><span class="m">RBC, only inside a panel</span></span><span class="m">No price</span></div></section>
+<section class="panel"><h2>A test</h2><div class="two"><div class="i">Name</div><div class="i">Code (cannot change later)</div><div class="i">Section</div><div class="i">Price</div><div class="i">Sample</div><div class="i">Tube</div><div class="i">Result: number, choice or text</div><div class="i">Unit</div><div class="i">Decimal places</div><div class="i">Ready in (hours)</div></div>
+<b>Normal values</b><div class="two"><div class="i">Male</div><div class="i">From age 18 years</div><div class="i">Under age</div><div class="i">Low 13.0</div><div class="i">High 17.0</div></div><button class="b">Add normal values</button>
+<b>Tell the doctor at once</b><div class="two"><div class="i">Below 7.0</div><div class="i">Above 20.0</div></div><p>[x] Can be ordered on its own &nbsp; [x] In use</p></section>
+<section class="panel"><h2>A scan, a room</h2><p>Scan: name, code, kind (X-ray, ultrasound, CT, MRI, mammography), body part, minutes, price, contrast, preparation, the report's starting text, in use.</p><p>Room: name and the kinds of scan done there. A room with scans booked cannot be removed.</p></section>
+<section class="panel"><h2>Rules</h2><ul><li>Reports already given never change.</li><li>Once a test has results, its unit and kind of result are locked: make a new test instead.</li><li>Not in use: gone from ordering; orders already made are finished as usual.</li><li>A result keeps the normal values it was entered with.</li><li>A new price counts for new bills only.</li></ul></section>
+</main></body></html>

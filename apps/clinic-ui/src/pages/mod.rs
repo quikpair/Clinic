@@ -9,6 +9,7 @@ pub mod drawer;
 pub mod imports;
 pub mod lab;
 mod letters;
+mod lists;
 pub mod login;
 pub mod messages;
 pub mod orders;

@@ -4,6 +4,7 @@
 //! SQLite, or Postgres with CF_TEST_POSTGRES.
 
 use clinicflow_store::Db;
+use clinicflow_store::repo::catalog::{self, RangeInput, TestInput};
 use clinicflow_store::repo::clinical::{self as cl, Complete};
 use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput};
 use clinicflow_store::repo::encounters::{self, CheckIn};
@@ -189,5 +190,118 @@ async fn lab_order_to_report() {
     assert_eq!(o.card.status, "registered");
     assert!(o.rows.iter().all(|r| r.value.is_none()));
 
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn input(t: &catalog::TestFull) -> TestInput {
+    TestInput {
+        name: t.test.name.clone(),
+        section: t.test.category.clone().unwrap_or_default(),
+        specimen_type: t.test.specimen_type.clone(),
+        container: t.test.container.clone().unwrap_or_default(),
+        result_type: t.test.result_type.clone(),
+        choices: t.choices.clone(),
+        unit: t.test.unit.clone().unwrap_or_default(),
+        decimals: t.test.decimals,
+        tat_hours: t.test.tat_hours,
+        orderable: t.test.is_orderable == 1,
+        price: t.test.price,
+        active: t.test.is_active == 1,
+        components: t.components.clone(),
+        ..Default::default()
+    }
+}
+
+fn normal(low: &str, high: &str) -> RangeInput {
+    RangeInput { sex: "any".into(), low: low.into(), high: high.into(), ..Default::default() }
+}
+
+#[tokio::test]
+async fn the_list_is_edited_and_old_results_stay() {
+    let (db, owner, main, dir) = company().await;
+    let all = catalog::tests(&db).await.unwrap();
+    let of = |code: &str| all.iter().find(|t| t.test.code == code).unwrap().clone();
+    let (hb, cbc, fbs) = (of("HB"), of("CBC"), of("FBS"));
+    assert!(cbc.components.contains(&hb.test.id) && !hb.used);
+
+    // A new test: checked, its code unique, a new section, its price on the billing service.
+    let mut esr = TestInput {
+        code: "vitk".into(),
+        name: "Vitamin K".into(),
+        section: "Special tests".into(),
+        specimen_type: "serum".into(),
+        result_type: "numeric".into(),
+        unit: "ng/mL".into(),
+        decimals: 2,
+        tat_hours: 48,
+        orderable: true,
+        active: true,
+        ranges: vec![normal("0.13", "1.19")],
+        ..Default::default()
+    };
+    assert!(catalog::save_test(&db, None, &esr).await.is_err(), "needs a price");
+    esr.price = Some(90_000);
+    assert!(catalog::save_test(&db, None, &TestInput { code: "hb".into(), ..esr.clone() }).await.is_err(), "code in use");
+    assert!(catalog::save_test(&db, None, &TestInput { ranges: vec![normal("2", "1")], ..esr.clone() }).await.is_err());
+    let choice = TestInput {
+        result_type: "select".into(),
+        choices: vec!["Negative".into(), "Positive".into()],
+        ranges: vec![RangeInput { sex: "any".into(), text: "Nil".into(), ..Default::default() }],
+        ..esr.clone()
+    };
+    assert!(catalog::save_test(&db, None, &choice).await.is_err(), "the normal result must be a choice");
+    let id = catalog::save_test(&db, None, &esr).await.unwrap();
+    let seen = lab::catalog(&db).await.unwrap().into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!((seen.code.as_str(), seen.category.as_deref(), seen.price), ("VITK", Some("Special tests"), Some(90_000)));
+
+    // An order for CBC, with results.
+    let mut tx = db.begin().await.unwrap();
+    let new = NewPatient { name: "Ravi".into(), gender: Some("male".into()), birth_date: Some("1980-01-01".into()), ..Default::default() };
+    let p = patients::create(&mut tx, &new, Some(&main), None).await.unwrap();
+    let order = NewOrder { patient_id: p.id.clone(), tests: vec![cbc.test.id.clone()], ..Default::default() };
+    let reg = lab::register(&mut tx, &order, &owner, &main, true, 0).await.unwrap();
+    tx.commit().await.unwrap();
+    lab::collect(&db, &reg.order_id, Some("u1")).await.unwrap();
+    let o = lab::order(&db, &reg.order_id).await.unwrap();
+    let name = hb.test.name.clone();
+    let before = o.rows.iter().find(|r| r.name == name).unwrap().range.clone();
+    lab::save_results(&db, &reg.order_id, &[val(&o, &name, "14.0")], Some("u1")).await.unwrap();
+
+    // Haemoglobin now has results: its unit is locked, its normal values can change, and the result keeps its own.
+    let mut t = input(&hb);
+    t.ranges = vec![normal("15", "16")];
+    assert!(catalog::save_test(&db, Some(&hb.test.id), &TestInput { unit: "g/L".into(), ..t.clone() }).await.is_err());
+    catalog::save_test(&db, Some(&hb.test.id), &t).await.unwrap();
+    let o = lab::order(&db, &reg.order_id).await.unwrap();
+    assert_eq!(o.rows.iter().find(|r| r.name == name).unwrap().range, before);
+
+    // The panel loses haemoglobin and gains sugar: the open order keeps the result it has and asks for the new test.
+    let mut c = input(&cbc);
+    c.components.retain(|x| x != &hb.test.id);
+    c.components.push(fbs.test.id.clone());
+    c.price = Some(35_000);
+    catalog::save_test(&db, Some(&cbc.test.id), &c).await.unwrap();
+    let o = lab::order(&db, &reg.order_id).await.unwrap();
+    assert!(o.rows.iter().any(|r| r.name == name && r.value.is_some()) && o.rows.iter().any(|r| r.test_id == fbs.test.id));
+    assert_eq!(o.bill_total, Some(30_000), "a new price is for new bills");
+    c.components = vec![cbc.test.id.clone()];
+    assert!(catalog::save_test(&db, Some(&cbc.test.id), &c).await.is_err(), "no panel in a panel");
+
+    // Every value in, verified and given; a test added to the panel afterwards is not missing from that report.
+    let vals: Vec<_> = o.rows.iter().filter(|r| r.value.is_none()).map(|r| val(&o, &r.name, "5")).collect();
+    lab::save_results(&db, &reg.order_id, &vals, Some("u1")).await.unwrap();
+    lab::verify(&db, &reg.order_id, "u2").await.unwrap();
+    lab::release(&db, &reg.order_id, None, Some("u2")).await.unwrap();
+    let n = lab::order(&db, &reg.order_id).await.unwrap().rows.len();
+    c.components = cbc.components.iter().cloned().chain([fbs.test.id.clone(), id.clone()]).collect();
+    catalog::save_test(&db, Some(&cbc.test.id), &c).await.unwrap();
+    assert_eq!(lab::order(&db, &reg.order_id).await.unwrap().rows.len(), n);
+
+    // Off: gone from ordering, and refused when an old screen still sends it.
+    c.active = false;
+    catalog::save_test(&db, Some(&cbc.test.id), &c).await.unwrap();
+    assert!(!lab::catalog(&db).await.unwrap().iter().any(|t| t.id == cbc.test.id));
+    let mut tx = db.begin().await.unwrap();
+    assert!(lab::register(&mut tx, &order, &owner, &main, true, 0).await.is_err());
     let _ = std::fs::remove_dir_all(dir);
 }

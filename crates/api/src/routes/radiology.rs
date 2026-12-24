@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_store::repo::{encounters, lab, radiology as rad};
+use clinicflow_store::repo::{catalog as lists, encounters, lab, radiology as rad};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -14,6 +14,11 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/radiology/catalog", get(catalog))
         .route("/radiology/rooms", get(rooms))
+        .route("/radiology/scans", get(scans).post(scan_add))
+        .route("/radiology/scans/{id}", post(scan_save))
+        .route("/radiology/room-list", get(room_list).post(room_add))
+        .route("/radiology/room-list/{id}", post(room_save))
+        .route("/radiology/room-list/{id}/remove", post(room_remove))
         .route("/radiology/worklist", get(worklist))
         .route("/radiology/slots", get(slots))
         .route("/radiology/referring-doctors", get(referring))
@@ -62,6 +67,60 @@ async fn rooms(a: Auth) -> ApiResult<Json<Value>> {
     let mine = a.user.clinic_id.clone();
     let rooms: Vec<rad::Room> = rad::rooms(&a.db).await?.into_iter().filter(|r| mine.as_deref().is_none_or(|c| c == r.clinic_id)).collect();
     ok(rooms)
+}
+
+fn keeper(a: &Auth) -> Result<(), ApiError> {
+    need(a, Permission::ScanCatalog)
+}
+
+/// The list as its editor sees it.
+async fn scans(a: Auth) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    ok(lists::scans(&a.db).await?)
+}
+
+async fn scan_add(a: Auth, Json(s): Json<lists::ScanInput>) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    ok(json!({"id": lists::save_scan(&a.db, None, &s).await?}))
+}
+
+async fn scan_save(a: Auth, Path(id): Path<String>, Json(s): Json<lists::ScanInput>) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    ok(json!({"id": lists::save_scan(&a.db, Some(&id), &s).await?}))
+}
+
+/// Rooms belong to a clinic: staff of one clinic change only their own.
+fn own_room(a: &Auth, clinic: &str) -> Result<(), ApiError> {
+    keeper(a)?;
+    match a.user.clinic_id.as_deref() {
+        Some(c) if c != clinic => Err(ApiError::forbidden("You can only change your own clinic's rooms")),
+        _ => Ok(()),
+    }
+}
+
+async fn room_list(a: Auth) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    let mine = a.user.clinic_id.clone();
+    let keep = |c: &str| mine.as_deref().is_none_or(|m| m == c);
+    let rooms: Vec<rad::Room> = rad::rooms(&a.db).await?.into_iter().filter(|r| keep(&r.clinic_id)).collect();
+    let clinics: Vec<Value> = lists::clinics(&a.db).await?.into_iter().filter(|c| keep(&c.0)).map(|(id, name)| json!({"id": id, "name": name})).collect();
+    ok(json!({"rooms": rooms, "clinics": clinics}))
+}
+
+async fn room_add(a: Auth, Json(r): Json<lists::RoomInput>) -> ApiResult<Json<Value>> {
+    own_room(&a, &r.clinic_id)?;
+    ok(json!({"id": lists::save_room(&a.db, None, &r).await?}))
+}
+
+async fn room_save(a: Auth, Path(id): Path<String>, Json(r): Json<lists::RoomInput>) -> ApiResult<Json<Value>> {
+    own_room(&a, &lists::room_clinic(&a.db, &id).await?)?;
+    ok(json!({"id": lists::save_room(&a.db, Some(&id), &r).await?}))
+}
+
+async fn room_remove(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    own_room(&a, &lists::room_clinic(&a.db, &id).await?)?;
+    lists::remove_room(&a.db, &id).await?;
+    ok(json!({}))
 }
 
 #[derive(Deserialize)]

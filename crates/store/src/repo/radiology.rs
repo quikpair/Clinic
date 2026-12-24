@@ -45,10 +45,11 @@ pub struct Scan {
     pub preparation: Option<String>,
     #[serde(skip)]
     pub report_template: Option<String>,
+    pub is_active: i64,
     pub price: Option<i64>,
 }
 
-const SCAN_COLS: &str = "r.id, r.service_id, r.code, r.name, r.modality, r.body_site, r.duration_minutes, r.contrast, r.preparation, r.report_template, \
+const SCAN_COLS: &str = "r.id, r.service_id, r.code, r.name, r.modality, r.body_site, r.duration_minutes, r.contrast, r.preparation, r.report_template, r.is_active, \
     s.default_price AS price FROM radiology_services r LEFT JOIN services s ON s.id = r.service_id";
 
 pub async fn catalog(db: &Db) -> Result<Vec<Scan>> {
@@ -56,7 +57,13 @@ pub async fn catalog(db: &Db) -> Result<Vec<Scan>> {
     Ok(sqlx::query_as(&format!("SELECT {SCAN_COLS} WHERE r.is_active = 1 AND r.deleted_at IS NULL ORDER BY r.sort")).fetch_all(db.pool()).await?)
 }
 
-async fn scan_by_id(tx: &mut Tx, id: &str) -> Result<Scan> {
+/// Every scan, also those not in use, for the list's editor.
+pub(crate) async fn all_scans(db: &Db) -> Result<Vec<Scan>> {
+    provision(db).await?;
+    Ok(sqlx::query_as(&format!("SELECT {SCAN_COLS} WHERE r.deleted_at IS NULL ORDER BY r.sort")).fetch_all(db.pool()).await?)
+}
+
+pub(crate) async fn scan_by_id(tx: &mut Tx, id: &str) -> Result<Scan> {
     sqlx::query_as(&tx.sql(&format!("SELECT {SCAN_COLS} WHERE r.id = ? AND r.deleted_at IS NULL")))
         .bind(id)
         .fetch_optional(&mut *tx.tx)
@@ -315,7 +322,7 @@ pub async fn provision(db: &Db) -> Result<()> {
 }
 
 /// The billing service `RAD-<code>` holding the price (paise); reused when it exists.
-async fn service(tx: &mut Tx, code: &str, name: &str, price: i64) -> Result<String> {
+pub(crate) async fn service(tx: &mut Tx, code: &str, name: &str, price: i64) -> Result<String> {
     let code = format!("RAD-{code}");
     if let Some(id) = sqlx::query_scalar::<_, String>(&tx.sql("SELECT id FROM services WHERE code = ?")).bind(&code).fetch_optional(&mut *tx.tx).await? {
         return Ok(id);
@@ -371,6 +378,9 @@ async fn orderable(tx: &mut Tx, ids: &[String]) -> Result<Vec<Scan>> {
     let mut out: Vec<Scan> = Vec::new();
     for id in ids {
         let s = scan_by_id(tx, id).await?;
+        if s.is_active == 0 {
+            return Err(StoreError::Invalid(format!("{} is not in use any more; choose another scan", s.name)));
+        }
         if !out.iter().any(|o| o.id == s.id) {
             out.push(s);
         }

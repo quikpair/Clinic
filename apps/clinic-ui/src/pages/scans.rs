@@ -137,6 +137,14 @@ fn role(roles: &[&str]) -> bool {
 
 #[component]
 pub fn Scans() -> impl IntoView {
+    let lists = RwSignal::new(false);
+    let back = Callback::new(move |_| set_timeout(move || lists.set(false), std::time::Duration::ZERO));
+    let open = Callback::new(move |_| set_timeout(move || lists.set(true), std::time::Duration::ZERO));
+    move || if lists.get() { view! { <super::lists::ListPage scans=true on_back=back/> }.into_any() } else { view! { <ScansWork on_lists=open/> }.into_any() }
+}
+
+#[component]
+fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let stage = RwSignal::new("book".to_string());
     let search = RwSignal::new(String::new());
@@ -181,6 +189,7 @@ pub fn Scans() -> impl IntoView {
                 <input class="input grow" type="search" placeholder="Scan a slip barcode, or search scan no., MRN, name, phone" aria-label="Search scans"
                     prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
                     on:keydown=move |ev| if ev.key() == "Enter" { load(); }/>
+                {role(&["radiologist"]).then(|| view! { <button class="btn" on:click=move |_| on_lists.run(())>"Scans and rooms"</button> })}
                 {desk.then(|| view! { <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New scan"</button> })}
             </div>
             <ErrorNote error=error/>
