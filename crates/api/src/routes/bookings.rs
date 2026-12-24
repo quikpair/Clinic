@@ -7,10 +7,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use clinicflow_domain::booking_steps as rules;
 use clinicflow_domain::roles::Permission;
 use clinicflow_notify::config::Driver;
+use clinicflow_store::repo::booking_steps::{self as steps, Done, Progress, Walk};
 use clinicflow_store::repo::bookings::{self as bk, BookInput, BulkInput, Move, OnlineBook, RequestInput, WaitInput};
-use clinicflow_store::repo::{closures, encounters, patients};
+use clinicflow_store::repo::{closures, encounters, patients, pay_online};
 use clinicflow_store::{Db, Tenant};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -46,7 +48,10 @@ pub fn routes() -> Router<AppState> {
         .route("/public/{slug}/availability", get(public_availability))
         .route("/public/{slug}/otp", post(public_otp))
         .route("/public/{slug}/verify", post(public_verify))
+        .route("/public/{slug}/earliest", get(public_earliest))
         .route("/public/{slug}/book", post(public_book))
+        .route("/public/{slug}/booking", post(public_booking))
+        .route("/public/{slug}/practice-pay", post(public_practice_pay))
         .route("/public/{slug}/cancel", post(public_cancel))
 }
 
@@ -212,9 +217,39 @@ pub(crate) async fn company_any(s: &AppState, slug: &str, module: &str) -> Resul
     Ok((t, db))
 }
 
+/// The company, its doctors, and each clinic's steps with what is to be paid.
 async fn public_info(State(s): State<AppState>, Path(slug): Path<String>) -> ApiResult<Json<Value>> {
     let (t, db) = company(&s, &slug).await?;
-    Ok(Json(json!({"name": t.name, "doctors": bk::online_doctors(&db).await?, "today": clinicflow_store::today()})))
+    let doctors = bk::online_doctors(&db).await?;
+    let pay = s.payments.ready(&t, &db).await?;
+    let mut clinics = vec![];
+    let mut list = vec![];
+    for c in steps::clinics(&db).await?.into_iter().filter(|c| doctors.iter().any(|d| d.clinic_id == c.id)) {
+        let live = steps::live(&db, Some(&c.id)).await?.steps;
+        for d in doctors.iter().filter(|d| d.clinic_id == c.id) {
+            let mut v = json!(d);
+            v["pay"] = if pay { json!(steps::quote(&db, &live.blocks, d).await?) } else { Value::Null };
+            list.push(v);
+        }
+        clinics.push(json!({"id": c.id, "name": c.name, "address": c.address, "steps": live}));
+    }
+    Ok(Json(json!({"name": t.name, "doctors": list, "clinics": clinics, "today": clinicflow_store::today()})))
+}
+
+#[derive(Deserialize)]
+struct EarliestQ {
+    doctor: String,
+    clinic: String,
+}
+
+/// The first free times of a doctor, for clinics that do not ask for a day.
+async fn public_earliest(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<EarliestQ>) -> ApiResult<Json<Value>> {
+    let (_, db) = company(&s, &slug).await?;
+    let live = steps::live(&db, Some(&q.clinic)).await?.steps;
+    let walk = Walk { db: &db, phone: String::new(), blocks: &live.blocks, pay: false };
+    let list = walk.doctors(&q.clinic, None).await?;
+    let d = list.iter().find(|d| d.id == q.doctor).ok_or_else(|| ApiError::invalid("This doctor cannot be booked online"))?;
+    ok(walk.earliest(d, None, 12).await?)
 }
 
 async fn public_availability(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<AvailQ>) -> ApiResult<Json<Value>> {
@@ -302,6 +337,12 @@ pub(crate) fn ticket_phone(s: &AppState, tenant: &str, ticket: &str) -> Result<S
 #[derive(Deserialize)]
 struct PublicBook {
     ticket: String,
+    /// Asked instead of a time: any | morning | afternoon | evening.
+    #[serde(default)]
+    period: Option<String>,
+    /// Answers to the clinic's questions, by the step's id.
+    #[serde(default)]
+    answers: serde_json::Map<String, Value>,
     #[serde(flatten)]
     b: OnlineBook,
 }
@@ -309,11 +350,94 @@ struct PublicBook {
 async fn public_book(State(s): State<AppState>, Path(slug): Path<String>, Json(p): Json<PublicBook>) -> ApiResult<Json<Value>> {
     let (t, db) = company(&s, &slug).await?;
     let phone = ticket_phone(&s, &t.slug, &p.ticket)?;
-    let a = bk::book_online(&db, &phone, &p.b).await?;
-    ok(json!({
+    let live = steps::live(&db, Some(&p.b.clinic_id)).await?.steps;
+    let walk = Walk { db: &db, phone, blocks: &live.blocks, pay: s.payments.ready(&t, &db).await? };
+    // The page's answers go through the clinic's steps one by one, by the same rules as on WhatsApp.
+    let b = &p.b;
+    let time = match (&b.time, &b.session, &p.period) {
+        (Some(x), ..) => format!("{}|t|{x}", b.date),
+        (_, Some(x), _) => format!("{}|s|{x}", b.date),
+        (.., Some(x)) => x.clone(),
+        _ => return Err(ApiError::invalid("Choose a time")),
+    };
+    let mut data = json!({
+        "doctor": b.practitioner_id, "date": b.date, "time": time, "patient": b.patient_id.as_deref().filter(|x| !x.is_empty()).unwrap_or("new"),
+        "name": b.name, "age": b.age, "gender": b.gender,
+    });
+    for (k, v) in p.answers {
+        data[rules::field(&k)] = v;
+    }
+    let known = data["patient"] != "new";
+    let mut done = Progress { clinic_id: Some(b.clinic_id.clone()), ..Default::default() };
+    for screen in rules::screens(&live.blocks) {
+        if matches!(screen.kind, "clinic" | "specialty" | "review") || (known && screen.kind == "patient_new") {
+            continue;
+        }
+        walk.store(&mut done, &screen, &data).await?.map_err(|e| ApiError::invalid(&e))?;
+    }
+    let key = b.idempotency_key.clone().filter(|k| k.len() >= 8).map(|k| format!("web:{k}")).unwrap_or_else(clinicflow_domain::new_id);
+    match walk.finish(&done, "public_web", None, &key).await? {
+        Done::Asked(what) => ok(json!({"asked": what})),
+        Done::Booked(a, q) => {
+            if q.is_some() {
+                s.payments.advance(&t, &db, &a.id).await?;
+            }
+            ok(public_view(&s, &db, &a.id).await?)
+        }
+    }
+}
+
+/// A booking as its patient sees it, with the payment it waits for.
+async fn public_view(s: &AppState, db: &Db, id: &str) -> Result<Value, ApiError> {
+    let a = bk::get(db, id).await?;
+    let pay = match steps::asked(db, id).await?.and_then(|x| x.payment_request_id) {
+        Some(r) => Some(pay_online::get(db, &r).await?).filter(|r| r.status == "created"),
+        None => None,
+    };
+    let live = steps::live(db, Some(&a.clinic_id)).await?.steps;
+    Ok(json!({
         "id": a.id, "appointment_no": a.appointment_no, "starts_at": a.starts_at, "token": a.token, "doctor_name": a.doctor_name,
-        "clinic_name": a.clinic_name, "patient_name": a.patient_name, "status": a.status,
+        "clinic_name": a.clinic_name, "patient_name": a.patient_name, "status": a.status, "hold_expires_at": a.hold_expires_at,
+        "paid": a.paid_in_advance.filter(|p| *p > 0),
+        "pay": pay.map(|r| json!({"amount": r.amount, "url": r.url, "practice": s.payments.practice()})),
+        "after": steps::after(db, &live.confirmation, &a.clinic_id).await?,
     }))
+}
+
+#[derive(Deserialize)]
+struct Mine {
+    ticket: String,
+    id: String,
+}
+
+/// The booking this phone made, if it is theirs.
+async fn mine(s: &AppState, slug: &str, m: &Mine) -> Result<Db, ApiError> {
+    let (t, db) = company(s, slug).await?;
+    let phone = ticket_phone(s, &t.slug, &m.ticket)?;
+    let a = bk::get(&db, &m.id).await?;
+    let known = patients::by_phone(&db, &phone).await?.iter().any(|p| p.id == a.patient_id);
+    if known { Ok(db) } else { Err(ApiError::new(StatusCode::NOT_FOUND, "not_found", "Not found")) }
+}
+
+/// How the booking stands; asks the gateway about its payment.
+async fn public_booking(State(s): State<AppState>, Path(slug): Path<String>, Json(m): Json<Mine>) -> ApiResult<Json<Value>> {
+    let db = mine(&s, &slug, &m).await?;
+    if let Some(r) = steps::asked(&db, &m.id).await?.and_then(|x| x.payment_request_id) {
+        let r = pay_online::get(&db, &r).await?;
+        if let Err(e) = s.payments.check(&db, &r).await {
+            tracing::warn!(error = %e, "payment not checked");
+        }
+    }
+    ok(public_view(&s, &db, &m.id).await?)
+}
+
+/// The demo only: act as if the patient paid.
+async fn public_practice_pay(State(s): State<AppState>, Path(slug): Path<String>, Json(m): Json<Mine>) -> ApiResult<Json<Value>> {
+    let db = mine(&s, &slug, &m).await?;
+    if let Some(r) = steps::asked(&db, &m.id).await?.and_then(|x| x.payment_request_id) {
+        s.payments.pretend(&db, &pay_online::get(&db, &r).await?).await?;
+    }
+    ok(public_view(&s, &db, &m.id).await?)
 }
 
 #[derive(Deserialize)]

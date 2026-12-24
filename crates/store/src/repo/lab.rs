@@ -1136,6 +1136,7 @@ pub async fn collect(db: &Db, order_id: &str, user_id: Option<&str>) -> Result<V
     if pending.is_empty() {
         return Err(StoreError::Conflict("No tests are waiting for a sample".into()));
     }
+    super::pay_first::check(&mut tx, "lab_sample", order_id).await?;
     let mut made: BTreeMap<(String, Option<String>), String> = BTreeMap::new();
     for (item, kind, container) in pending {
         let key = (kind.clone(), container.clone());
@@ -1395,6 +1396,7 @@ pub async fn release(db: &Db, order_id: &str, conclusion: Option<&str>, user_id:
     if status_of(&mut tx, order_id).await? != "verified" {
         return Err(StoreError::Conflict("Verify the results before giving the report".into()));
     }
+    super::pay_first::check(&mut tx, "lab_report", order_id).await?;
     let report = new_report(&mut tx, order_id, conclusion, None, user_id).await?;
     update(&mut tx, "lab_orders", order_id, &[("status", V::T(Some("reported")))]).await?;
     let abnormal = report_abnormal(&mut tx, order_id).await?;

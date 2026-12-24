@@ -886,6 +886,7 @@ pub async fn start(db: &Db, exam_id: &str, user_id: &str) -> Result<Exam> {
     if status != "to_book" && status != "booked" {
         return Err(StoreError::Conflict("This scan has already started".into()));
     }
+    super::pay_first::check(&mut tx, "scan_start", exam_id).await?;
     update(&mut tx, "scan_exams", exam_id, &[("status", V::T(Some("in_progress"))), ("started_at", V::N(Some(now_ms()))), ("started_by", V::T(Some(user_id)))])
         .await?;
     let e = exam_in(&mut tx, exam_id).await?;
@@ -1044,6 +1045,7 @@ pub async fn sign(db: &Db, exam_id: &str, r: &ReportIn, user_id: &str) -> Result
         .fetch_optional(&mut *tx.tx)
         .await?;
     let id = draft.ok_or_else(|| StoreError::Conflict("Nothing to sign".into()))?;
+    super::pay_first::check(&mut tx, "scan_report", exam_id).await?;
     let snap = snapshot(&mut tx, exam_id, r, user_id).await?;
     let (f, i, a) = (clean(&r.findings), clean(&r.impression), clean(&r.advice));
     update(

@@ -134,6 +134,18 @@ pub async fn run(a: Options) -> std::io::Result<()> {
     let mail = clinicflow_notify::reach::Smtp::from_env().filter(|_| !a.demo).map(|m| Arc::new(m) as Arc<dyn clinicflow_notify::reach::Mail>);
     let whatsapp = WhatsApp::new(cfg, graph, tenants.clone()).with_reach(sms, mail, env("PUBLIC_URL"));
 
+    // Paying online (port step 9h): only the demo has a stand-in, so nobody can pretend to pay a real bill.
+    let gateway: Arc<dyn clinicflow_notify::pay::Gateway> = if a.demo {
+        Arc::new(clinicflow_notify::pay::FakeGateway::default())
+    } else {
+        Arc::new(clinicflow_notify::pay::Razorpay::new(&env("RAZORPAY_BASE_URL").unwrap_or_else(|| "https://api.razorpay.com/v1".into())))
+    };
+    let payments = clinicflow_notify::pay::Payments::new(gateway, tenants.clone(), env("PUBLIC_URL")).with_own_keys(
+        env("PLATFORM_RAZORPAY_KEY_ID").or_else(|| a.demo.then(|| "rzp_test_demo".into())),
+        env("PLATFORM_RAZORPAY_KEY_SECRET").or_else(|| a.demo.then(|| "demo".into())),
+    );
+    let whatsapp = whatsapp.with_payments(payments.clone());
+
     // Background worker: WhatsApp inbox and outbox for every tenant.
     let worker = whatsapp.clone();
     tokio::spawn(async move {
@@ -145,16 +157,6 @@ pub async fn run(a: Options) -> std::io::Result<()> {
         }
     });
 
-    // Paying online (port step 9h): only the demo has a stand-in, so nobody can pretend to pay a real bill.
-    let gateway: Arc<dyn clinicflow_notify::pay::Gateway> = if a.demo {
-        Arc::new(clinicflow_notify::pay::FakeGateway::default())
-    } else {
-        Arc::new(clinicflow_notify::pay::Razorpay::new(&env("RAZORPAY_BASE_URL").unwrap_or_else(|| "https://api.razorpay.com/v1".into())))
-    };
-    let payments = clinicflow_notify::pay::Payments::new(gateway, tenants.clone(), env("PUBLIC_URL")).with_own_keys(
-        env("PLATFORM_RAZORPAY_KEY_ID").or_else(|| a.demo.then(|| "rzp_test_demo".into())),
-        env("PLATFORM_RAZORPAY_KEY_SECRET").or_else(|| a.demo.then(|| "demo".into())),
-    );
     let worker = payments.clone();
     tokio::spawn(async move {
         loop {

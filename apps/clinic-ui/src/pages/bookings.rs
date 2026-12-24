@@ -6,7 +6,9 @@ use crate::api::{self, Data, q};
 use crate::app::Ctx;
 use crate::model::{Patient, Practitioner};
 use crate::util::clock;
+use clinicflow_domain::Paise;
 use clinicflow_domain::booking::{Day, add_days, weekday};
+use clinicflow_domain::booking_steps::Answer;
 use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -33,6 +35,12 @@ pub struct Booking {
     pub visit_type: String,
     pub notes: Option<String>,
     pub cancellation_reason: Option<String>,
+    #[serde(default)]
+    pub hold_expires_at: Option<i64>,
+    #[serde(default)]
+    pub paid_in_advance: Option<i64>,
+    #[serde(default)]
+    pub answers: Vec<Answer>,
 }
 
 impl Booking {
@@ -121,6 +129,8 @@ struct BookingRequest {
     preferred_date: String,
     period: String,
     source: String,
+    #[serde(default)]
+    answers: Vec<Answer>,
 }
 
 /// `09:20` → `9:20 am`.
@@ -154,6 +164,7 @@ fn bookings_n(n: usize) -> String {
 
 fn status_badge(s: &str) -> (&'static str, &'static str) {
     match s {
+        "pending_payment" => ("warn", "Waiting for payment"),
         "booked" => ("", "Booked"),
         "confirmed" => ("info", "Confirmed"),
         "checked_in" => ("ok", "Arrived"),
@@ -304,8 +315,9 @@ pub fn Bookings() -> impl IntoView {
                         }}
                     </div>
                     {move || {
-                        let opts: Vec<(String, String)> = [("", "All"), ("booked", "Booked"), ("confirmed", "Confirmed"), ("checked_in", "Arrived"), ("completed", "Done"), ("no_show", "No-show"), ("cancelled", "Cancelled")]
+                        let opts: Vec<(String, String)> = [("", "All"), ("pending_payment", "Waiting for payment"), ("booked", "Booked"), ("confirmed", "Confirmed"), ("checked_in", "Arrived"), ("completed", "Done"), ("no_show", "No-show"), ("cancelled", "Cancelled")]
                             .into_iter()
+                            .filter(|(k, _)| *k != "pending_payment" || count(k) > 0)
                             .map(|(k, t)| (k.to_owned(), format!("{t} {}", count(k))))
                             .collect();
                         view! { <Chips options=opts selected=status label="Filter by status"/> }
@@ -452,16 +464,23 @@ fn Details(id: String, is_today: Signal<bool>, can_change: Signal<bool>, on_move
                             <div class="grow"><strong>{b.patient_name.clone()}</strong><div class="muted small">{format!("{} · {}{}", b.mrn, b.phone.clone().unwrap_or_default(), b.age.map(|a| format!(" · {a} y")).unwrap_or_default())}</div></div>
                             <Badge tone=tone>{text}</Badge>
                         </div>
+                        {b.hold_expires_at.filter(|_| b.status == "pending_payment").map(|t| view! { <p class="note warn">{format!("The time is kept until {} for the payment.", clock(t))}</p> })}
                         <dl class="facts">
                             <div><dt>"When"</dt><dd>{format!("{}, {}", day_text(&b.date()), b.token.clone().map(|t| format!("token {t}")).unwrap_or_else(|| time_text(b.starts_at.get(11..16).unwrap_or(""))))}</dd></div>
                             <div><dt>"Doctor"</dt><dd>{format!("{} · {}", b.doctor_name, b.clinic_name)}</dd></div>
                             <div><dt>"Visit"</dt><dd>{if b.visit_type == "follow_up" { "Follow-up" } else { "New visit" }}</dd></div>
                             <div><dt>"Booked via"</dt><dd>{source_text(&b.source)}</dd></div>
                             <div><dt>"Booking no."</dt><dd class="mono">{b.appointment_no.clone()}</dd></div>
+                            {b.paid_in_advance.filter(|p| *p > 0).map(|p| view! { <div><dt>"Paid in advance"</dt><dd>{Paise(p).to_string()}</dd></div> })}
+                            {b.answers.iter().map(|a| view! { <div><dt>{a.question.clone()}</dt><dd>{a.answer.clone()}</dd></div> }).collect_view()}
                             {b.notes.clone().map(|n| view! { <div><dt>"Notes"</dt><dd>{n}</dd></div> })}
                             {b.cancellation_reason.clone().map(|n| view! { <div><dt>"Cancelled because"</dt><dd>{n}</dd></div> })}
                         </dl>
                         <div class="row-end">
+                            {(can_change.get() && b.status == "pending_payment").then(|| view! {
+                                <button class="btn" disabled=move || busy.get() on:click=move |_| run("confirm", json!({}))>"Confirm without payment"</button>
+                                <button class="btn danger" on:click=move |_| cancelling.set(true)>"Cancel booking"</button>
+                            })}
                             {(can_change.get() && b.status == "booked").then(|| view! { <button class="btn" disabled=move || busy.get() on:click=move |_| run("confirm", json!({}))>"Confirm"</button> })}
                             {(is_today.get() && (open_now || b.status == "no_show")).then(|| view! { <button class="btn primary" disabled=move || busy.get() on:click=move |_| run("check-in", json!({}))>"Check in"</button> })}
                             {(can_change.get() && open_now).then(|| view! {
@@ -931,7 +950,8 @@ fn RequestsTab(can_change: Signal<bool>, on_book: Callback<Start>, reload: RwSig
                     view! {
                         <div class="li" role="listitem">
                             <span class="grow"><strong>{r.patient_name.clone()}</strong>" "<span class="mono muted small">{r.mrn.clone()}</span>
-                                <div class="sub">{format!("{} · asked for {}, {} · {}", r.doctor_name, day_text(&r.preferred_date), part_text(&r.period), source_text(&r.source))}</div></span>
+                                <div class="sub">{format!("{} · asked for {}, {} · {}", r.doctor_name, day_text(&r.preferred_date), part_text(&r.period), source_text(&r.source))}</div>
+                                {r.answers.iter().map(|a| view! { <div class="sub">{format!("{} {}", a.question, a.answer)}</div> }).collect_view()}</span>
                             {can_change.get_untracked().then(|| view! {
                                 <div class="row-end">
                                     <button class="btn small primary" on:click=move |_| on_book.run(start.get_value())>"Give a time"</button>

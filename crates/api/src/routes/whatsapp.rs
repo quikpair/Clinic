@@ -29,7 +29,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 pub fn webhook_routes() -> Router<AppState> {
-    Router::new().route("/webhooks/whatsapp", get(verify).post(receive))
+    Router::new().route("/webhooks/whatsapp", get(verify).post(receive)).route("/webhooks/whatsapp/flows", post(flow))
 }
 
 async fn session(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
@@ -139,6 +139,13 @@ async fn verify(State(s): State<AppState>, Query(h): Query<Hub>) -> impl IntoRes
         Some(c) => (StatusCode::OK, c).into_response(),
         None => StatusCode::FORBIDDEN.into_response(),
     }
+}
+
+/// The booking form inside WhatsApp asks for its next screen (sealed; the status codes are Meta's).
+async fn flow(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Result<impl IntoResponse, ApiError> {
+    let sig = headers.get("x-hub-signature-256").and_then(|v| v.to_str().ok());
+    let (code, text) = s.whatsapp.flow_request(&body, sig).await?;
+    Ok((StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), [("content-type", "text/plain")], text))
 }
 
 /// Meta's webhook: signature first, then store and answer 200 at once; the worker does the rest.

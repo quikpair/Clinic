@@ -190,8 +190,15 @@ pub enum Begun {
     New(Ask),
 }
 
+/// Less than everything due, and the link's own end: for money asked with a booking.
+#[derive(Debug, Clone, Copy)]
+pub struct Part {
+    pub amount: i64,
+    pub until: i64,
+}
+
 /// Write the request down before the gateway is asked. `user_id`: None when the patient pays in the portal.
-pub async fn begin(db: &Db, bills: &[String], kind: &str, user_id: Option<&str>) -> Result<Begun> {
+pub async fn begin(db: &Db, bills: &[String], kind: &str, user_id: Option<&str>, part: Option<Part>) -> Result<Begun> {
     if bills.is_empty() || bills.len() > 50 {
         return Err(StoreError::Invalid("Choose the bills to pay".into()));
     }
@@ -207,7 +214,8 @@ pub async fn begin(db: &Db, bills: &[String], kind: &str, user_id: Option<&str>)
     if open.iter().any(|o| o.patient_id != first.patient_id) {
         return Err(StoreError::Invalid("These bills are of different patients".into()));
     }
-    let amount: i64 = open.iter().map(|o| o.balance).sum();
+    let due: i64 = open.iter().map(|o| o.balance).sum();
+    let amount = part.map_or(due, |p| p.amount.min(due));
     if amount < 100 {
         return Err(StoreError::Invalid("Less than ₹1 cannot be paid online".into()));
     }
@@ -238,7 +246,7 @@ pub async fn begin(db: &Db, bills: &[String], kind: &str, user_id: Option<&str>)
         clinic: first.clinic.clone().unwrap_or_else(|| "Clinic".into()),
         patient: first.patient.clone(),
         phone: first.phone.clone(),
-        expires_at: now + ends,
+        expires_at: part.map_or(now + ends, |p| p.until),
     };
     let q = db.sql(
         "INSERT INTO payment_requests (id, kind, invoice_ids, first_invoice_id, amount, fee, status, created_by_user_id, created_at, expires_at, excess) \
@@ -322,7 +330,7 @@ pub async fn settle(db: &Db, id: &str, gateway_payment_id: &str, amount: i64) ->
     let open: Vec<Open> = q.fetch_all(&mut *tx.tx).await?;
     let due: i64 = open.iter().map(|o| o.balance).sum();
     // The fee is a small bill of its own, made only when it was really paid on top of what was due.
-    let fee = if due > 0 && r.fee > 0 && amount >= due + r.fee { r.fee } else { 0 };
+    let fee = if due > 0 && r.fee > 0 && amount >= due.min(r.amount - r.fee) + r.fee { r.fee } else { 0 };
     let take = amount.min(due + fee);
     let excess = amount - take;
     let mut receipt = None;
@@ -334,10 +342,13 @@ pub async fn settle(db: &Db, id: &str, gateway_payment_id: &str, amount: i64) ->
             reference: Some(gateway_payment_id.to_owned()),
         };
         let mut bills: Vec<String> = open.iter().map(|o| o.id.clone()).collect();
+        let mut own = None;
         if fee > 0 {
-            bills.insert(0, fee_bill(&mut tx, &first.clinic_id, first.patient_id.as_deref(), fee).await?);
+            own = Some(fee_bill(&mut tx, &first.clinic_id, first.patient_id.as_deref(), fee).await?);
+            bills.extend(own.clone());
         }
-        let paid = billing::pay(&mut tx, &first.clinic_id, first.patient_id.as_deref(), &bills, false, &p, "", &first.source_module).await?;
+        let paid =
+            billing::pay_first(&mut tx, own.as_deref(), &first.clinic_id, first.patient_id.as_deref(), &bills, false, &p, "", &first.source_module).await?;
         if let Some(patient) = &first.patient_id {
             billing::queue_receipt(&mut tx, patient, &paid.receipt_no, take).await?;
         }
@@ -345,11 +356,17 @@ pub async fn settle(db: &Db, id: &str, gateway_payment_id: &str, amount: i64) ->
     }
     let q = tx.sql("UPDATE payment_requests SET receipt_no = ?, excess = ? WHERE id = ?");
     sqlx::query(&q).bind(&receipt).bind(excess).bind(id).execute(&mut *tx.tx).await?;
+    let late = super::booking_steps::paid(&mut tx, id).await?;
     let clinic: Option<String> =
         sqlx::query_scalar(&tx.sql("SELECT clinic_id FROM invoices WHERE id = ?")).bind(&r.first_invoice_id).fetch_optional(&mut *tx.tx).await?;
     if let Some(clinic) = clinic {
-        let title = if excess > 0 { "Paid online twice: give money back" } else { "Paid online" };
+        let title = match (&late, excess) {
+            (Some(_), _) => "Paid too late: give money back",
+            (None, 0) => "Paid online",
+            _ => "Paid online twice: give money back",
+        };
         let body = match (&receipt, excess) {
+            _ if late.is_some() => format!("{} Refund {} in Razorpay: {gateway_payment_id}", late.unwrap_or_default(), Paise(amount)),
             (Some(n), 0) => format!("{}, receipt {n}", Paise(take)),
             (_, x) => format!("{} came for a bill already settled. Refund it in Razorpay: {gateway_payment_id}", Paise(x)),
         };

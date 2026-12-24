@@ -3,6 +3,7 @@
 //! PC that no webhook can reach, or a lost webhook, still gets its money written down.
 
 use async_trait::async_trait;
+use clinicflow_store::repo::booking_steps as steps;
 use clinicflow_store::repo::pay_online::{self as po, Ask, Begun, Request};
 use clinicflow_store::{Db, Result, StoreError, Tenant, Tenants, plans};
 use serde_json::{Map, Value, json};
@@ -268,8 +269,59 @@ impl Payments {
 
     /// Ask for the money due on these bills. `user_id`: None in the patient portal.
     pub async fn request(&self, t: &Tenant, db: &Db, bills: &[String], kind: &str, user_id: Option<&str>) -> Result<Request> {
+        self.request_part(t, db, bills, kind, user_id, None).await
+    }
+
+    /// The money asked with a booking just made. None: nothing to pay, or a payment the patient may leave could not be
+    /// started. When it had to be paid, the time is given back and the error says so.
+    pub async fn advance(&self, t: &Tenant, db: &Db, appointment_id: &str) -> Result<Option<Request>> {
+        const MINUTE: i64 = 60_000;
+        let Some(a) = steps::asked(db, appointment_id).await? else { return Ok(None) };
+        if let Some(r) = &a.payment_request_id {
+            return po::get(db, r).await.map(Some);
+        }
+        let Some(bill) = a.invoice_id.clone() else { return Ok(None) };
+        let now = clinicflow_store::now_ms();
+        // Razorpay refuses links that end in less than 15 minutes.
+        let until = a.hold_expires_at.unwrap_or(now + 24 * 60 * MINUTE).max(now + 16 * MINUTE);
+        match self.request_part(t, db, &[bill], "link", None, Some(po::Part { amount: a.amount, until })).await {
+            Ok(r) => {
+                steps::keep_request(db, appointment_id, &r.id).await?;
+                Ok(Some(r))
+            }
+            Err(e) => {
+                tracing::warn!(tenant = %t.slug, error = %e, "advance payment not started");
+                if a.status != "pending_payment" {
+                    return Ok(None);
+                }
+                steps::release(db, appointment_id, "Online payment could not be started").await?;
+                Err(StoreError::Remote("Online payment is not working right now, so the time was not booked. Please try again or call the clinic.".into()))
+            }
+        }
+    }
+
+    /// Give back the times whose payment did not come. The link is closed first, so nobody pays for a time that is gone.
+    pub async fn release_unpaid(&self, db: &Db) -> Result<usize> {
+        let mut n = 0;
+        for a in steps::holds_over(db).await? {
+            if let Some(r) = &a.payment_request_id {
+                let r = po::get(db, r).await?;
+                if let Err(e) = self.cancel(db, &r).await {
+                    tracing::warn!(error = %e, "payment link not closed");
+                    // The gateway cannot be reached: wait, but not for ever.
+                    if a.hold_expires_at.unwrap_or(0) + 30 * 60_000 > clinicflow_store::now_ms() {
+                        continue;
+                    }
+                }
+            }
+            n += usize::from(steps::release(db, &a.appointment_id, "Not paid in time").await?);
+        }
+        Ok(n)
+    }
+
+    async fn request_part(&self, t: &Tenant, db: &Db, bills: &[String], kind: &str, user_id: Option<&str>, part: Option<po::Part>) -> Result<Request> {
         let k = self.keys(db).await?;
-        let ask = match po::begin(db, bills, kind, user_id).await? {
+        let ask = match po::begin(db, bills, kind, user_id, part).await? {
             Begun::Again(r) => return Ok(r),
             Begun::New(a) => a,
         };
@@ -450,6 +502,7 @@ impl Payments {
 
     async fn sweep_one(&self, t: &Tenant) -> Result<()> {
         let db = self.tenants.db(t).await?;
+        self.release_unpaid(&db).await?;
         for r in po::open_requests(&db).await? {
             if let Err(e) = self.check(&db, &r).await {
                 tracing::warn!(tenant = %t.slug, error = %e, "payment request not checked");

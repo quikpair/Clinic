@@ -57,6 +57,11 @@ pub trait Graph: Send + Sync {
     async fn edit_template(&self, token: &str, template_id: &str, change: &Value) -> GResult<()>;
     /// A file for Meta's reviewers, shown with a new template; returns its handle.
     async fn sample_file(&self, token: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String>;
+    /// The public key that forms on this number encrypt with.
+    async fn upload_flow_key(&self, token: &str, phone_number_id: &str, pem: &str) -> GResult<()>;
+    /// Make and publish a form; returns its id and what Meta found wrong with it.
+    async fn create_flow(&self, token: &str, waba_id: &str, name: &str, flow: &Value, endpoint: &str) -> GResult<(String, Vec<String>)>;
+    async fn deprecate_flow(&self, token: &str, flow_id: &str) -> GResult<()>;
 }
 
 /// The real Meta Cloud API, pinned to a Graph version.
@@ -215,6 +220,22 @@ impl Graph for MetaGraph {
         let req = self.http.post(format!("{}{session}", self.base)).header("Authorization", format!("OAuth {token}")).header("file_offset", "0").body(bytes);
         self.call(req).await?["h"].as_str().map(str::to_owned).ok_or_else(refused)
     }
+
+    async fn upload_flow_key(&self, token: &str, pn: &str, pem: &str) -> GResult<()> {
+        let url = format!("{}{pn}/whatsapp_business_encryption", self.base);
+        self.call(self.http.post(url).bearer_auth(token).form(&[("business_public_key", pem)])).await.map(|_| ())
+    }
+
+    async fn create_flow(&self, token: &str, waba_id: &str, name: &str, flow: &Value, endpoint: &str) -> GResult<(String, Vec<String>)> {
+        let body = json!({"name": name, "categories": ["APPOINTMENT_BOOKING"], "flow_json": flow.to_string(), "publish": true, "endpoint_uri": endpoint});
+        let v = self.call(self.post(token, &format!("{waba_id}/flows"), &body)).await?;
+        let wrong = v["validation_errors"].as_array().into_iter().flatten().map(|e| e["message"].as_str().unwrap_or("Not accepted").to_owned()).collect();
+        Ok((v["id"].as_str().unwrap_or_default().to_owned(), wrong))
+    }
+
+    async fn deprecate_flow(&self, token: &str, flow_id: &str) -> GResult<()> {
+        self.call(self.post(token, &format!("{flow_id}/deprecate"), &json!({}))).await.map(|_| ())
+    }
 }
 
 /// A Meta stand-in that records every call. The account holds one number on the WhatsApp Business app.
@@ -229,6 +250,10 @@ pub struct FakeGraph {
     pub refuse_template: Option<String>,
     /// The account's templates.
     pub templates: Mutex<Vec<Value>>,
+    /// Every message sent: who to and its body.
+    pub sent: Mutex<Vec<(String, Value)>>,
+    /// Say this is wrong with every new form.
+    pub refuse_flow: Option<String>,
 }
 
 impl FakeGraph {
@@ -289,6 +314,13 @@ impl Graph for FakeGraph {
         if self.refuse_send {
             return Err(GraphError { status: 400, code: Some(131026), message: "This number is not on WhatsApp".into(), permanent: true });
         }
+        if let Ok(mut s) = self.sent.lock() {
+            // The demo runs for days: keep only what a look back needs.
+            if s.len() >= 200 {
+                s.remove(0);
+            }
+            s.push((to.to_owned(), message.clone()));
+        }
         Ok(format!("wamid.fake.{}", clinicflow_domain::new_id()))
     }
     async fn mark_read(&self, _t: &str, _pn: &str, wamid: &str) -> GResult<()> {
@@ -330,5 +362,17 @@ impl Graph for FakeGraph {
     async fn sample_file(&self, _t: &str, name: &str, _mime: &str, bytes: Vec<u8>) -> GResult<String> {
         self.rec(format!("sample_file {name} pdf={}", bytes.starts_with(b"%PDF-")));
         Ok("handle-1".into())
+    }
+    async fn upload_flow_key(&self, _t: &str, pn: &str, pem: &str) -> GResult<()> {
+        self.rec(format!("upload_flow_key {pn} {}", pem.starts_with("-----BEGIN PUBLIC KEY-----")));
+        Ok(())
+    }
+    async fn create_flow(&self, _t: &str, waba: &str, name: &str, flow: &Value, endpoint: &str) -> GResult<(String, Vec<String>)> {
+        self.rec(format!("create_flow {waba} {name} screens={} {endpoint}", flow["screens"].as_array().map_or(0, Vec::len)));
+        Ok((format!("flow-{}", name.rsplit(' ').next().unwrap_or("1")), self.refuse_flow.clone().into_iter().collect()))
+    }
+    async fn deprecate_flow(&self, _t: &str, id: &str) -> GResult<()> {
+        self.rec(format!("deprecate_flow {id}"));
+        Ok(())
     }
 }

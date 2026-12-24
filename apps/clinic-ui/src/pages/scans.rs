@@ -367,7 +367,12 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
         });
     });
     let printing = RwSignal::new(None::<Paper>);
+    // The step last tried, to try it again when someone lets the patient go ahead unpaid.
+    let tried = StoredValue::new(None::<(String, Value)>);
+    let stage = RwSignal::new("");
     let act = move |path: String, body: Value| {
+        stage.set(if path.ends_with("/sign") { "scan_report" } else { "scan_start" });
+        tried.set_value(Some((path.clone(), body.clone())));
         busy.set(true);
         error.set(None);
         spawn_local(async move {
@@ -398,6 +403,8 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
     view! {
         <section class="panel lab-order" aria-label="Scan">
             <ErrorNote error=error/>
+            <super::pay_first::GoAhead shown=super::pay_first::refused(error) stage=stage.into() id=id.get_value()
+                done=Callback::new(move |()| if let Some((path, body)) = tried.get_value() { act(path, body) })/>
             <Printing what=printing/>
             {move || exam.get().map(|e| {
                 let report_id = e.reports.first().map(|r| r.id.clone());

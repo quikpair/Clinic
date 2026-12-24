@@ -30,6 +30,9 @@ pub fn Today() -> impl IntoView {
     let rows = RwSignal::new(Vec::<EncounterRow>::new());
     let error = RwSignal::new(None::<String>);
     let checking_in = RwSignal::new(false);
+    // A visit waiting to pay, opened to let the patient in without (id, name).
+    let go_ahead = super::pay_first::may_go_ahead();
+    let letting = RwSignal::new(None::<(String, String)>);
 
     let load = move || {
         spawn_local(async move {
@@ -98,6 +101,12 @@ pub fn Today() -> impl IntoView {
             <Show when=move || checking_in.get()>
                 <CheckIn doctors=doctors on_done=move || { checking_in.set(false); load(); }/>
             </Show>
+            {move || letting.get().map(|(id, name)| view! {
+                <div class="panel">
+                    <div class="section spread"><h3>{format!("{name} has not paid yet")}</h3><button class="btn small" on:click=move |_| letting.set(None)>"Close"</button></div>
+                    <super::pay_first::GoAhead shown=Signal::derive(|| true) stage=Signal::derive(|| "visit") id=id done=Callback::new(move |()| { letting.set(None); load(); })/>
+                </div>
+            })}
             <div class="panel">
                 <div class="qhead" aria-hidden="true"><span>"Token"</span><span>"Patient"</span><span>"Doctor"</span><span>"In at"</span><span>"Status"</span></div>
                 <div role="list">
@@ -123,7 +132,12 @@ pub fn Today() -> impl IntoView {
                                         </div>
                                         <span class="doc clip">{v.practitioner_name.clone().unwrap_or_default()}</span>
                                         <span class="time mono">{clock(v.created_at)}</span>
-                                        <Badge tone=tone>{text}</Badge>
+                                        {if v.status == "planned" && go_ahead {
+                                            let who = (v.id.clone(), v.patient_name.clone());
+                                            view! { <button class="btn small ghost let-in" title="Let this patient in before paying" on:click=move |_| letting.set(Some(who.clone()))><Badge tone=tone>{text}</Badge></button> }.into_any()
+                                        } else {
+                                            view! { <Badge tone=tone>{text}</Badge> }.into_any()
+                                        }}
                                     </div>
                                 }
                             })

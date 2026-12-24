@@ -342,6 +342,38 @@ fn BillsPart() -> impl IntoView {
     }
 }
 
+/// The rest of a bill, or a part of it, paid at the desk.
+#[component]
+fn TakePayment(bill: String, due: i64, paid: Callback<()>) -> impl IntoView {
+    let bill = StoredValue::new(bill);
+    let form = RwSignal::new(json!({"amount": rs(due).replace('₹', ""), "method": "cash", "reference": ""}));
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let cash = Memo::new(move |_| form.with(|f| f["method"] == "cash"));
+    let go = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let mut body = form.get_untracked();
+        let Some(paise) = parse_rupees(body["amount"].as_str().unwrap_or_default()) else {
+            error.set(Some("Give the amount".into()));
+            return;
+        };
+        body["amount"] = json!(paise);
+        save(format!("/billing/bills/{}/pay", bill.get_value()), body, busy, error, move |_| paid.run(()));
+    };
+    view! {
+        <form class="section" on:submit=go>
+            <h3>"Take payment"</h3>
+            <div class="fields">
+                {super::settings::text("Amount", form, "amount")}
+                {super::settings::select("Paid by", form, "method", super::settings::opts(&[("cash", "Cash"), ("upi", "UPI"), ("card", "Card"), ("bank", "Bank transfer")]))}
+                <Show when=move || !cash.get()>{super::settings::text("Reference no.", form, "reference")}</Show>
+            </div>
+            <ErrorNote error=error/>
+            <div class="row-end"><button class="btn primary" disabled=move || busy.get()>"Take payment"</button></div>
+        </form>
+    }
+}
+
 #[component]
 fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl IntoView {
     let id = StoredValue::new(id);
@@ -449,6 +481,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                             </ul>
                         })}
                     </div>
+                    {(r.balance > 0 && r.account_name.is_none()).then(|| view! { <TakePayment bill=r.id.clone() due=r.balance paid=Callback::new(move |_| { load(); reload.run(()); })/> })}
                     {(r.balance > 0 && r.account_name.is_none()).then(|| view! { <super::pay_online::PayOnline bill=r.id.clone() paid=Callback::new(move |_| { load(); reload.run(()); })/> })}
                     {(!b.approvals.is_empty()).then(|| view! {
                         <div class="section">

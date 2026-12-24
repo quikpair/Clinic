@@ -357,10 +357,35 @@ pub struct PaymentIn {
     pub reference: Option<String>,
 }
 
-pub(crate) struct Paid {
+pub struct Paid {
     pub receipt_no: String,
     pub amount: i64,
     pub change: Option<i64>,
+}
+
+/// A visit waiting to pay is paid: the patient joins the doctor's line.
+async fn let_in(tx: &mut Tx, encounter_id: &str, invoice_no: &str, user_id: &str) -> Result<()> {
+    let q = tx.sql("SELECT status, clinic_id FROM encounters WHERE id = ?");
+    let visit: Option<(String, String)> = sqlx::query_as(&q).bind(encounter_id).fetch_optional(&mut *tx.tx).await?;
+    let Some((status, clinic)) = visit else { return Ok(()) };
+    if status != EncounterStatus::Planned.as_str() {
+        return Ok(());
+    }
+    encounters::set_status(tx, encounter_id, EncounterStatus::Arrived, Some(user_id).filter(|u| !u.is_empty())).await?;
+    notifications::notify(
+        tx,
+        New {
+            to: To::Role(Role::Doctor),
+            clinic_id: Some(&clinic),
+            kind: "queue.checked_in",
+            title: "Patient checked in".into(),
+            body: format!("Paid and waiting. Bill {invoice_no}"),
+            action_url: Some("/queue".into()),
+            urgent: false,
+        },
+    )
+    .await?;
+    Ok(())
 }
 
 /// Take one payment for `invoice_ids` (and, when asked, the patient's earlier dues), oldest first. An empty `user_id`:
@@ -368,6 +393,22 @@ pub(crate) struct Paid {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn pay(
     tx: &mut Tx,
+    clinic_id: &str,
+    patient_id: Option<&str>,
+    invoice_ids: &[String],
+    collect_dues: bool,
+    p: &PaymentIn,
+    user_id: &str,
+    source_module: &str,
+) -> Result<Paid> {
+    pay_first(tx, None, clinic_id, patient_id, invoice_ids, collect_dues, p, user_id, source_module).await
+}
+
+/// The same; `first` is settled before the others whatever its date (the fee of an online payment).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn pay_first(
+    tx: &mut Tx,
+    first: Option<&str>,
     clinic_id: &str,
     patient_id: Option<&str>,
     invoice_ids: &[String],
@@ -415,6 +456,10 @@ pub(crate) async fn pay(
     if amount <= Paise::ZERO {
         return Err(StoreError::Invalid("Nothing to collect".into()));
     }
+    // No date sorts before the empty one.
+    if let Some(d) = dues.iter_mut().find(|d| Some(d.invoice_id.as_str()) == first) {
+        d.visit_date.clear();
+    }
     let allocations = billing::allocate(amount, &dues).map_err(|e| StoreError::Invalid(e.to_string()))?;
     let change = match (p.method, p.tendered) {
         (Method::Cash, Some(t)) => Some(billing::change(Paise(t), amount).ok_or_else(|| StoreError::Invalid("Cash given is less than the amount".into()))?.0),
@@ -430,9 +475,10 @@ pub(crate) async fn pay(
     let pay_id = clinicflow_domain::new_id();
     // Cash goes into the collector's open drawer.
     let drawer = if p.method == Method::Cash { super::cash::drawer_for(tx, user_id, clinic_id).await? } else { None };
+    let account = super::accounts::account_for(tx, p.method.as_str()).await?;
     let q = tx.sql(
-        "INSERT INTO payments (id, receipt_no, clinic_id, patient_id, method_code, amount, amount_refunded, charge_amount, tendered, reference, status, source_module, collected_by_user_id, cash_shift_id, paid_at, version, updated_at, updated_by_device) \
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'completed', ?, ?, ?, ?, 1, ?, ?)",
+        "INSERT INTO payments (id, receipt_no, clinic_id, patient_id, method_code, amount, amount_refunded, charge_amount, tendered, reference, status, source_module, collected_by_user_id, cash_shift_id, payment_account_id, paid_at, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, 1, ?, ?)",
     );
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&q)
@@ -448,6 +494,7 @@ pub(crate) async fn pay(
         .bind(source_module)
         .bind((!user_id.is_empty()).then_some(user_id))
         .bind(&drawer)
+        .bind(&account)
         .bind(now_ms())
         .bind(hlc)
         .bind(dev)
@@ -471,6 +518,11 @@ pub(crate) async fn pay(
         let status: String = sqlx::query_scalar(&tx.sql("SELECT status FROM invoices WHERE id = ?")).bind(&a.invoice_id).fetch_one(&mut *tx.tx).await?;
         if status == "paid" {
             super::payouts::earn(tx, &a.invoice_id).await?;
+            let q = tx.sql("SELECT encounter_id, invoice_no FROM invoices WHERE id = ? AND source_module IN ('reception', 'booking')");
+            let visit: Option<(Option<String>, String)> = sqlx::query_as(&q).bind(&a.invoice_id).fetch_optional(&mut *tx.tx).await?;
+            if let Some((Some(e), no)) = visit {
+                let_in(tx, &e, &no, user_id).await?;
+            }
         }
     }
     Ok(Paid { receipt_no, amount: amount.0, change })
@@ -659,25 +711,11 @@ pub(crate) async fn bill_for(
         out.change = paid.change;
         queue_receipt(tx, &b.patient_id, &paid.receipt_no, paid.amount).await?;
     }
-    // A booked visit that had to pay first is checked in once its invoice is settled (or sent to an account).
-    if let Some(e) = &b.encounter_id {
-        let status: Option<String> = sqlx::query_scalar(&tx.sql("SELECT status FROM encounters WHERE id = ?")).bind(e).fetch_optional(&mut *tx.tx).await?;
-        if status.as_deref() == Some(EncounterStatus::Planned.as_str()) && (out.balance == 0 || out.billed_to.is_some()) {
-            encounters::set_status(tx, e, EncounterStatus::Arrived, Some(user_id)).await?;
-            notifications::notify(
-                tx,
-                New {
-                    to: To::Role(Role::Doctor),
-                    clinic_id: Some(&clinic),
-                    kind: "queue.checked_in",
-                    title: "Patient checked in".into(),
-                    body: format!("Paid and waiting. Bill {}", out.invoice_no),
-                    action_url: Some("/queue".into()),
-                    urgent: false,
-                },
-            )
-            .await?;
-        }
+    // A visit that had to pay first is checked in once its bill is settled (or sent to an account).
+    if let Some(e) = &b.encounter_id
+        && (out.balance == 0 || out.billed_to.is_some())
+    {
+        let_in(tx, e, &out.invoice_no, user_id).await?;
     }
     Ok(out)
 }

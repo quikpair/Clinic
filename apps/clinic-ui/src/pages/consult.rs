@@ -140,6 +140,8 @@ struct Consultation {
     current_medicines: Vec<Rx>,
     past: Vec<Past>,
     #[serde(default)]
+    answers: Vec<clinicflow_domain::booking_steps::Answer>,
+    #[serde(default)]
     follow_up: Option<FollowUp>,
     #[serde(default)]
     lab: Vec<LabSeen>,
@@ -476,6 +478,12 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
                     }.into_any()
                 }}
             </section>
+            {(!c.answers.is_empty()).then(|| view! {
+                <section>
+                    <h3>"Told while booking"</h3>
+                    {c.answers.iter().map(|a| view! { <p><span class="muted small">{a.question.clone()}</span><br/>{a.answer.clone()}</p> }).collect_view()}
+                </section>
+            })}
             <section>
                 <div class="spread"><h3>"Allergies"</h3><button class="btn small ghost" on:click=move |_| adding.update(|a| *a = !*a)>"Add"</button></div>
                 {if c.allergies.is_empty() {

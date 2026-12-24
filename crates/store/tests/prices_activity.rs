@@ -108,7 +108,7 @@ async fn prices_fees_activity() {
     let receipt = bill(Some(card)).await.receipt_no.unwrap();
     let kept: i64 = sqlx::query_scalar(&db.sql("SELECT charge_amount FROM payments WHERE receipt_no = ?")).bind(&receipt).fetch_one(db.pool()).await.unwrap();
     assert_eq!(kept, 360);
-    let begin = async |kind: &str| match po::begin(&db, std::slice::from_ref(&first.invoice_id), kind, Some(&user)).await.unwrap() {
+    let begin = async |kind: &str| match po::begin(&db, std::slice::from_ref(&first.invoice_id), kind, Some(&user), None).await.unwrap() {
         po::Begun::New(a) => a,
         po::Begun::Again(_) => panic!("asked before"),
     };
@@ -134,10 +134,19 @@ async fn prices_fees_activity() {
         .await
         .unwrap();
     assert_eq!((after - before, open_now), (1, 0));
+    // A part of a bill by link: the fee is settled first, the rest goes on the bill.
+    let third = bill(None).await;
+    let part = po::Part { amount: 10_000, until: now_ms() + 900_000 };
+    let po::Begun::New(ask) = po::begin(&db, std::slice::from_ref(&third.invoice_id), "link", None, Some(part)).await.unwrap() else { panic!() };
+    po::made(&db, &ask.request_id, "ext3", None, None).await.unwrap();
+    assert!(po::settle(&db, &ask.request_id, "pay3", ask.amount).await.unwrap());
+    let q = db.sql("SELECT amount_paid FROM invoices WHERE id = ?");
+    let on_bill: i64 = sqlx::query_scalar(&q).bind(&third.invoice_id).fetch_one(db.pool()).await.unwrap();
+    assert_eq!((on_bill, ask.amount > 10_000), (10_000, true));
     // The bill was settled at the counter meanwhile: all of it goes back, and no fee bill is made.
     let cash = billing::PaymentIn { method: clinicflow_domain::billing::Method::Upi, amount: None, tendered: None, reference: Some("utr".into()) };
     let second = bill(None).await;
-    let late = match po::begin(&db, std::slice::from_ref(&second.invoice_id), "link", None).await.unwrap() {
+    let late = match po::begin(&db, std::slice::from_ref(&second.invoice_id), "link", None, None).await.unwrap() {
         po::Begun::New(a) => a,
         po::Begun::Again(_) => panic!(),
     };

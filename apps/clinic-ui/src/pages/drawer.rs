@@ -5,6 +5,7 @@ use super::bills::{role, today};
 use super::bookings::day_text;
 use super::settings::save;
 use super::stock::get;
+use crate::app::Ctx;
 use crate::util::clock;
 use clinicflow_ui_kit::{Badge, Empty, ErrorNote, parse_rupees, rs};
 use leptos::prelude::*;
@@ -68,17 +69,22 @@ const CATEGORIES: [&str; 6] = ["Tea and snacks", "Courier", "Stationery", "Clean
 #[component]
 pub fn DrawerPage() -> impl IntoView {
     let all = role(&["accountant"]);
+    let billing = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("billing")));
     let tab = RwSignal::new("mine");
     view! {
         <div class="page">
             {all.then(|| view! {
-                <div class="chips" role="radiogroup" aria-label="Show">
-                    {[("mine", "My drawer"), ("all", "All drawers")].into_iter().map(|(k, label)| view! {
+                <div class="chips no-print" role="radiogroup" aria-label="Show">
+                    {[("mine", "My drawer"), ("all", "All drawers"), ("accounts", "Accounts")].into_iter().filter(|(k, _)| *k != "accounts" || billing).map(|(k, label)| view! {
                         <button class="chip" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
                     }).collect_view()}
                 </div>
             })}
-            {move || if tab.get() == "all" { view! { <AllDrawers/> }.into_any() } else { view! { <MyDrawer/> }.into_any() }}
+            {move || match tab.get() {
+                "all" => view! { <AllDrawers/> }.into_any(),
+                "accounts" => view! { <super::accounts::Accounts/> }.into_any(),
+                _ => view! { <MyDrawer/> }.into_any(),
+            }}
         </div>
     }
 }

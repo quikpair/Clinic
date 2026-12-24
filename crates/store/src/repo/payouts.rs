@@ -311,12 +311,14 @@ pub async fn pay(tx: &mut Tx, clinic_id: &str, p: &PayIn, user_id: &str) -> Resu
     }
     let payout_no = tx.issue_number(numbering::PAYOUT, clinic_id).await?;
     let id = new_id();
+    let account = super::accounts::account_for(tx, p.method.as_str()).await?;
     insert(
         tx,
         "payouts",
         &id,
         &[
             ("payout_no", V::T(Some(&payout_no))),
+            ("payment_account_id", V::T(Some(&account))),
             ("clinic_id", V::T(Some(clinic_id))),
             ("practitioner_id", V::T(Some(&p.practitioner_id))),
             ("upto", V::T(Some(&p.upto))),

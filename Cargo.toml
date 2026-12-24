@@ -56,6 +56,10 @@ incremental = false
 [profile.dev.package."*"]
 debug = 0
 
+# Making an RSA key takes minutes without this.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

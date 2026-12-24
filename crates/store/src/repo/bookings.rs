@@ -5,9 +5,11 @@
 //! `appointment_waitlist`, `booking_requests`, `appointment_cancellation_batches`, `public_booking_otps`).
 //! An appointment is a planned time; check-in turns it into a visit and a queue token (Today).
 
+use super::lab::V;
 use super::notifications::{self, New, To};
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::booking::{self, Block, Day};
+use clinicflow_domain::booking_steps::Answer;
 use clinicflow_domain::numbering;
 use clinicflow_domain::roles::Role;
 use serde::{Deserialize, Serialize};
@@ -170,16 +172,33 @@ pub struct Appointment {
     pub cancellation_reason: Option<String>,
     pub encounter_id: Option<String>,
     pub created_at: i64,
+    /// While it waits for its payment: the time is kept until then (Unix ms).
+    pub hold_expires_at: Option<i64>,
+    /// The bill made with the booking, and what was paid on it.
+    #[serde(skip)]
+    pub invoice_id: Option<String>,
+    pub paid_in_advance: Option<i64>,
+    #[serde(skip)]
+    pub intake_answers: Option<String>,
+    /// What the patient answered while booking.
+    #[sqlx(skip)]
+    pub answers: Vec<Answer>,
 }
 
 const ROW: &str = "SELECT a.id, a.appointment_no, a.clinic_id, c.name AS clinic_name, a.practitioner_id, d.name AS doctor_name, a.patient_id, \
     p.full_name AS patient_name, p.mrn, p.phone_e164 AS phone, p.gender, p.birth_date, a.starts_at, a.ends_at, a.token_number, a.token_marker, a.status, a.source, \
-    a.visit_type, a.notes, a.cancellation_reason, a.encounter_id, a.created_at \
+    a.visit_type, a.notes, a.cancellation_reason, a.encounter_id, a.created_at, a.hold_expires_at, a.invoice_id, a.intake_answers, \
+    (SELECT i.amount_paid - i.amount_refunded FROM invoices i WHERE i.id = a.invoice_id) AS paid_in_advance \
     FROM appointments a JOIN patients p ON p.id = a.patient_id JOIN practitioners d ON d.id = a.practitioner_id JOIN clinics c ON c.id = a.clinic_id";
+
+pub(crate) fn answers_of(json: Option<&str>) -> Vec<Answer> {
+    json.and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default()
+}
 
 fn finish(mut a: Appointment) -> Appointment {
     a.age = a.birth_date.as_deref().and_then(|b| super::patients::age_on(b, &today()));
     a.patient_name = super::patients::shown_name(&a.patient_name);
+    a.answers = answers_of(a.intake_answers.as_deref());
     a.token = a.token_number.map(|n| format!("{}{n}", a.token_marker.as_deref().unwrap_or("")));
     a
 }
@@ -189,7 +208,7 @@ pub async fn get(db: &Db, id: &str) -> Result<Appointment> {
     r.map(finish).ok_or_else(|| StoreError::NotFound)
 }
 
-async fn get_tx(tx: &mut Tx, id: &str) -> Result<Appointment> {
+pub(crate) async fn get_tx(tx: &mut Tx, id: &str) -> Result<Appointment> {
     let q = tx.sql(&format!("{ROW} WHERE a.id = ?"));
     Ok(finish(sqlx::query_as(&q).bind(id).fetch_one(&mut *tx.tx).await?))
 }
@@ -299,6 +318,11 @@ pub struct BookInput {
     /// Booking a patient from the waitlist.
     #[serde(default)]
     pub waitlist_id: Option<String>,
+    /// Wait for a payment this many minutes before it counts as booked.
+    #[serde(skip)]
+    pub hold_minutes: Option<i64>,
+    #[serde(skip)]
+    pub answers: Vec<Answer>,
 }
 
 async fn history(tx: &mut Tx, id: &str, from: Option<&str>, to: &str, user: Option<&str>, reason: Option<&str>) -> Result<()> {
@@ -323,7 +347,15 @@ async fn history(tx: &mut Tx, id: &str, from: Option<&str>, to: &str, user: Opti
 }
 
 /// Check the time is free and the doctor books here, then book inside `tx`. `source`: reception, public_web…
-async fn book_in(db: &Db, tx: &mut Tx, b: &BookInput, source: &str, user: Option<&str>, rescheduled_from: Option<&str>, online_only: bool) -> Result<String> {
+pub(crate) async fn book_in(
+    db: &Db,
+    tx: &mut Tx,
+    b: &BookInput,
+    source: &str,
+    user: Option<&str>,
+    rescheduled_from: Option<&str>,
+    online_only: bool,
+) -> Result<String> {
     if let Some(k) = clean(&b.idempotency_key) {
         let q = tx.sql("SELECT id FROM appointments WHERE idempotency_key = ? AND deleted_at IS NULL");
         let found: Option<String> = sqlx::query_scalar(&q).bind(&k).fetch_optional(&mut *tx.tx).await?;
@@ -392,15 +424,16 @@ async fn book_in(db: &Db, tx: &mut Tx, b: &BookInput, source: &str, user: Option
         Some("follow_up") => "follow_up",
         _ => "new",
     };
+    let status = if b.hold_minutes.is_some() { "pending_payment" } else { "booked" };
     let id = clinicflow_domain::new_id();
     let no = tx.issue_number(numbering::APPOINTMENT, &b.clinic_id).await?;
     let now = now_ms();
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&tx.sql(
         "INSERT INTO appointments (id, appointment_no, clinic_id, department_id, practitioner_id, patient_id, starts_at, ends_at, token_number, token_marker, \
-         token_session_starts_at, token_session_ends_at, status, source, visit_type, booked_by_user_id, idempotency_key, notes, rescheduled_from_id, \
-         counted_in_usage_period, created_at, version, updated_at, updated_by_device) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'booked', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+         token_session_starts_at, token_session_ends_at, source, visit_type, booked_by_user_id, idempotency_key, notes, rescheduled_from_id, \
+         counted_in_usage_period, created_at, version, updated_at, updated_by_device, status, hold_expires_at, intake_answers) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
     ))
     .bind(&id)
     .bind(&no)
@@ -425,10 +458,13 @@ async fn book_in(db: &Db, tx: &mut Tx, b: &BookInput, source: &str, user: Option
     .bind(now)
     .bind(hlc)
     .bind(dev)
+    .bind(status)
+    .bind(b.hold_minutes.map(|m| now + m * 60_000))
+    .bind((!b.answers.is_empty()).then(|| json!(b.answers).to_string()))
     .execute(&mut *tx.tx)
     .await?;
     tx.log("appointments", &id, "insert", &json!({"appointment_no": no, "patient_id": b.patient_id, "starts_at": starts, "source": source})).await?;
-    history(tx, &id, None, "booked", user, None).await?;
+    history(tx, &id, None, status, user, None).await?;
     super::patients::link_clinic(tx, &b.patient_id, &b.clinic_id).await?;
     if let Some(r) = clean(&b.request_id) {
         set_request(tx, &r, "confirmed", Some(&id), None, user).await?;
@@ -449,7 +485,7 @@ pub async fn book(db: &Db, b: &BookInput, user: Option<&str>) -> Result<Appointm
     Ok(a)
 }
 
-async fn set_status(tx: &mut Tx, a: &Appointment, to: &str, user: Option<&str>, reason: Option<&str>) -> Result<()> {
+pub(crate) async fn set_status(tx: &mut Tx, a: &Appointment, to: &str, user: Option<&str>, reason: Option<&str>) -> Result<()> {
     if !booking::can_move(&a.status, to) {
         return Err(StoreError::Conflict(format!("This booking is {} — it cannot be changed now", a.status.replace('_', " "))));
     }
@@ -471,7 +507,31 @@ async fn set_status(tx: &mut Tx, a: &Appointment, to: &str, user: Option<&str>, 
     .execute(&mut *tx.tx)
     .await?;
     tx.log("appointments", &a.id, "update", &json!({"status": to})).await?;
-    history(tx, &a.id, Some(&a.status), to, user, reason).await
+    history(tx, &a.id, Some(&a.status), to, user, reason).await?;
+    if matches!(to, "cancelled" | "no_show")
+        && let Some(bill) = &a.invoice_id
+    {
+        let not_told = a.paid_in_advance.unwrap_or(0);
+        if not_told == 0 {
+            // Its open payment link stops with the next look at the gateway: nothing is due any more.
+            void_unpaid(tx, bill, if to == "cancelled" { "Booking cancelled" } else { "Did not come" }).await?;
+        } else if to == "cancelled" {
+            let title = format!("Cancelled booking was paid: {}", a.patient_name);
+            let body = format!("{} was paid in advance for {}. Refund it from the bill.", clinicflow_domain::Paise(not_told), a.appointment_no);
+            notifications::notify_clinic(tx, &[Role::BillingStaff, Role::Accountant], &a.clinic_id, user, "booking.paid_cancelled", &title, &body, "/bills")
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Void a booking's bill nobody has paid anything on.
+async fn void_unpaid(tx: &mut Tx, bill: &str, why: &str) -> Result<()> {
+    let open: i64 = sqlx::query_scalar(&tx.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM invoices WHERE id = ? AND status = 'issued' AND amount_paid = 0"))
+        .bind(bill)
+        .fetch_one(&mut *tx.tx)
+        .await?;
+    if open > 0 { super::bills::void(tx, bill, why).await } else { Ok(()) }
 }
 
 /// Confirm, or mark a no-show.
@@ -530,7 +590,7 @@ pub async fn mark_missed(db: &Db, now: i64) -> Result<usize> {
 }
 
 /// Offer a freed time to the first patient waiting for that doctor (or any doctor) on that day and part of day.
-async fn offer_freed(tx: &mut Tx, a: &Appointment) -> Result<()> {
+pub(crate) async fn offer_freed(tx: &mut Tx, a: &Appointment) -> Result<()> {
     let date = &a.starts_at[..10];
     let time = a.starts_at.get(11..16).unwrap_or("00:00");
     let part = booking::part(time);
@@ -630,10 +690,22 @@ pub async fn reschedule(db: &Db, id: &str, m: &Move, user: Option<&str>) -> Resu
     if a.token_number.is_none() {
         offer_freed(&mut tx, &a).await?;
     }
+    carry(&mut tx, &a, &new_id).await?;
     let n = get_tx(&mut tx, &new_id).await?;
     tell_patient(&mut tx, &n, "appointment.rescheduled").await?;
     tx.commit().await?;
     Ok(n)
+}
+
+/// The moved booking keeps the answers and what was paid.
+async fn carry(tx: &mut Tx, from: &Appointment, to: &str) -> Result<()> {
+    if from.invoice_id.is_none() && from.intake_answers.is_none() {
+        return Ok(());
+    }
+    let cols = [("invoice_id", V::T(from.invoice_id.as_deref())), ("intake_answers", V::T(from.intake_answers.as_deref()))];
+    super::lab::update(tx, "appointments", to, &cols).await?;
+    sqlx::query(&tx.sql("UPDATE appointment_payments SET appointment_id = ? WHERE appointment_id = ?")).bind(to).bind(&from.id).execute(&mut *tx.tx).await?;
+    Ok(())
 }
 
 /// Check in a booking: the visit and queue token (Today), with the doctor's fee (follow-up fee for a follow-up).
@@ -653,7 +725,12 @@ pub async fn check_in(db: &Db, id: &str, user: Option<&str>) -> Result<(Appointm
         charges: vec![],
         follow_up: a.visit_type == "follow_up",
     };
-    let e = super::encounters::check_in(&mut tx, &c, user).await?;
+    // Paid something in advance: that bill is the visit's. Nothing paid: the fee is billed as for everyone.
+    let paid = a.invoice_id.as_deref().filter(|_| a.paid_in_advance.unwrap_or(0) > 0);
+    if let (Some(bill), None) = (&a.invoice_id, paid) {
+        void_unpaid(&mut tx, bill, "Billed at check-in").await?;
+    }
+    let e = super::encounters::check_in_billed(&mut tx, &c, user, paid).await?;
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(
         &tx.sql("UPDATE encounters SET appointment_id = ?, type = 'appointment', version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?"),
@@ -976,9 +1053,13 @@ pub struct BookingRequest {
     pub source: String,
     pub status: String,
     pub created_at: i64,
+    #[serde(skip)]
+    pub intake_answers: Option<String>,
+    #[sqlx(skip)]
+    pub answers: Vec<Answer>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct RequestInput {
     pub clinic_id: String,
     #[serde(alias = "doctor_id")]
@@ -988,6 +1069,8 @@ pub struct RequestInput {
     /// any | morning | afternoon | evening
     #[serde(default)]
     pub period: Option<String>,
+    #[serde(skip)]
+    pub answers: Vec<Answer>,
 }
 
 /// A patient asks for a day (WhatsApp in step 8, or the desk); staff give the time.
@@ -995,12 +1078,18 @@ pub async fn ask(db: &Db, r: &RequestInput, source: &str) -> Result<String> {
     if booking::weekday(&r.preferred_date).is_none() {
         return Err(StoreError::Invalid("Choose a date".into()));
     }
-    let id = clinicflow_domain::new_id();
     let mut tx = db.begin().await?;
+    let id = ask_in(&mut tx, r, source).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub(crate) async fn ask_in(tx: &mut Tx, r: &RequestInput, source: &str) -> Result<String> {
+    let id = clinicflow_domain::new_id();
     let (hlc, dev) = (tx.hlc(), tx.device());
     sqlx::query(&tx.sql(
-        "INSERT INTO booking_requests (id, clinic_id, practitioner_id, patient_id, preferred_date, period, status, source, created_at, version, updated_at, updated_by_device) \
-         VALUES (?, ?, ?, ?, ?, ?, 'requested', ?, ?, 1, ?, ?)",
+        "INSERT INTO booking_requests (id, clinic_id, practitioner_id, patient_id, preferred_date, period, status, source, created_at, version, updated_at, updated_by_device, intake_answers) \
+         VALUES (?, ?, ?, ?, ?, ?, 'requested', ?, ?, 1, ?, ?, ?)",
     ))
     .bind(&id)
     .bind(&r.clinic_id)
@@ -1012,17 +1101,17 @@ pub async fn ask(db: &Db, r: &RequestInput, source: &str) -> Result<String> {
     .bind(now_ms())
     .bind(hlc)
     .bind(dev)
+    .bind((!r.answers.is_empty()).then(|| json!(r.answers).to_string()))
     .execute(&mut *tx.tx)
     .await?;
     tx.log("booking_requests", &id, "insert", &json!({"patient_id": r.patient_id, "preferred_date": r.preferred_date})).await?;
-    tx.commit().await?;
     Ok(id)
 }
 
 pub async fn requests(db: &Db, clinic_id: Option<&str>) -> Result<Vec<BookingRequest>> {
     let mut rows: Vec<BookingRequest> = sqlx::query_as(&db.sql(
         "SELECT r.id, r.clinic_id, r.practitioner_id, d.name AS doctor_name, r.patient_id, p.full_name AS patient_name, p.mrn, p.phone_e164 AS phone, r.preferred_date, \
-         r.period, r.source, r.status, r.created_at FROM booking_requests r JOIN patients p ON p.id = r.patient_id JOIN practitioners d ON d.id = r.practitioner_id \
+         r.period, r.source, r.status, r.created_at, r.intake_answers FROM booking_requests r JOIN patients p ON p.id = r.patient_id JOIN practitioners d ON d.id = r.practitioner_id \
          WHERE r.status = 'requested' AND (? IS NULL OR r.clinic_id = ?) AND r.deleted_at IS NULL ORDER BY r.preferred_date, r.created_at",
     ))
     .bind(clinic_id)
@@ -1030,6 +1119,7 @@ pub async fn requests(db: &Db, clinic_id: Option<&str>) -> Result<Vec<BookingReq
     .fetch_all(db.pool())
     .await?;
     for r in &mut rows {
+        r.answers = answers_of(r.intake_answers.as_deref());
         r.patient_name = super::patients::shown_name(&r.patient_name);
     }
     Ok(rows)
@@ -1165,19 +1255,45 @@ pub struct OnlineBook {
     pub idempotency_key: Option<String>,
 }
 
+/// How an online booking is made, besides who and when.
+pub struct How<'a> {
+    /// public_web | whatsapp
+    pub source: &'a str,
+    /// The WhatsApp chat it is made in: that chat gets the news, not a template.
+    pub conversation: Option<&'a str>,
+    pub answers: Vec<Answer>,
+    /// What to pay with the booking.
+    pub quote: Option<super::booking_steps::Quote>,
+}
+
 /// Book online for a phone that passed its code.
 pub async fn book_online(db: &Db, phone: &str, o: &OnlineBook) -> Result<Appointment> {
-    let mine = super::patients::by_phone(db, phone).await?;
-    let mut tx = db.begin().await?;
-    let patient_id = match clean(&o.patient_id) {
-        Some(p) if mine.iter().any(|x| x.id == p) => p,
-        Some(_) => return Err(StoreError::Invalid("Choose who the appointment is for".into())),
+    book_online_as(db, phone, o, How { source: "public_web", conversation: None, answers: vec![], quote: None }).await
+}
+
+/// One of the patients on this phone, or someone new.
+async fn online_patient(tx: &mut Tx, mine: &[super::patients::Patient], phone: &str, o: &OnlineBook) -> Result<String> {
+    match clean(&o.patient_id) {
+        Some(p) if mine.iter().any(|x| x.id == p) => Ok(p),
+        Some(_) => Err(StoreError::Invalid("Choose who the appointment is for".into())),
         None => {
             let name = clean(&o.name).ok_or_else(|| StoreError::Invalid("Enter the patient's name".into()))?;
             let np = super::patients::NewPatient { name, phone: Some(phone.to_owned()), age: o.age, gender: clean(&o.gender), ..Default::default() };
-            super::patients::create(&mut tx, &np, Some(&o.clinic_id), None).await?.id
+            Ok(super::patients::create(tx, &np, Some(&o.clinic_id), None).await?.id)
         }
-    };
+    }
+}
+
+pub(crate) async fn book_online_as(db: &Db, phone: &str, o: &OnlineBook, how: How<'_>) -> Result<Appointment> {
+    if let Some(k) = clean(&o.idempotency_key) {
+        let q = db.sql("SELECT id FROM appointments WHERE idempotency_key = ? AND deleted_at IS NULL");
+        if let Some(id) = sqlx::query_scalar::<_, String>(&q).bind(&k).fetch_optional(db.pool()).await? {
+            return get(db, &id).await;
+        }
+    }
+    let mine = super::patients::by_phone(db, phone).await?;
+    let mut tx = db.begin().await?;
+    let patient_id = online_patient(&mut tx, &mine, phone, o).await?;
     let b = BookInput {
         patient_id,
         practitioner_id: o.practitioner_id.clone(),
@@ -1186,12 +1302,27 @@ pub async fn book_online(db: &Db, phone: &str, o: &OnlineBook) -> Result<Appoint
         time: o.time.clone(),
         session: o.session.clone(),
         idempotency_key: o.idempotency_key.clone(),
+        hold_minutes: how.quote.as_ref().filter(|q| q.required).map(|q| q.hold_minutes),
+        answers: how.answers,
         ..Default::default()
     };
-    let id = book_in(db, &mut tx, &b, "public_web", None, None, true).await?;
-    let a = get_tx(&mut tx, &id).await?;
+    let id = book_in(db, &mut tx, &b, how.source, None, None, true).await?;
+    let mut a = get_tx(&mut tx, &id).await?;
+    if let Some(q) = &how.quote {
+        super::booking_steps::bill(&mut tx, &a, q, how.conversation).await?;
+        a = get_tx(&mut tx, &id).await?;
+    }
+    if a.status == "booked" {
+        booked_online(&mut tx, &a, how.conversation.is_none()).await?;
+    }
+    tx.commit().await?;
+    Ok(a)
+}
+
+/// It counts now: staff see it, and the patient is told unless the chat they booked in says so.
+pub(crate) async fn booked_online(tx: &mut Tx, a: &Appointment, tell: bool) -> Result<()> {
     notifications::notify(
-        &mut tx,
+        tx,
         New {
             to: To::Role(Role::Receptionist),
             clinic_id: Some(&a.clinic_id),
@@ -1203,9 +1334,28 @@ pub async fn book_online(db: &Db, phone: &str, o: &OnlineBook) -> Result<Appoint
         },
     )
     .await?;
-    tell_patient(&mut tx, &a, "appointment.booked").await?;
+    if tell { tell_patient(tx, a, "appointment.booked").await } else { Ok(()) }
+}
+
+/// The patient asks for a day; staff give the time.
+pub(crate) async fn ask_online(db: &Db, phone: &str, o: &OnlineBook, period: &str, how: How<'_>) -> Result<String> {
+    let mine = super::patients::by_phone(db, phone).await?;
+    let mut tx = db.begin().await?;
+    let patient_id = online_patient(&mut tx, &mine, phone, o).await?;
+    let r = RequestInput {
+        clinic_id: o.clinic_id.clone(),
+        practitioner_id: o.practitioner_id.clone(),
+        patient_id,
+        preferred_date: o.date.clone(),
+        period: Some(period.to_owned()),
+        answers: how.answers,
+    };
+    let id = ask_in(&mut tx, &r, how.source).await?;
+    let body = format!("{}, {period}. Give a time in Bookings.", super::patient_messages::when(&o.date));
+    notifications::notify_clinic(&mut tx, &[Role::Receptionist], &o.clinic_id, None, "booking.request", "A patient asks for a visit", &body, "/bookings")
+        .await?;
     tx.commit().await?;
-    Ok(a)
+    Ok(id)
 }
 
 /// "24 Dec 2026, 10:30 with Dr. Anu Mathew", or the token for a token booking.
@@ -1217,7 +1367,7 @@ pub(crate) fn detail(a: &Appointment) -> String {
 }
 
 /// Tell the patient about their booking (WhatsApp template; see patient_messages).
-async fn tell_patient(tx: &mut Tx, a: &Appointment, event: &str) -> Result<()> {
+pub(crate) async fn tell_patient(tx: &mut Tx, a: &Appointment, event: &str) -> Result<()> {
     super::patient_messages::tell(
         tx,
         super::patient_messages::Tell { event, patient_id: &a.patient_id, clinic_id: Some(&a.clinic_id), detail: detail(a), key: a.id.clone() },

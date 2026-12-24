@@ -1,10 +1,12 @@
 mod abdm;
 pub(crate) mod account;
+pub(crate) mod accounts;
 pub(crate) mod admin;
 mod billing;
 pub(crate) mod bills;
+mod booking_steps;
 pub(crate) mod bookings;
-pub(crate) mod cash;
+mod cash;
 mod clinic;
 pub(crate) mod clinical;
 mod doctor_tools;
@@ -16,6 +18,7 @@ mod imports;
 pub(crate) mod lab;
 pub(crate) mod messages;
 pub(crate) mod patients;
+mod pay_first;
 mod pay_online;
 pub(crate) mod payouts;
 mod pharmacy;
@@ -85,10 +88,13 @@ pub fn router(state: AppState) -> Router {
         .merge(abdm::routes())
         .merge(bills::routes())
         .merge(cash::routes())
+        .merge(pay_first::routes())
+        .merge(accounts::routes())
         .merge(payouts::routes())
         .merge(pay_online::routes())
         .merge(export::routes())
-        .merge(doctor_tools::routes());
+        .merge(doctor_tools::routes())
+        .merge(booking_steps::routes());
 
     let mut app = Router::new().nest("/api", api).merge(whatsapp::webhook_routes()).merge(pay_online::webhook_routes()).merge(download::routes());
     if let Some(dir) = &state.ui_dir {

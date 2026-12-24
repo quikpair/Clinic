@@ -48,6 +48,7 @@ pub enum Permission {
     PaymentsCollect,
     InvoicesDiscountAny,
     PaymentsRefund,
+    PaymentsGoAhead,
     BillingReports,
     BillingCredit,
     CashViewAll,
@@ -159,6 +160,7 @@ impl Role {
                         | InvoicesCreate
                         | PaymentsCollect
                         | PaymentsRefund
+                        | PaymentsGoAhead
                         | BillingReports
                         | BillingCredit
                         | CashViewAll
@@ -188,7 +190,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 33] = [
+    pub const ALL: [Permission; 34] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -208,6 +210,7 @@ impl Permission {
         Permission::PaymentsCollect,
         Permission::InvoicesDiscountAny,
         Permission::PaymentsRefund,
+        Permission::PaymentsGoAhead,
         Permission::BillingReports,
         Permission::BillingCredit,
         Permission::CashViewAll,
@@ -245,6 +248,7 @@ impl Permission {
             Permission::PaymentsCollect => "payments.collect",
             Permission::InvoicesDiscountAny => "invoices.discount_any",
             Permission::PaymentsRefund => "payments.refund",
+            Permission::PaymentsGoAhead => "payments.override_pay_first",
             Permission::BillingReports => "billing.reports",
             Permission::BillingCredit => "billing.credit",
             Permission::CashViewAll => "cash.view_all",
@@ -288,6 +292,7 @@ impl Permission {
             Permission::PaymentsCollect => "Take payments",
             Permission::InvoicesDiscountAny => "Give discounts above the usual limit",
             Permission::PaymentsRefund => "Void bills and refund payments",
+            Permission::PaymentsGoAhead => "Let a patient go ahead before paying",
             Permission::BillingReports => "See all bills, dues and collections",
             Permission::BillingCredit => "Record payments from insurance and company accounts",
             Permission::CashViewAll => "See everyone's cash drawers",
@@ -313,6 +318,7 @@ impl Permission {
             | Permission::PaymentsCollect
             | Permission::InvoicesDiscountAny
             | Permission::PaymentsRefund
+            | Permission::PaymentsGoAhead
             | Permission::BillingReports
             | Permission::BillingCredit
             | Permission::CashViewAll

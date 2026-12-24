@@ -77,6 +77,8 @@ pub struct WhatsApp {
     pub(crate) mail: Option<Arc<dyn Mail>>,
     /// Where patients open this server, for links in SMS and email.
     public_url: Option<String>,
+    /// For money asked with a booking (port step 13).
+    pub(crate) payments: Option<crate::pay::Payments>,
     /// When each clinic account's reminders and templates were last looked at (Unix ms).
     swept: Arc<Mutex<HashMap<String, i64>>>,
 }
@@ -87,11 +89,12 @@ const SWEEP_EVERY_MS: i64 = 5 * 60 * 1000;
 const TEMPLATES_EVERY_MS: i64 = 6 * 3_600_000;
 
 const GREETINGS: [&str; 8] = ["hi", "hii", "hello", "hai", "menu", "0", "start", "main menu"];
+const BOOK_WORDS: [&str; 5] = ["book", "booking", "appointment", "book appointment", "book follow-up"];
 const STAFF_WORDS: [&str; 5] = ["staff", "agent", "help", "human", "call me"];
 
 impl WhatsApp {
     pub fn new(cfg: Config, graph: Arc<dyn Graph>, tenants: Tenants) -> WhatsApp {
-        WhatsApp { cfg, graph, tenants, push: Arc::new(push::Http::default()), sms: None, mail: None, public_url: None, swept: Arc::default() }
+        WhatsApp { cfg, graph, tenants, push: Arc::new(push::Http::default()), sms: None, mail: None, public_url: None, payments: None, swept: Arc::default() }
     }
 
     pub fn with_push(self, push: Arc<dyn Post>) -> WhatsApp {
@@ -100,6 +103,14 @@ impl WhatsApp {
 
     pub fn with_reach(self, sms: Option<Arc<dyn Sms>>, mail: Option<Arc<dyn Mail>>, public_url: Option<String>) -> WhatsApp {
         WhatsApp { sms, mail, public_url: public_url.map(|u| u.trim_end_matches('/').to_owned()), ..self }
+    }
+
+    pub fn with_payments(self, payments: crate::pay::Payments) -> WhatsApp {
+        WhatsApp { payments: Some(payments), ..self }
+    }
+
+    pub(crate) fn public_url(&self) -> Option<&str> {
+        self.public_url.as_deref()
     }
 
     /// Can this server send by SMS, by email?
@@ -366,6 +377,9 @@ impl WhatsApp {
         if let Some((visit, stars)) = reply.strip_prefix("rate:").and_then(|r| r.split_once(':')) {
             return self.take_rating(db, number, &conv.id, from, visit, stars).await;
         }
+        if raw["interactive"]["nfm_reply"].is_object() {
+            return self.form_closed(db, number, &conv.id, from, raw).await;
+        }
         if state == "bot" && number.bot_scope != "off" && rules::bot_may_answer(conv.bot_paused_until, now_ms()) {
             self.bot(db, number, &conv.id, from, content).await?;
         }
@@ -397,14 +411,24 @@ impl WhatsApp {
         self.queue_text(db, number, conv_id, from, &answer, "bot", None).await
     }
 
-    /// The bot's first answers. Booking flows inside WhatsApp come with the booking engine (doc 17, slice 11);
-    /// until then the bot greets, shows the menu and hands over to staff.
+    /// The bot greets, shows the menu, takes bookings through the clinic's steps (booking.rs) and hands over to staff.
     async fn bot(&self, db: &Db, number: &Number, conv_id: &str, to: &str, content: &Content) -> Result<()> {
         let text = content.text.as_deref().unwrap_or_default().trim().to_lowercase();
         let reply = content.reply_id.as_deref().unwrap_or_default();
         let wants_staff = reply == "menu:staff" || STAFF_WORDS.iter().any(|w| text == *w);
         let greeting = reply == "menu:main" || GREETINGS.contains(&text.as_str());
         let name = number.verified_name.clone().unwrap_or_else(|| "the clinic".into());
+        // "0" is the menu, but also a baby's age.
+        let greeting = greeting && !(text == "0" && clinicflow_store::repo::booking_steps::going_in(db, conv_id).await?.is_some());
+        if wants_staff || greeting {
+            clinicflow_store::repo::booking_steps::stop(db, conv_id).await?;
+        } else if reply != "menu:book" && self.booking_answer(db, number, conv_id, to, content).await? {
+            return Ok(());
+        }
+        let wants_booking = reply == "menu:book" || BOOK_WORDS.contains(&text.as_str());
+        if wants_booking && self.start_booking(db, number, conv_id, to).await? {
+            return Ok(());
+        }
         if wants_staff || reply == "menu:book" || (number.bot_scope == "booking" && !greeting) || (!greeting && !reply.is_empty()) {
             let msg = if reply == "menu:book" {
                 "Thank you. Please send the day and the doctor you would like to see; our staff will confirm your time here."
@@ -576,13 +600,13 @@ impl WhatsApp {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn queue_text(&self, db: &Db, number: &Number, conv_id: &str, to: &str, text: &str, source: &str, user: Option<&str>) -> Result<()> {
+    pub(crate) async fn queue_text(&self, db: &Db, number: &Number, conv_id: &str, to: &str, text: &str, source: &str, user: Option<&str>) -> Result<()> {
         self.queue(db, number, conv_id, to, "text", Some(text), &json!({"type": "text", "text": {"body": text, "preview_url": false}}), source, user).await
     }
 
     /// Save an outgoing message as queued and hand it to the outbox, in one transaction.
     #[allow(clippy::too_many_arguments)]
-    async fn queue(
+    pub(crate) async fn queue(
         &self,
         db: &Db,
         number: &Number,
@@ -638,6 +662,8 @@ impl WhatsApp {
                 "whatsapp.send" => self.job_send(db, &p).await,
                 "whatsapp.template" => self.job_template(db, &p).await,
                 "mail.report" => self.job_report(db, &p).await,
+                "whatsapp.booking_news" => self.job_booking_news(db, &p).await,
+                "whatsapp.flow_publish" => self.job_flow_publish(db, &p).await,
                 "whatsapp.coexistence_sync" => self.job_sync(db, &p).await,
                 other => Err(WaError::Invalid(format!("unknown job {other}"))),
             };

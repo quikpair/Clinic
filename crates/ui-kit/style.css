@@ -740,3 +740,15 @@ tr.muted td{color:var(--muted)}
 .file-btn{position:relative;overflow:hidden;cursor:pointer}
 .file-btn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .file-btn:focus-within{outline:2px solid var(--focus,currentColor);outline-offset:2px}
+.plain-list{list-style:none;margin:0;padding:0}
+.step-li{flex-wrap:wrap}
+.step-li .grow{min-width:180px}
+.hidden{display:none!important}
+.public fieldset{border:0;margin:0;padding:0}
+.public .fields{grid-template-columns:minmax(0,1fr) 96px}
+.public .fields>:first-child{grid-column:auto}
+.public label.field>span:first-child,.public legend{font-weight:600;font-size:var(--fs-s)}
+@container app (max-width:699px){.grid th.only-sm,.grid td.only-sm{display:table-cell}}
+.li.picked{box-shadow:inset 4px 0 0 var(--accent)}
+.qrow .let-in{justify-self:start;padding-inline:0}
+@container app (max-width:699px){.qrow .let-in{grid-area:badge;justify-self:end}}

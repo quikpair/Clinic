@@ -33,7 +33,23 @@ pub struct Entry {
 
 /// What the page can be narrowed to: (key, words, tables).
 pub const KINDS: [(&str, &str, &[&str]); 7] = [
-    ("money", "Bills and payments", &["invoices", "payments", "refunds", "refund_approvals", "cash_shifts", "expenses", "payouts", "credit_accounts"]),
+    (
+        "money",
+        "Bills and payments",
+        &[
+            "invoices",
+            "payments",
+            "refunds",
+            "refund_approvals",
+            "cash_shifts",
+            "expenses",
+            "payouts",
+            "credit_accounts",
+            "payment_accounts",
+            "account_moves",
+            "pay_first_waivers",
+        ],
+    ),
     (
         "patients",
         "Patients",
@@ -88,19 +104,32 @@ pub const KINDS: [(&str, &str, &[&str]); 7] = [
             "fhir_keys",
             "help_sessions",
             "data_exports",
+            "booking_forms",
         ],
     ),
 ];
 
 /// Rows that only repeat another entry (the lines of a bill, the parts of a payment).
-const PARTS: &[&str] =
-    &["invoice_items", "payment_allocations", "sale_items", "prescription_items", "notifications", "app_notifications", "user_clinics", "whatsapp_messages"];
+const PARTS: &[&str] = &[
+    "invoice_items",
+    "payment_allocations",
+    "sale_items",
+    "prescription_items",
+    "notifications",
+    "app_notifications",
+    "user_clinics",
+    "whatsapp_messages",
+    "booking_form_versions",
+];
 
 /// "invoices" → "bill". Other tables: their own name without the underscores.
 fn thing(table: &str) -> String {
     match table {
         "invoices" => "bill",
         "cash_shifts" => "cash drawer",
+        "payment_accounts" => "bank or cash account",
+        "account_moves" => "money moved",
+        "pay_first_waivers" => "go-ahead without payment",
         "encounters" => "visit",
         "queue_tokens" => "token",
         "appointments" => "booking",
@@ -116,6 +145,7 @@ fn thing(table: &str) -> String {
         "form_templates" => "note form",
         "help_sessions" => "this company to help",
         "data_exports" => "a data export",
+        "booking_forms" => "booking steps",
         "services" => "service",
         "service_prices" => "clinic price",
         "organizations" => "organisation",

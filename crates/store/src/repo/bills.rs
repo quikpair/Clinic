@@ -335,12 +335,14 @@ pub(crate) async fn refund_bill(tx: &mut Tx, id: &str, r: &RefundIn, user_id: &s
     update(tx, "invoices", id, &[("amount_refunded", V::N(Some(refunded + r.amount))), ("status", V::T(Some(status)))]).await?;
     let refund_id = new_id();
     let drawer = if r.method == Method::Cash { super::cash::drawer_for(tx, user_id, &clinic_id).await? } else { None };
+    let account = super::accounts::account_for(tx, r.method.as_str()).await?;
     insert(
         tx,
         "refunds",
         &refund_id,
         &[
             ("cash_shift_id", V::T(drawer.as_deref())),
+            ("payment_account_id", V::T(Some(&account))),
             ("refund_no", V::T(Some(&refund_no))),
             ("clinic_id", V::T(Some(&clinic_id))),
             ("invoice_id", V::T(Some(id))),
@@ -548,6 +550,25 @@ pub async fn settle(tx: &mut Tx, account_id: &str, clinic_id: &str, p: &PaymentI
     let pid: String = sqlx::query_scalar(&tx.sql("SELECT id FROM payments WHERE receipt_no = ?")).bind(&paid.receipt_no).fetch_one(&mut *tx.tx).await?;
     update(tx, "payments", &pid, &[("credit_account_id", V::T(Some(account_id)))]).await?;
     Ok(paid.receipt_no)
+}
+
+/// Take the rest (or a part of it) of one bill.
+pub async fn collect(tx: &mut Tx, id: &str, p: &PaymentIn, user_id: &str) -> Result<billing::Paid> {
+    let q = tx.sql("SELECT clinic_id, patient_id, credit_account_id, status, balance FROM invoices WHERE id = ? AND deleted_at IS NULL");
+    type Row = (String, Option<String>, Option<String>, String, i64);
+    let bill: Option<Row> = sqlx::query_as(&q).bind(id).fetch_optional(&mut *tx.tx).await?;
+    let (clinic, patient, account, status, balance) = bill.ok_or(StoreError::NotFound)?;
+    if account.is_some() {
+        return Err(StoreError::Invalid("An insurance or company account pays this bill. Record it under Owed".into()));
+    }
+    if !matches!(status.as_str(), "issued" | "partially_paid") || balance <= 0 {
+        return Err(StoreError::Conflict("Nothing is due on this bill".into()));
+    }
+    let paid = billing::pay(tx, &clinic, patient.as_deref(), &[id.to_owned()], false, p, user_id, "billing").await?;
+    if let Some(patient) = &patient {
+        billing::queue_receipt(tx, patient, &paid.receipt_no, paid.amount).await?;
+    }
+    Ok(paid)
 }
 
 // ---------------------------------------------------------------- one day's money

@@ -774,6 +774,8 @@ pub struct Consultation {
     /// The last prescription from an earlier visit.
     pub current_medicines: Vec<RxLine>,
     pub past: Vec<PastVisit>,
+    /// What the patient answered while booking this visit.
+    pub answers: Vec<clinicflow_domain::booking_steps::Answer>,
     pub follow_up: Option<FollowUp>,
     /// Lab orders and given reports, newest first.
     pub lab: Vec<super::lab::PatientLab>,
@@ -820,7 +822,13 @@ pub async fn consultation(db: &Db, encounter_id: &str) -> Result<Consultation> {
         .bind(encounter_id)
         .fetch_optional(db.pool())
         .await?;
+    let told: Option<Option<String>> =
+        sqlx::query_scalar(&db.sql("SELECT intake_answers FROM appointments WHERE encounter_id = ? AND deleted_at IS NULL LIMIT 1"))
+            .bind(encounter_id)
+            .fetch_optional(db.pool())
+            .await?;
     Ok(Consultation {
+        answers: super::bookings::answers_of(told.flatten().as_deref()),
         letterhead: letterhead(db, encounter_id, None).await?,
         phone,
         note: current_note(db, encounter_id).await?,

@@ -567,6 +567,10 @@ pub(crate) async fn ledger(
     user_id: &str,
 ) -> Result<String> {
     let id = new_id();
+    let account = match method {
+        Some(m) => Some(super::accounts::account_for(tx, m).await?),
+        None => None,
+    };
     insert(
         tx,
         "supplier_ledger_entries",
@@ -578,6 +582,7 @@ pub(crate) async fn ledger(
             ("reference_no", V::T(reference.1)),
             ("amount", V::N(Some(amount))),
             ("method", V::T(method)),
+            ("payment_account_id", V::T(account.as_deref())),
             ("notes", V::T(notes)),
             ("entry_date", V::T(Some(day))),
             ("created_by", V::T(Some(user_id))),

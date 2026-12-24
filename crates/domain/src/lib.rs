@@ -6,6 +6,7 @@
 pub mod barcode;
 pub mod billing;
 pub mod booking;
+pub mod booking_steps;
 pub mod diagnosis;
 pub mod encounter;
 pub mod fhir;
@@ -15,6 +16,7 @@ pub mod import;
 pub mod lab;
 pub mod money;
 pub mod numbering;
+pub mod pay_first;
 pub mod pdf;
 pub mod pharmacy;
 pub mod prescription;

@@ -21,6 +21,9 @@ base64.workspace = true
 sqlx.workspace = true
 # Already in the tree through rustls; signs and seals web push.
 ring = "0.17"
+# Booking forms inside WhatsApp: Meta wraps the key with RSA-OAEP and uses a 16-byte AES-GCM nonce, which ring has not.
+rsa = { version = "0.9", features = ["sha2", "pem"] }
+aes-gcm = "0.10"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util"] }

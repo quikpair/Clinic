@@ -1,5 +1,7 @@
 //! A server with the demo clinic, talked to over HTTP.
 
+#![allow(dead_code)]
+
 use clinicflow_api::{AppState, router};
 use clinicflow_notify::config::Config;
 use clinicflow_notify::graph::FakeGraph;
@@ -15,6 +17,10 @@ pub struct Web {
     pub at: String,
     pub db: Db,
     pub dir: std::path::PathBuf,
+    pub graph: Arc<FakeGraph>,
+    pub tenants: Tenants,
+    pub whatsapp: WhatsApp,
+    pub payments: Payments,
 }
 
 impl Web {
@@ -28,10 +34,13 @@ impl Web {
         let t = tenants.create("demo", "Demo", &url, modules, 2).await.unwrap();
         let db = tenants.db(&t).await.unwrap();
         demo::seed(&db).await.unwrap();
+        let graph = Arc::new(FakeGraph::default());
+        let payments = Payments::new(Arc::new(FakeGateway::default()), tenants.clone(), None);
+        let whatsapp = WhatsApp::new(Config::fake(), graph.clone(), tenants.clone()).with_payments(payments.clone());
         let app = router(AppState {
             tenants: tenants.clone(),
-            whatsapp: WhatsApp::new(Config::fake(), Arc::new(FakeGraph::default()), tenants.clone()),
-            payments: Payments::new(Arc::new(FakeGateway::default()), tenants.clone(), None),
+            whatsapp: whatsapp.clone(),
+            payments: payments.clone(),
             abdm: clinicflow_abdm::Abdm::new(Arc::new(clinicflow_abdm::Fake::default()), tenants.clone()),
             max_discount_pct: 20,
             ui_dir: None,
@@ -43,7 +52,7 @@ impl Web {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = format!("http://{}", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-        Web { http: reqwest::Client::new(), at, db, dir }
+        Web { http: reqwest::Client::new(), at, db, dir, graph, tenants, whatsapp, payments }
     }
 
     pub async fn sign_in(&self, email: &str, password: &str) -> String {

@@ -4,6 +4,7 @@
 
 use clinicflow_domain::billing::Method;
 use clinicflow_domain::share::Kind;
+use clinicflow_store::repo::accounts;
 use clinicflow_store::repo::bills::{self, RefundIn};
 use clinicflow_store::repo::cash::{self, CloseIn, ExpenseIn};
 use clinicflow_store::repo::payouts::{self, PayIn, RuleIn};
@@ -128,6 +129,53 @@ async fn drawer_shares_and_payouts() {
     let mut tx = db.begin().await.unwrap();
     assert!(payouts::pay(&mut tx, &clinic, &pay(Some("NEFT 2")), &user).await.is_err(), "nothing to pay while more was taken back");
     tx.rollback().await.unwrap();
+
+    // Accounts: cash to Cash in hand, the rest to Bank; every move shows with a running balance.
+    let of = async |id: &str| accounts::statement(&db, id, &today(), &today()).await.unwrap();
+    let (cash, bank) = (of("cash").await, of("bank").await);
+    let has = |s: &accounts::Statement, what: &str, amount: i64| s.entries.iter().any(|e| e.what == what && e.amount == amount);
+    assert!(has(&cash, "Receipt", out.amount_paid) && has(&cash, "Refund", -20_000) && has(&cash, "Petty cash", -2_000), "{cash:?}");
+    assert!(has(&bank, "Paid to doctor", -paid.amount) && has(&bank, "Refund", -(out.total - 20_000)), "{bank:?}");
+    assert_eq!(cash.before + cash.money_in - cash.money_out, cash.balance);
+    assert_eq!(cash.entries.last().unwrap().balance, cash.balance);
+    let mut tx = db.begin().await.unwrap();
+    let new = |id: Option<&str>, name: &str, on| accounts::AccountIn {
+        id: id.map(String::from),
+        name: name.into(),
+        kind: "bank".into(),
+        opening_balance: 50_000,
+        is_active: on,
+    };
+    let federal = accounts::save(&mut tx, &new(None, "Federal Bank", true)).await.unwrap();
+    assert!(accounts::save(&mut tx, &new(None, "federal bank", true)).await.is_err(), "same name");
+    let ways = |m: &str, a: &str| std::collections::BTreeMap::from([(m.to_string(), a.to_string())]);
+    accounts::set_ways(&mut tx, &ways("upi", &federal)).await.unwrap();
+    assert!(accounts::set_ways(&mut tx, &ways("upi", "nowhere")).await.is_err());
+    assert!(accounts::save(&mut tx, &new(Some(&federal), "Federal Bank", false)).await.is_err(), "UPI goes there");
+    let mv = |from: &str, to: &str, note: &str| accounts::MoveIn {
+        from: from.into(),
+        to: to.into(),
+        amount: 1_000,
+        day: today(),
+        note: note.into(),
+        reference: String::new(),
+    };
+    assert!(accounts::move_money(&mut tx, &mv("cash", "cash", ""), &user).await.is_err());
+    assert!(accounts::move_money(&mut tx, &mv("cash", "", ""), &user).await.is_err(), "needs a reason");
+    accounts::move_money(&mut tx, &mv("cash", &federal, "Slip 12"), &user).await.unwrap();
+    let wrong = accounts::move_money(&mut tx, &mv("", &federal, "Owner's money"), &user).await.unwrap();
+    accounts::cancel_move(&mut tx, &wrong).await.unwrap();
+    assert!(accounts::cancel_move(&mut tx, &wrong).await.is_err());
+    accounts::save(&mut tx, &new(Some("bank"), "SBI", true)).await.unwrap();
+    tx.commit().await.unwrap();
+    let all = accounts::balances(&db).await.unwrap();
+    let find = |id: &str| all.iter().find(|a| a.account.id == id).unwrap();
+    assert_eq!((find(&federal).balance, find("cash").balance), (51_000, cash.balance - 1_000));
+    assert_eq!((find("bank").account.name.as_str(), find("bank").balance), ("SBI", bank.balance + 50_000));
+    assert_eq!(find(&federal).ways, ["upi"]);
+    let f = of(&federal).await;
+    assert_eq!((f.before, f.entries[0].what.as_str(), f.entries.len()), (50_000, "Moved from Cash in hand", 1));
+    assert!(accounts::statement(&db, "cash", "2024-01-01", &today()).await.is_err(), "more than a year");
 
     drop(db);
     let _ = std::fs::remove_dir_all(dir);

@@ -11,6 +11,8 @@ pub struct User {
     pub role: String,
     #[serde(default)]
     pub roles: Vec<String>,
+    #[serde(default)]
+    pub permissions: Vec<String>,
     /// The ClinicFlow team is helping as this person.
     #[serde(default)]
     pub helper: Option<String>,

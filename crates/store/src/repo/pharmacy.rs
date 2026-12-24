@@ -446,5 +446,6 @@ pub async fn sell(tx: &mut Tx, s: &Sale, user_id: &str, clinic_id: &str, is_admi
             billing::queue_receipt(tx, pid, &paid.receipt_no, paid.amount).await?;
         }
     }
+    super::pay_first::check_sale(tx, clinic_id, out.balance).await?;
     Ok(out)
 }

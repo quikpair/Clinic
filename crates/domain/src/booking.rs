@@ -162,11 +162,15 @@ pub fn add_days(date: &str, n: i64) -> Option<String> {
 /// Statuses an appointment can move to from `from` (today's lifecycle).
 pub fn can_move(from: &str, to: &str) -> bool {
     match to {
-        "confirmed" => from == "booked",
+        // Paid in advance.
+        "booked" => from == "pending_payment",
+        // Staff may keep a booking that still waits for its payment.
+        "confirmed" => matches!(from, "booked" | "pending_payment"),
         // A no-show who turns up late the same day is still checked in.
         "checked_in" => matches!(from, "booked" | "confirmed" | "no_show"),
         "no_show" => matches!(from, "booked" | "confirmed"),
-        "cancelled" | "rescheduled" => matches!(from, "booked" | "confirmed"),
+        "cancelled" => matches!(from, "booked" | "confirmed" | "pending_payment"),
+        "rescheduled" => matches!(from, "booked" | "confirmed"),
         "completed" => matches!(from, "checked_in" | "waiting" | "in_consultation"),
         _ => false,
     }

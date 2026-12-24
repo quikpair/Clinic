@@ -16,6 +16,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/billing/bills", get(list))
         .route("/billing/bills/{id}", get(bill))
+        .route("/billing/bills/{id}/pay", post(pay))
         .route("/billing/bills/{id}/void", post(void))
         .route("/billing/bills/{id}/refund", post(refund))
         .route("/billing/outstanding", get(outstanding))
@@ -56,6 +57,14 @@ async fn bill(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
 struct Reason {
     #[serde(default)]
     reason: String,
+}
+
+async fn pay(a: Auth, Path(id): Path<String>, Json(p): Json<billing::PaymentIn>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::PaymentsCollect)?;
+    let mut tx = a.db.begin().await?;
+    let paid = bills::collect(&mut tx, &id, &p, &a.user.id).await?;
+    tx.commit().await?;
+    ok(json!({"receipt_no": paid.receipt_no, "amount": paid.amount}))
 }
 
 async fn void(a: Auth, Path(id): Path<String>, Json(b): Json<Reason>) -> ApiResult<Json<Value>> {

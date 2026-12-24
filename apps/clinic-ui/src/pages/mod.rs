@@ -1,8 +1,10 @@
 pub mod abdm;
 pub mod account;
+mod accounts;
 pub mod activity;
 pub mod billing;
 pub mod bills;
+pub mod booking_steps;
 pub mod bookings;
 pub mod central;
 pub mod consult;
@@ -19,6 +21,7 @@ pub mod messages;
 pub mod orders;
 pub mod packages;
 pub mod patients;
+pub mod pay_first;
 pub mod pay_online;
 pub mod payouts;
 pub mod pharmacy;

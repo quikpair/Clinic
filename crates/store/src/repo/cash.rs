@@ -230,6 +230,7 @@ pub async fn spend(tx: &mut Tx, user_id: &str, e: &ExpenseIn) -> Result<()> {
     if e.amount > have {
         return Err(StoreError::Invalid(format!("The drawer should only have {}", clinicflow_domain::Paise(have))));
     }
+    let account = super::accounts::account_for(tx, "cash").await?;
     insert(
         tx,
         "expenses",
@@ -237,6 +238,7 @@ pub async fn spend(tx: &mut Tx, user_id: &str, e: &ExpenseIn) -> Result<()> {
         &[
             ("clinic_id", V::T(Some(&clinic_id))),
             ("cash_shift_id", V::T(Some(&shift))),
+            ("payment_account_id", V::T(Some(&account))),
             ("category", V::T(Some(category))),
             ("amount", V::N(Some(e.amount))),
             ("note", V::T(e.note.as_deref().map(str::trim).filter(|s| !s.is_empty()))),

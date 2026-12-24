@@ -109,6 +109,11 @@ pub(crate) async fn row(tx: &mut Tx, id: &str) -> Result<EncounterRow> {
 }
 
 pub async fn check_in(tx: &mut Tx, c: &CheckIn, user_id: Option<&str>) -> Result<EncounterRow> {
+    check_in_billed(tx, c, user_id, None).await
+}
+
+/// `paid_bill`: the bill the patient paid while booking; it becomes this visit's bill.
+pub(crate) async fn check_in_billed(tx: &mut Tx, c: &CheckIn, user_id: Option<&str>, paid_bill: Option<&str>) -> Result<EncounterRow> {
     let pc: Option<(String, Option<String>, String)> = sqlx::query_as(&tx.sql(
         "SELECT pc.clinic_id, pc.token_prefix, p.name FROM practitioner_clinics pc JOIN practitioners p ON p.id = pc.practitioner_id \
          WHERE pc.practitioner_id = ? AND pc.is_active = 1 AND p.status = 'active' AND (? IS NULL OR pc.clinic_id = ?) ORDER BY pc.clinic_id LIMIT 1",
@@ -123,7 +128,9 @@ pub async fn check_in(tx: &mut Tx, c: &CheckIn, user_id: Option<&str>) -> Result
     let now = now_ms();
     let id = clinicflow_domain::new_id();
     let encounter_no = tx.issue_number(numbering::ENCOUNTER, &clinic_id).await?;
-    let status = if c.pay_first { EncounterStatus::Planned } else { EncounterStatus::Arrived };
+    // By the desk's choice, or by the clinic's rule.
+    let wait = c.pay_first || super::pay_first::on(tx, "visit", &clinic_id).await?;
+    let status = if wait { EncounterStatus::Planned } else { EncounterStatus::Arrived };
     let q = tx.sql(
         "INSERT INTO encounters (id, encounter_no, clinic_id, practitioner_id, patient_id, class, type, source, status, priority, visit_date, arrived_at, notes, created_by, created_at, version, updated_at, updated_by_device) \
          VALUES (?, ?, ?, ?, ?, 'ambulatory', ?, 'reception', ?, 'normal', ?, ?, ?, ?, ?, 1, ?, ?)",
@@ -138,7 +145,7 @@ pub async fn check_in(tx: &mut Tx, c: &CheckIn, user_id: Option<&str>) -> Result
         .bind(if c.pay_first { "appointment" } else { "walk_in" })
         .bind(status.as_str())
         .bind(&day)
-        .bind((!c.pay_first).then_some(now))
+        .bind((!wait).then_some(now))
         .bind(Some(c.reason.trim()).filter(|s| !s.is_empty()))
         .bind(user_id)
         .bind(now)
@@ -157,12 +164,19 @@ pub async fn check_in(tx: &mut Tx, c: &CheckIn, user_id: Option<&str>) -> Result
     let prefix = prefix.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| numbering::initials(&doctor_name));
     issue_token(tx, &clinic_id, &c.practitioner_id, &prefix, &id, &c.patient_id).await?;
     super::patients::link_clinic(tx, &c.patient_id, &clinic_id).await?;
-    if c.charges.is_empty() {
+    if let Some(bill) = paid_bill {
+        super::lab::update(tx, "invoices", bill, &[("encounter_id", super::lab::V::T(Some(&id)))]).await?;
+    } else if c.charges.is_empty() {
         add_consultation(tx, &id, &clinic_id, &c.practitioner_id, &doctor_name, c.follow_up, user_id).await?;
     } else {
         add_charges(tx, &id, &c.charges, user_id).await?;
     }
-    if c.pay_first {
+    let mut wait = wait;
+    if wait && !c.pay_first && !super::pay_first::owes(tx, &id).await? {
+        set_status(tx, &id, EncounterStatus::Arrived, user_id).await?;
+        wait = false;
+    }
+    if wait {
         let r = row(tx, &id).await?;
         notifications::notify(
             tx,
@@ -171,7 +185,7 @@ pub async fn check_in(tx: &mut Tx, c: &CheckIn, user_id: Option<&str>) -> Result
                 clinic_id: Some(&clinic_id),
                 kind: "billing.ready",
                 title: format!("Pay before check-in: {}, {}", r.patient_name, r.token.unwrap_or_default()),
-                body: "Booked visit waiting to pay.".into(),
+                body: "This visit waits until it is paid.".into(),
                 action_url: Some("/billing".into()),
                 urgent: false,
             },
@@ -378,6 +392,51 @@ async fn insert_line(tx: &mut Tx, invoice_id: &str, l: &Line<'_>) -> Result<()> 
 
 /// The consultation for a check-in, as today's ClinicFlow does it (AppointmentFees): the doctor's fee at this clinic
 /// (the follow-up fee for a follow-up visit), else the clinic's price of the CONSULT service. A zero fee adds nothing.
+/// The consultation as a line of a bill.
+pub(crate) struct Consultation {
+    pub service_id: Option<String>,
+    pub description: String,
+    pub amount: i64,
+    pub tax_rate: i64,
+}
+
+/// What a doctor asks for a visit at a clinic: their own fee, else the price of the CONSULT service. None: free.
+pub(crate) async fn consultation(
+    db: &Db,
+    conn: &mut sqlx::AnyConnection,
+    clinic_id: &str,
+    doctor: &str,
+    doctor_name: &str,
+    follow_up: bool,
+) -> Result<Option<Consultation>> {
+    let (fee, follow_fee): (Option<i64>, Option<i64>) = sqlx::query_as(
+        &db.sql("SELECT consultation_fee, follow_up_fee FROM practitioner_clinics WHERE practitioner_id = ? AND clinic_id = ? AND deleted_at IS NULL"),
+    )
+    .bind(doctor)
+    .bind(clinic_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .unwrap_or((None, None));
+    let svc: Option<(String, i64, i64)> = sqlx::query_as(&db.sql(
+        "SELECT s.id, COALESCE(sp.price, s.default_price), COALESCE(sp.tax_rate, s.tax_rate) FROM services s \
+         LEFT JOIN service_prices sp ON sp.service_id = s.id AND sp.clinic_id = ? AND sp.is_active = 1 AND sp.deleted_at IS NULL \
+         WHERE s.code = 'CONSULT' AND s.is_active = 1 AND s.deleted_at IS NULL",
+    ))
+    .bind(clinic_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let amount = match (follow_up, follow_fee) {
+        (true, Some(f)) => f,
+        _ => fee.or(svc.as_ref().map(|s| s.1)).unwrap_or(0),
+    };
+    Ok((amount > 0).then(|| Consultation {
+        tax_rate: svc.as_ref().map(|s| s.2).unwrap_or(0),
+        service_id: svc.map(|s| s.0),
+        description: format!("{} — {doctor_name}", if follow_up { "Follow-up consultation" } else { "Consultation" }),
+        amount,
+    }))
+}
+
 async fn add_consultation(
     tx: &mut Tx,
     encounter_id: &str,
@@ -387,38 +446,16 @@ async fn add_consultation(
     follow_up: bool,
     user_id: Option<&str>,
 ) -> Result<()> {
-    let (fee, follow_fee): (Option<i64>, Option<i64>) = sqlx::query_as(
-        &tx.sql("SELECT consultation_fee, follow_up_fee FROM practitioner_clinics WHERE practitioner_id = ? AND clinic_id = ? AND deleted_at IS NULL"),
-    )
-    .bind(doctor)
-    .bind(clinic_id)
-    .fetch_optional(&mut *tx.tx)
-    .await?
-    .unwrap_or((None, None));
-    let svc: Option<(String, i64, i64)> = sqlx::query_as(&tx.sql(
-        "SELECT s.id, COALESCE(sp.price, s.default_price), COALESCE(sp.tax_rate, s.tax_rate) FROM services s \
-         LEFT JOIN service_prices sp ON sp.service_id = s.id AND sp.clinic_id = ? AND sp.is_active = 1 AND sp.deleted_at IS NULL \
-         WHERE s.code = 'CONSULT' AND s.is_active = 1 AND s.deleted_at IS NULL",
-    ))
-    .bind(clinic_id)
-    .fetch_optional(&mut *tx.tx)
-    .await?;
-    let amount = match (follow_up, follow_fee) {
-        (true, Some(f)) => f,
-        _ => fee.or(svc.as_ref().map(|s| s.1)).unwrap_or(0),
-    };
-    if amount <= 0 {
-        return Ok(());
-    }
+    let db = tx.db().clone();
+    let Some(c) = consultation(&db, &mut tx.tx, clinic_id, doctor, doctor_name, follow_up).await? else { return Ok(()) };
     let invoice_id = draft_invoice(tx, encounter_id, user_id).await?;
-    let description = format!("{} — {doctor_name}", if follow_up { "Follow-up consultation" } else { "Consultation" });
     let line = Line {
-        service_id: svc.as_ref().map(|s| s.0.as_str()),
+        service_id: c.service_id.as_deref(),
         practitioner_id: Some(doctor),
-        description: &description,
+        description: &c.description,
         quantity: 1,
-        unit_price: amount,
-        tax_rate: svc.as_ref().map(|s| s.2).unwrap_or(0),
+        unit_price: c.amount,
+        tax_rate: c.tax_rate,
     };
     insert_line(tx, &invoice_id, &line).await
 }

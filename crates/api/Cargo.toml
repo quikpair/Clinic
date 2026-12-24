@@ -32,3 +32,4 @@ zip = { version = "9.1", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 ring = "0.17"
 sqlx.workspace = true
+rsa = "0.9"

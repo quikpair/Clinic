@@ -206,6 +206,7 @@ async fn booking_desk_waitlist_and_online() {
             patient_id: fathima.clone(),
             preferred_date: tomorrow.clone(),
             period: Some("morning".into()),
+            ..Default::default()
         },
         "reception",
     )
