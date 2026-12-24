@@ -27,6 +27,7 @@ pub const EVENTS: &[(&str, &str, &str)] = &[
     ("radiology.report_released", "Scan report ready", "Reports"),
     ("payment.received", "Payment received", "Bills"),
     ("payment.refunded", "Refund given", "Bills"),
+    ("billing.dues_reminder", "Reminder of an unpaid bill, when staff press Remind", "Bills"),
 ];
 
 const OFF: &str = "patient_messages.off";
@@ -51,6 +52,10 @@ pub async fn switches(db: &Db) -> Result<Vec<Switch>> {
         sqlx::query_scalar(&db.sql("SELECT value FROM organization_settings WHERE key = ? AND deleted_at IS NULL")).bind(OFF).fetch_optional(db.pool()).await?;
     let off = off_list(v.map(|v| serde_json::from_str::<String>(&v).unwrap_or(v))).await;
     Ok(EVENTS.iter().map(|(event, label, group)| Switch { event, label, group, on: !off.iter().any(|o| o == event) }).collect())
+}
+
+pub(crate) async fn is_on(tx: &mut Tx, event: &str) -> Result<bool> {
+    Ok(!off_list(tx.setting(OFF).await?).await.iter().any(|e| e == event))
 }
 
 pub async fn set_switch(tx: &mut Tx, event: &str, on: bool) -> Result<()> {
@@ -153,6 +158,7 @@ pub fn push_text(event: &str, first_name: &str, detail: &str, clinic: &str) -> (
         "radiology.report_released" => "Your scan report is ready",
         "payment.received" => "We received your payment",
         "payment.refunded" => "Your refund is given",
+        "billing.dues_reminder" => "An amount is still to be paid",
         "visit.feedback_request" => "How was your visit?",
         _ => "Message from the clinic",
     };

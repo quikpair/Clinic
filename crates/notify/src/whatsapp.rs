@@ -826,6 +826,7 @@ pub fn template_name(event: &str) -> Option<&'static str> {
         "radiology.report_released" => "cf_scan_report",
         "payment.received" => "cf_payment_received",
         "payment.refunded" => "cf_payment_refunded",
+        "billing.dues_reminder" => "cf_dues_reminder",
         "followup.reminder" => "cf_followup_reminder",
         "visit.feedback_request" => "cf_visit_feedback",
         _ => return None,

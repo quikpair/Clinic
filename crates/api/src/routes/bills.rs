@@ -19,6 +19,7 @@ pub fn routes() -> Router<AppState> {
         .route("/billing/bills/{id}/void", post(void))
         .route("/billing/bills/{id}/refund", post(refund))
         .route("/billing/outstanding", get(outstanding))
+        .route("/billing/outstanding/{patient}/remind", post(remind))
         .route("/billing/accounts/{id}", get(account))
         .route("/billing/accounts/{id}/settle", post(settle))
         .route("/billing/collections", get(collections))
@@ -90,6 +91,12 @@ struct Kind {
 async fn outstanding(a: Auth, Query(k): Query<Kind>) -> ApiResult<Json<Value>> {
     need(&a, Permission::BillingReports)?;
     ok(bills::outstanding(&a.db, &k.kind).await?)
+}
+
+/// A WhatsApp reminder of what the patient owes, at most once a day.
+async fn remind(a: Auth, Path(patient): Path<String>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::BillingReports)?;
+    ok(json!({"owed": bills::remind_dues(&a.db, &patient).await?}))
 }
 
 async fn account(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {

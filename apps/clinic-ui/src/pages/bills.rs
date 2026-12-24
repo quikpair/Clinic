@@ -138,6 +138,11 @@ struct Owed {
     bills: i64,
     ageing: [i64; 4],
     owed: i64,
+    has_phone: bool,
+    reminded_at: Option<i64>,
+    reminded_today: bool,
+    #[serde(default)]
+    not_sent: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -510,6 +515,7 @@ fn OwedPart() -> impl IntoView {
     let kind = RwSignal::new("accounts");
     let data = RwSignal::new(None::<Outstanding>);
     let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
     let open = RwSignal::new(None::<String>);
     let load = move || get(format!("/billing/outstanding?kind={}", kind.get_untracked()), data, error);
     Effect::new(move |_| {
@@ -536,9 +542,29 @@ fn OwedPart() -> impl IntoView {
                                 let (id, id2) = (o.id.clone(), o.id.clone());
                                 let accounts = kind.get_untracked() == "accounts";
                                 let ages: Vec<String> = ["0–30 d", "31–60 d", "61–90 d", "90+ d"].iter().zip(o.ageing).filter(|(_, v)| *v > 0).map(|(k, v)| format!("{k} {}", rs(v))).collect();
+                                if !accounts {
+                                    return view! {
+                                        <div class="li" role="listitem">
+                                            <span class="grow">
+                                                <strong>{o.name.clone()}</strong>
+                                                <div class="sub">{format!("{} · {} bill{}", o.detail.clone().unwrap_or_default(), o.bills, if o.bills == 1 { "" } else { "s" })}</div>
+                                                <div class="sub">{ages.join(" · ")}</div>
+                                                {o.reminded_at.map(|at| view! { <div class="sub">{if o.reminded_today { "Reminded today".to_owned() } else { format!("Last reminded {}", day_text(&day_of(at))) }}</div> })}
+                                                {o.not_sent.clone().map(|why| view! { <div class="sub late">{format!("Reminder not sent: {why}")}</div> })}
+                                            </span>
+                                            <b class="mono">{rs(o.owed)}</b>
+                                            {if o.has_phone {
+                                                view! { <button class="btn small" disabled=move || o.reminded_today || busy.get() aria-label=format!("Remind {}", o.name)
+                                                    on:click=move |_| save(format!("/billing/outstanding/{id}/remind"), json!({}), busy, error, move |_| load())>"Remind"</button> }.into_any()
+                                            } else {
+                                                view! { <span class="sub">"No phone"</span> }.into_any()
+                                            }}
+                                        </div>
+                                    }.into_any();
+                                }
                                 view! {
                                     <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str())
-                                        on:click=move |_| if accounts { open.set(Some(id.clone())) }>
+                                        on:click=move |_| open.set(Some(id.clone()))>
                                         <span class="grow">
                                             <strong>{o.name.clone()}</strong>
                                             <div class="sub">{format!("{}{} bill{}", o.detail.clone().map(|d| format!("{} · ", kind_word(&d))).unwrap_or_default(), o.bills, if o.bills == 1 { "" } else { "s" })}</div>
@@ -546,13 +572,13 @@ fn OwedPart() -> impl IntoView {
                                         </span>
                                         <b class="mono">{rs(o.owed)}</b>
                                     </button>
-                                }
+                                }.into_any()
                             }).collect_view()}
                         </div>
                     }.into_any(),
                 }}
                 <Show when=move || kind.get() == "patients">
-                    <p class="section muted small">"Patients' dues are collected at the Billing counter (earlier dues)."</p>
+                    <p class="section muted small">"Remind sends a WhatsApp message with the amount, once a day at most. Dues are collected at the Billing counter (earlier dues)."</p>
                 </Show>
             </div>
             {move || open.get().map(|id| view! { <AccountPanel id=id close=Callback::new(move |_| open.set(None)) reload=Callback::new(move |_| load())/> })}

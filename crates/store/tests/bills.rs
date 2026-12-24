@@ -4,7 +4,7 @@
 
 use clinicflow_domain::billing::Method;
 use clinicflow_store::repo::bills::{self, BillsQ, RefundIn};
-use clinicflow_store::repo::{billing, demo, patient_record};
+use clinicflow_store::repo::{billing, demo, patient_messages, patient_record};
 use clinicflow_store::{Db, today};
 
 async fn fresh() -> (Db, std::path::PathBuf) {
@@ -101,6 +101,34 @@ async fn void_refund_settle_and_collections() {
     assert_eq!((row.owed, row.ageing[0]), (lakshmi.total, lakshmi.total));
     assert_eq!(owed.accounts_total, lakshmi.total);
     let patients = bills::outstanding(&db, "patients").await.unwrap();
+    // Reminders: once a day, not for someone who owes nothing, and one that could not go out does not count.
+    let joseph_id = &card("Joseph Varghese").patient_id;
+    assert!(bills::remind_dues(&db, joseph_id).await.is_err(), "the only bill was voided");
+    let who = patients.rows.iter().find(|r| r.has_phone).expect("a patient with a phone owes money").clone();
+    assert_eq!((who.reminded_at, who.reminded_today), (None, false));
+    let row = async || bills::outstanding(&db, "patients").await.unwrap().rows.into_iter().find(|r| r.id == who.id).unwrap();
+    let log =
+        async || patient_messages::log(&db, Some(&who.id), 50).await.unwrap().into_iter().filter(|m| m.event == "billing.dues_reminder").collect::<Vec<_>>();
+    let mut tx = db.begin().await.unwrap();
+    patient_messages::set_switch(&mut tx, "billing.dues_reminder", false).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(bills::remind_dues(&db, &who.id).await.is_err(), "switched off");
+    let mut tx = db.begin().await.unwrap();
+    patient_messages::set_switch(&mut tx, "billing.dues_reminder", true).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(bills::remind_dues(&db, &who.id).await.unwrap(), who.owed);
+    assert!(bills::remind_dues(&db, &who.id).await.is_err(), "once a day");
+    let sent = log().await;
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].detail.starts_with(&clinicflow_domain::Paise(who.owed).to_string()));
+    assert!(row().await.reminded_today);
+    patient_messages::mark(&db, &sent[0].id, "skipped", Some("WhatsApp is not connected")).await.unwrap();
+    let r = row().await;
+    assert!(!r.reminded_today);
+    assert_eq!(r.not_sent.as_deref(), Some("WhatsApp is not connected"));
+    bills::remind_dues(&db, &who.id).await.unwrap();
+    assert_eq!(log().await.len(), 2);
+    assert_eq!(row().await.not_sent, None);
     assert!(patients.patients_total > 0, "the demo's earlier dues");
     assert!(!patients.rows.iter().any(|r| r.name == "Lakshmi Devi" && r.owed == lakshmi.total));
     let clinic: String = sqlx::query_scalar("SELECT id FROM clinics LIMIT 1").fetch_one(db.pool()).await.unwrap();

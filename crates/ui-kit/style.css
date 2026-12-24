@@ -91,6 +91,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .note.bad{background:var(--bad-soft);color:var(--bad-d)}
 .note.ok{background:var(--ok-soft);color:var(--ok-d)}
 .note.warn{background:var(--haldi-soft);color:var(--haldi-ink)}
+.sub.late{color:var(--haldi-ink);font-weight:600}
 .empty{padding:44px 20px;text-align:center;display:grid;gap:4px;justify-items:center}
 .empty-title{font-weight:700;font-size:16px}
 .empty .muted{max-width:36ch}

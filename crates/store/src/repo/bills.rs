@@ -365,6 +365,12 @@ pub struct Owed {
     /// 0–30, 31–60, 61–90, over 90 days.
     pub ageing: [i64; 4],
     pub owed: i64,
+    /// Patients only: can be reminded by message, and when that last went out.
+    pub has_phone: bool,
+    pub reminded_at: Option<i64>,
+    pub reminded_today: bool,
+    /// Why the newest reminder did not go out.
+    pub not_sent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -385,16 +391,16 @@ fn bucket(day: &str, today: &str) -> usize {
 
 /// `kind`: patients (by visit day) or accounts (by due date).
 pub async fn outstanding(db: &Db, kind: &str) -> Result<Outstanding> {
-    type R = (String, String, Option<String>, String, i64, Option<String>);
+    type R = (String, String, Option<String>, String, i64, Option<String>, Option<String>);
     let open = "i.balance > 0 AND i.status IN ('issued', 'partially_paid') AND i.deleted_at IS NULL";
     let patients: Vec<R> = sqlx::query_as(&db.sql(&format!(
-        "SELECT p.id, TRIM(COALESCE(p.given_name, '') || ' ' || COALESCE(p.family_name, '')), p.mrn || ' · ' || COALESCE(p.phone, ''), i.visit_date, i.balance, CAST(NULL AS TEXT) \
+        "SELECT p.id, TRIM(COALESCE(p.given_name, '') || ' ' || COALESCE(p.family_name, '')), p.mrn || ' · ' || COALESCE(p.phone, ''), i.visit_date, i.balance, CAST(NULL AS TEXT), p.phone_e164 \
          FROM invoices i JOIN patients p ON p.id = i.patient_id WHERE {open} AND i.credit_account_id IS NULL"
     )))
     .fetch_all(db.pool())
     .await?;
     let accounts: Vec<R> = sqlx::query_as(&db.sql(&format!(
-        "SELECT a.id, a.name, a.type, i.visit_date, i.balance, i.due_date FROM invoices i JOIN credit_accounts a ON a.id = i.credit_account_id WHERE {open}"
+        "SELECT a.id, a.name, a.type, i.visit_date, i.balance, i.due_date, CAST(NULL AS TEXT) FROM invoices i JOIN credit_accounts a ON a.id = i.credit_account_id WHERE {open}"
     )))
     .fetch_all(db.pool())
     .await?;
@@ -402,8 +408,29 @@ pub async fn outstanding(db: &Db, kind: &str) -> Result<Outstanding> {
     let accounts_total = accounts.iter().map(|r| r.4).sum();
     let t = today();
     let mut by: BTreeMap<String, Owed> = BTreeMap::new();
-    for (id, name, detail, visit, balance, due) in if kind == "accounts" { accounts } else { patients } {
-        let o = by.entry(id.clone()).or_insert_with(|| Owed { id, name, detail, bills: 0, ageing: [0; 4], owed: 0 });
+    // When each patient was last reminded, and why the newest try did not go out.
+    let mut reminded: BTreeMap<String, (Option<i64>, Option<String>)> = BTreeMap::new();
+    let tries: Vec<(String, i64, String, Option<String>)> = sqlx::query_as(
+        &db.sql("SELECT patient_id, created_at, status, error FROM patient_messages WHERE event = ? AND deleted_at IS NULL ORDER BY created_at, id"),
+    )
+    .bind(DUES)
+    .fetch_all(db.pool())
+    .await?;
+    for (patient, at, status, error) in tries {
+        let r = reminded.entry(patient).or_default();
+        if status == "queued" || status == "sent" {
+            *r = (Some(at), None);
+        } else {
+            r.1 = Some(error.unwrap_or_else(|| "it failed".into()));
+        }
+    }
+    let midnight = crate::db::day_ms(&t);
+    for (id, name, detail, visit, balance, due, phone) in if kind == "accounts" { accounts } else { patients } {
+        let o = by.entry(id.clone()).or_insert_with(|| {
+            let (reminded_at, not_sent) = reminded.get(&id).cloned().unwrap_or_default();
+            let reminded_today = reminded_at.is_some_and(|at| at >= midnight);
+            Owed { id, name, detail, bills: 0, ageing: [0; 4], owed: 0, has_phone: phone.is_some(), reminded_at, reminded_today, not_sent }
+        });
         o.bills += 1;
         o.owed += balance;
         // Accounts age from the due date: a bill not yet due is in the first bucket.
@@ -413,6 +440,48 @@ pub async fn outstanding(db: &Db, kind: &str) -> Result<Outstanding> {
     let mut rows: Vec<Owed> = by.into_values().collect();
     rows.sort_by(|a, b| b.owed.cmp(&a.owed).then(a.name.cmp(&b.name)));
     Ok(Outstanding { rows, patients_total, accounts_total })
+}
+
+const DUES: &str = "billing.dues_reminder";
+
+/// Remind a patient of what they still owe (their own bills, not an insurer's), at most once a day. A message that
+/// could not go out does not count. Returns the amount.
+pub async fn remind_dues(db: &Db, patient_id: &str) -> Result<i64> {
+    let mut tx = db.begin().await?;
+    let q = tx.sql("SELECT phone_e164 FROM patients WHERE id = ? AND deleted_at IS NULL");
+    let phone: Option<String> = sqlx::query_scalar(&q).bind(patient_id).fetch_optional(&mut *tx.tx).await?.ok_or(StoreError::NotFound)?;
+    if phone.is_none() {
+        return Err(StoreError::Invalid("This patient has no phone number".into()));
+    }
+    if !super::patient_messages::is_on(&mut tx, DUES).await? {
+        return Err(StoreError::Invalid("Payment reminders are switched off in Settings, Patient messages".into()));
+    }
+    let q = tx.sql(
+        "SELECT balance, clinic_id FROM invoices WHERE patient_id = ? AND credit_account_id IS NULL AND balance > 0 AND status IN ('issued', 'partially_paid') \
+         AND deleted_at IS NULL ORDER BY visit_date DESC, created_at DESC",
+    );
+    let open: Vec<(i64, String)> = sqlx::query_as(&q).bind(patient_id).fetch_all(&mut *tx.tx).await?;
+    let Some((_, clinic)) = open.first() else {
+        return Err(StoreError::Conflict("This patient owes nothing now".into()));
+    };
+    let owed: i64 = open.iter().map(|b| b.0).sum();
+    let q = tx.sql("SELECT status FROM patient_messages WHERE patient_id = ? AND event = ? AND created_at >= ? AND deleted_at IS NULL");
+    let today_sent: Vec<String> = sqlx::query_scalar(&q).bind(patient_id).bind(DUES).bind(crate::db::day_ms(&today())).fetch_all(&mut *tx.tx).await?;
+    if today_sent.iter().any(|s| s == "queued" || s == "sent") {
+        return Err(StoreError::Conflict("Already reminded today".into()));
+    }
+    let on = if open.len() > 1 { format!(" on {} bills", open.len()) } else { String::new() };
+    let t = super::patient_messages::Tell {
+        event: DUES,
+        patient_id,
+        clinic_id: Some(clinic),
+        detail: format!("{}{on}", clinicflow_domain::Paise(owed)),
+        // The same key for two presses at once; a new one after a try that failed.
+        key: format!("{patient_id}:{}:{}", today(), today_sent.len()),
+    };
+    super::patient_messages::tell(&mut tx, t).await?;
+    tx.commit().await?;
+    Ok(owed)
 }
 
 #[derive(Debug, Clone, Serialize)]
