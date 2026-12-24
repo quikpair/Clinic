@@ -32,6 +32,7 @@ pub fn routes() -> Router<AppState> {
         .route("/devices/pair", post(pair))
         .route("/device/tv", get(tv))
         .route("/device/kiosk", get(kiosk_info))
+        .route("/device/live", get(tv_live))
         .route("/device/kiosk/otp", post(kiosk_otp))
         .route("/device/kiosk/verify", post(kiosk_verify))
         .route("/device/kiosk/check-in", post(kiosk_check_in))
@@ -181,6 +182,11 @@ async fn device(s: &AppState, h: &HeaderMap, kind: &str) -> Result<(Tenant, Db, 
 async fn tv(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let (t, db, d) = device(&s, &h, "tv").await?;
     Ok(Json(json!({"company": t.name, "clinic": d.clinic_name, "name": d.name, "columns": q::tv(&db, &d).await?, "now": clinicflow_store::now_ms()})))
+}
+
+async fn tv_live(State(s): State<AppState>, h: HeaderMap, Query(q): Query<super::Since>) -> ApiResult<Json<Value>> {
+    let (_, db, _) = device(&s, &h, "tv").await?;
+    Ok(super::changes(&db, &q).await)
 }
 
 async fn kiosk_info(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {

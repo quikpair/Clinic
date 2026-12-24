@@ -38,12 +38,29 @@ use serde_json::{Value, json};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
+#[derive(serde::Deserialize)]
+pub(crate) struct Since {
+    since: Option<i64>,
+}
+
+/// What changed after `since`: answered at once, or when the next change comes, or empty after 25 seconds. Only the
+/// names of tables, so any signed-in person may ask.
+pub(crate) async fn changes(db: &clinicflow_store::Db, q: &Since) -> Json<Value> {
+    let (now, tables) = db.live().changed(q.since, std::time::Duration::from_secs(25)).await;
+    Json(json!({"now": now, "tables": tables}))
+}
+
+async fn live(a: Auth, axum::extract::Query(q): axum::extract::Query<Since>) -> Json<Value> {
+    changes(&a.db, &q).await
+}
+
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(|| async { Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})) }))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/me", get(me))
+        .route("/live", get(live))
         .merge(clinic::routes())
         .merge(billing::routes())
         .merge(pharmacy::routes())

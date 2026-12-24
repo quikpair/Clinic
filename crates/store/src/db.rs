@@ -1,8 +1,10 @@
+use crate::live::Live;
 use crate::{Result, migrate};
 use clinicflow_domain::hlc::Clock;
 use serde_json::Value;
 use sqlx::any::{AnyPoolOptions, install_default_drivers};
 use sqlx::{Any, AnyPool, Executor};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -44,9 +46,15 @@ pub struct Db {
     backend: Backend,
     device_id: Arc<str>,
     clock: Arc<Mutex<Clock>>,
+    live: Arc<Live>,
 }
 
 impl Db {
+    /// Who waits for changes here.
+    pub fn live(&self) -> &Live {
+        &self.live
+    }
+
     /// Is this the same open database?
     pub fn same(&self, other: &Db) -> bool {
         Arc::ptr_eq(&self.clock, &other.clock)
@@ -99,7 +107,7 @@ impl Db {
             })
             .connect(&url)
             .await?;
-        Ok(Db { pool, backend, device_id: device_id.into(), clock: Arc::new(Mutex::new(Clock::default())) })
+        Ok(Db { pool, backend, device_id: device_id.into(), clock: Arc::new(Mutex::new(Clock::default())), live: Arc::new(Live::new(now_ms())) })
     }
 
     pub async fn migrate_tenant(&self) -> Result<()> {
@@ -151,7 +159,7 @@ impl Db {
             Backend::Sqlite => self.pool.begin_with("BEGIN IMMEDIATE").await?,
             Backend::Postgres => self.pool.begin().await?,
         };
-        Ok(Tx { tx, db: self.clone() })
+        Ok(Tx { tx, db: self.clone(), touched: BTreeSet::new() })
     }
 }
 
@@ -182,6 +190,7 @@ pub(crate) fn rewrite(backend: Backend, q: &str) -> String {
 pub struct Tx {
     pub tx: sqlx::Transaction<'static, Any>,
     db: Db,
+    touched: BTreeSet<String>,
 }
 
 impl Tx {
@@ -218,7 +227,15 @@ impl Tx {
             .bind(data.to_string())
             .execute(&mut *self.tx)
             .await?;
+        self.touch(table);
         Ok(())
+    }
+
+    /// Screens showing `table` load again once this is committed.
+    pub fn touch(&mut self, table: &str) {
+        if !self.touched.contains(table) {
+            self.touched.insert(table.to_owned());
+        }
     }
 
     /// Make sure a series hands out nothing below `next` (numbers already used on another device).
@@ -290,6 +307,7 @@ impl Tx {
 
     pub async fn commit(self) -> Result<()> {
         self.tx.commit().await?;
+        self.db.live.tell(self.touched);
         Ok(())
     }
     /// Undo everything now (dropping a Tx also rolls back, but later, in the background).

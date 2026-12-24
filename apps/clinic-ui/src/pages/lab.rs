@@ -182,12 +182,7 @@ fn LabWork(on_lists: Callback<()>) -> impl IntoView {
         stage.track();
         load();
     });
-    let tick = set_interval_with_handle(load, std::time::Duration::from_secs(20)).ok();
-    on_cleanup(move || {
-        if let Some(t) = tick {
-            t.clear();
-        }
-    });
+    crate::live::refresh(&["lab_orders", "lab_order_items", "lab_results", "lab_reports", "lab_samples", "payments", "invoices"], 60, load);
     let reload = Callback::new(move |_| load());
     view! {
         <div class="page">

@@ -91,12 +91,7 @@ pub fn Vitals() -> impl IntoView {
         })
     };
     load();
-    let tick = set_interval_with_handle(load, std::time::Duration::from_secs(20)).ok();
-    on_cleanup(move || {
-        if let Some(t) = tick {
-            t.clear();
-        }
-    });
+    crate::live::refresh(&["queue_tokens", "queues", "encounters", "practitioners", "observations"], 60, load);
     view! {
         <div class="page">
             <p class="muted small">"Waiting patients. Tap one to take vitals."</p>

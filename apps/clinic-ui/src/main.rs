@@ -2,6 +2,7 @@
 
 mod api;
 mod app;
+mod live;
 mod model;
 mod pages;
 mod platform;

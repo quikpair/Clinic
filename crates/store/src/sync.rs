@@ -216,6 +216,7 @@ pub async fn apply(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>]) -> Resul
             out.skipped += 1;
             continue;
         }
+        tx.touch(&t.name);
         let mut row = row.clone();
         row.insert("synced_at".into(), Value::from(tx.hlc()));
         let mut q = if here.is_some() { sqlx::query(&update) } else { sqlx::query(&insert) };

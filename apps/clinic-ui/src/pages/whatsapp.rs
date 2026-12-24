@@ -352,18 +352,9 @@ fn Inbox() -> impl IntoView {
         thread.set(None);
         load_thread();
     });
-    let tick = set_interval_with_handle(
-        move || {
-            load_list();
-            load_thread();
-        },
-        std::time::Duration::from_secs(5),
-    )
-    .ok();
-    on_cleanup(move || {
-        if let Some(h) = tick {
-            h.clear();
-        }
+    crate::live::refresh(&["whatsapp_conversations", "whatsapp_messages"], 30, move || {
+        load_list();
+        load_thread();
     });
 
     let send = move || {

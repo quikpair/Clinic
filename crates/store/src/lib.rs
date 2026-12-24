@@ -4,6 +4,7 @@
 //! change log in the same transaction (doc 03).
 
 mod db;
+pub mod live;
 mod migrate;
 pub mod outbox;
 pub mod platform;

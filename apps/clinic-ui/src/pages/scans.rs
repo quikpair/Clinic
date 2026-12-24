@@ -195,12 +195,7 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
         stage.track();
         load();
     });
-    let tick = set_interval_with_handle(load, std::time::Duration::from_secs(20)).ok();
-    on_cleanup(move || {
-        if let Some(t) = tick {
-            t.clear();
-        }
-    });
+    crate::live::refresh(&["scan_orders", "scan_exams", "scan_reports", "payments", "invoices"], 60, load);
     let reload = Callback::new(move |_| load());
     view! {
         <div class="page">

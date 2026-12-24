@@ -212,13 +212,9 @@ fn Shell(session: Session) -> impl IntoView {
         })
     };
     load_notes();
-    // Hand-overs (doctor finished, pay first, WhatsApp chat waiting) show up within half a minute.
-    let interval = set_interval_with_handle(load_notes, std::time::Duration::from_secs(30)).ok();
-    on_cleanup(move || {
-        if let Some(h) = interval {
-            h.clear();
-        }
-    });
+    // Hand-overs (doctor finished, pay first, WhatsApp chat waiting) show up at once.
+    crate::live::listen(false);
+    crate::live::refresh(&["app_notifications"], 60, load_notes);
 
     let sign_out = move |_| {
         spawn_local(async move {

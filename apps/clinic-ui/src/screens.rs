@@ -172,12 +172,8 @@ fn Tv(on_unpaired: Callback<()>) -> impl IntoView {
         })
     };
     load();
-    let tick = set_interval_with_handle(load, std::time::Duration::from_secs(4)).ok();
-    on_cleanup(move || {
-        if let Some(t) = tick {
-            t.clear();
-        }
-    });
+    crate::live::listen(true);
+    crate::live::refresh(&["queue_tokens", "queues", "encounters", "practitioners"], 30, load);
     view! {
         <main class="tv">
             <header class="tv-head">

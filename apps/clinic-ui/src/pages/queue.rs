@@ -130,12 +130,7 @@ pub fn Queue(doctor_view: bool) -> impl IntoView {
         })
     };
     load();
-    let tick = set_interval_with_handle(load, std::time::Duration::from_secs(10)).ok();
-    on_cleanup(move || {
-        if let Some(t) = tick {
-            t.clear();
-        }
-    });
+    crate::live::refresh(&["queue_tokens", "queues", "encounters", "practitioners", "appointments", "invoices", "payments"], 60, load);
 
     // Every action answers with the changed queue or token; reload the board either way.
     let run = Callback::new(move |(path, body): (String, Value)| {
