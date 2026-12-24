@@ -108,6 +108,10 @@ pub async fn availability(db: &Db, doctor_id: &str, clinic_id: &str, date: &str)
             blocks.push(Block { start: a, end: b });
         }
     }
+    let closures = super::closures::on_day(db, clinic_id, date).await?;
+    for c in &closures {
+        blocks.push(Block { start: cut(&c.starts_at, true), end: cut(&c.ends_at, false) });
+    }
     let taken: Vec<String> = sqlx::query_scalar(&db.sql(&format!(
         "SELECT starts_at FROM appointments WHERE practitioner_id = ? AND starts_at >= ? AND starts_at <= ? AND token_number IS NULL AND {ACTIVE} AND deleted_at IS NULL"
     )))
@@ -129,7 +133,8 @@ pub async fn availability(db: &Db, doctor_id: &str, clinic_id: &str, date: &str)
     .fetch_all(db.pool())
     .await?;
     let tokens: Vec<(String, i64, i64)> = tokens.into_iter().filter_map(|(s, n, h)| s.split_once('T').map(|(_, t)| (t.to_owned(), n, h))).collect();
-    Ok(booking::day(&sessions, &blocks, &taken, &tokens, (date == today).then_some(now.as_str())))
+    let day = booking::day(&sessions, &blocks, &taken, &tokens, (date == today).then_some(now.as_str()));
+    Ok(Day { closed: closures.into_iter().next().map(|c| c.reason), ..day })
 }
 
 // ---------------------------------------------------------------- appointments
@@ -493,6 +498,9 @@ async fn offer_freed(tx: &mut Tx, a: &Appointment) -> Result<()> {
     let date = &a.starts_at[..10];
     let time = a.starts_at.get(11..16).unwrap_or("00:00");
     let part = booking::part(time);
+    if super::closures::covers(tx, &a.clinic_id, &a.starts_at).await? {
+        return Ok(());
+    }
     let q = tx.sql(
         "SELECT w.id, p.full_name FROM appointment_waitlist w JOIN patients p ON p.id = w.patient_id WHERE w.clinic_id = ? AND w.status = 'waiting' \
          AND (w.practitioner_id IS NULL OR w.practitioner_id = ?) AND w.preferred_from <= ? AND w.preferred_to >= ? AND (w.preferred_time = 'any' OR w.preferred_time = ?) \
@@ -772,10 +780,28 @@ pub async fn bulk_cancel(db: &Db, b: &BulkInput, user: Option<&str>) -> Result<B
     tx.log("appointment_cancellation_batches", &batch, "insert", &json!({"cancelled": p.cancel.len()})).await?;
     let mut cancelled = Vec::new();
     for a in &p.cancel {
-        cancelled.push(get_tx(&mut tx, &a.id).await?);
+        let a = get_tx(&mut tx, &a.id).await?;
+        tell_patient(&mut tx, &a, "appointment.cancelled").await?;
+        cancelled.push(a);
     }
     tx.commit().await?;
     Ok(BulkDone { cancelled, skipped: p.skipped, blocked: b.block })
+}
+
+/// Bookings of a clinic in a period whose time is not over and whose patients have not reached yet.
+pub(crate) async fn to_come(tx: &mut Tx, clinic_id: &str, from: &str, to: &str, now: &str) -> Result<Vec<Appointment>> {
+    let q = tx.sql(&format!(
+        "{ROW} WHERE a.clinic_id = ? AND a.starts_at >= ? AND a.starts_at < ? AND COALESCE(a.ends_at, a.starts_at) > ? AND a.status IN ('booked', 'confirmed') \
+         AND a.deleted_at IS NULL ORDER BY a.starts_at, a.token_number"
+    ));
+    let rows: Vec<Appointment> = sqlx::query_as(&q).bind(clinic_id).bind(from).bind(to).bind(now).fetch_all(&mut *tx.tx).await?;
+    Ok(rows.into_iter().map(finish).collect())
+}
+
+/// Cancel a booking and tell the patient, without offering its time to the waitlist.
+pub(crate) async fn cancel_told(tx: &mut Tx, a: &Appointment, reason: &str, user: &str) -> Result<()> {
+    set_status(tx, a, "cancelled", Some(user), Some(reason)).await?;
+    tell_patient(tx, a, "appointment.cancelled").await
 }
 
 // ---------------------------------------------------------------- waitlist

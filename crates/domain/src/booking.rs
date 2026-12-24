@@ -53,6 +53,9 @@ pub struct Day {
     pub slots: Vec<Slot>,
     pub tokens: Vec<TokenSession>,
     pub free: usize,
+    /// Why the clinic is closed on this day, or for a part of it.
+    #[serde(default)]
+    pub closed: Option<String>,
 }
 
 pub fn minutes(t: &str) -> i64 {

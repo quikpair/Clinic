@@ -8,7 +8,9 @@ use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use clinicflow_domain::roles::Permission;
 use clinicflow_store::repo::admin::{self, Clinic, Department, Organisation, Room, Scope, StaffInput};
+use clinicflow_store::repo::closures::{self, ClosureInput};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -19,6 +21,9 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/clinics/{id}", get(clinic).post(save_clinic))
         .route("/admin/clinics/{id}/departments", post(save_department))
         .route("/admin/clinics/{id}/rooms", post(save_room))
+        .route("/admin/clinics/{id}/closures", get(closure_list).post(closure_add))
+        .route("/admin/clinics/{id}/closures/preview", post(closure_preview))
+        .route("/admin/clinics/{id}/closures/{cid}/remove", post(closure_remove))
         .route("/admin/staff", get(staff).post(new_staff))
         .route("/admin/staff/{id}", post(save_staff))
         .route("/admin/staff/{id}/access", post(access))
@@ -101,6 +106,34 @@ async fn save_department(ad: Admin, Path(id): Path<String>, Json(mut d): Json<De
 async fn save_room(ad: Admin, Path(id): Path<String>, Json(mut r): Json<Room>) -> ApiResult<Json<Value>> {
     r.clinic_id = id;
     ok(admin::save_room(&ad.a.db, &ad.scope, &r).await?)
+}
+
+fn own_clinic(ad: &Admin, id: &str) -> Result<(), ApiError> {
+    ad.a.module("booking")?;
+    if ad.scope.clinic(id) { Ok(()) } else { Err(ApiError::forbidden("You can only change your own clinics")) }
+}
+
+async fn closure_list(ad: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    own_clinic(&ad, &id)?;
+    ok(closures::list(&ad.a.db, &id).await?)
+}
+
+async fn closure_preview(ad: Admin, Path(id): Path<String>, Json(c): Json<ClosureInput>) -> ApiResult<Json<Value>> {
+    own_clinic(&ad, &id)?;
+    ok(closures::preview(&ad.a.db, &id, &c).await?)
+}
+
+async fn closure_add(ad: Admin, Path(id): Path<String>, Json(c): Json<ClosureInput>) -> ApiResult<Json<Value>> {
+    own_clinic(&ad, &id)?;
+    if c.cancel {
+        ad.a.require(Permission::BookingsManage)?;
+    }
+    ok(closures::add(&ad.a.db, &id, &c, &ad.a.user.id).await?)
+}
+
+async fn closure_remove(ad: Admin, Path((id, cid)): Path<(String, String)>) -> ApiResult<Json<Value>> {
+    own_clinic(&ad, &id)?;
+    ok(closures::remove(&ad.a.db, &id, &cid).await?)
 }
 
 async fn staff(ad: Admin) -> ApiResult<Json<Value>> {

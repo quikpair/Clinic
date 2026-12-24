@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Days closed</title><style>
+*{box-sizing:border-box}body{font:15px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;background:#F2F5F3;color:#1B2430;margin:0;padding:24px}main{max-width:980px;margin:auto;display:grid;gap:20px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 10px}h3{font-size:14px;margin:0 0 6px}p{margin:0}.m{color:#5A6672}.panel{background:#fff;border:1px solid #D9DFDC;border-radius:10px;padding:16px}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.b{display:inline-block;padding:8px 14px;border:1px solid #8A949E;border-radius:8px;background:#fff;font-weight:700}.p{background:#2F64A3;border-color:#2F64A3;color:#fff}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}.f{display:grid;gap:4px;margin-bottom:12px}.i{border:1px solid #8A949E;border-radius:8px;padding:8px 10px}.d{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.seg span{display:inline-block;padding:6px 12px;border-radius:7px}.seg .on{background:#1B2430;color:#fff}li{margin-bottom:8px}ul{margin:0;padding:0;list-style:none}
+.page{background:#fff;padding:36px;font-size:12pt}.page header{display:flex;justify-content:space-between;border-bottom:2px solid #000;padding-bottom:10px;margin-bottom:16px}.page p{margin-bottom:10px}.r{text-align:right}</style></head><body>
+<h1>Days closed</h1>
+<p>Port step 3b. Settings, Clinics, a clinic: the days (or part of a day) it is closed. Nobody can book then, at the desk or online, and people who try see the reason.</p>
+<h2>On the clinic page</h2>
+<div class="panel"><b>Days closed</b> <button>+ Add closed days</button>
+<p><b>Fri 25 Dec</b><br>Christmas, 3 bookings cancelled <button>Open again</button></p>
+<p><b>Mon 28 Dec, 2:00 pm to 5:00 pm</b><br>Electrical work <button>Open again</button></p></div>
+<h2>Add closed days</h2>
+<div class="panel"><p>Closed for: Whole days / Part of a day</p><p>From, To (empty for one day)</p><p>Reason: patients see this when they try to book</p>
+<p><b>3 bookings are at this time</b><br>[x] Cancel them and tell the patients on WhatsApp</p><p>The list: name, day and time, phone</p>
+<button>Back</button> <button>Close and cancel 3 bookings</button></div>
+<h2>Rules</h2>
+<ul><li>Patients already at the clinic, and bookings whose time is over, are left alone.</li><li>Unticked, the bookings stay for staff to move to another day.</li><li>Open again does not bring cancelled bookings back.</li><li>The Bookings page shows "Clinic closed" on those days.</li></ul>
+</body></html>

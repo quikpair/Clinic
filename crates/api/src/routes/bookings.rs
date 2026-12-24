@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
 use clinicflow_notify::config::Driver;
 use clinicflow_store::repo::bookings::{self as bk, BookInput, BulkInput, Move, OnlineBook, RequestInput, WaitInput};
-use clinicflow_store::repo::{encounters, patients};
+use clinicflow_store::repo::{closures, encounters, patients};
 use clinicflow_store::{Db, Tenant};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -83,6 +83,10 @@ async fn day(a: Auth, Query(q): Query<DayQ>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({
         "data": bk::day_list(&a.db, clinic, &date, pick(&q.doctor)).await?,
         "date": date,
+        "closed": match clinic {
+            Some(c) => closures::on_day(&a.db, c, &date).await?,
+            None => vec![],
+        },
         "summary": bk::summary(&a.db, clinic).await?,
         "doctors": encounters::practitioners(&a.db, clinic).await?,
         "can_change": a.can(Permission::BookingsManage),

@@ -4,6 +4,7 @@
 
 use clinicflow_domain::booking::add_days;
 use clinicflow_store::repo::bookings::{self as bk, BookInput, BulkInput, Move, OnlineBook, RequestInput, WaitInput};
+use clinicflow_store::repo::closures::{self, ClosureInput};
 use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput, Session, TimeOffInput};
 use clinicflow_store::repo::patients::{self, NewPatient};
 use clinicflow_store::repo::{admin, patient_messages as pm, reminders, setup};
@@ -148,6 +149,37 @@ async fn booking_desk_waitlist_and_online() {
     let done = bk::bulk_cancel(&db, &BulkInput { reason: "Doctor called for an emergency".into(), ..bulk }, None).await.unwrap();
     assert_eq!(done.cancelled.len(), 2);
     assert!(!bk::availability(&db, &d.id, &main, &tomorrow).await.unwrap().tokens[0].open, "evening blocked");
+    // The patients of the cancelled bookings are told.
+    let told = pm::log(&db, None, 200).await.unwrap().into_iter().filter(|m| m.event == "appointment.cancelled").count();
+    assert_eq!(told, 3, "one cancelled alone, two with the evening");
+
+    // The clinic closes for a day: no free times, its bookings are cancelled and told, or kept when staff will move them.
+    let off = add_days(&today(), 3).unwrap();
+    bk::book(&db, &book(&rajan, Some("09:15"), None, &off), None).await.unwrap();
+    bk::book(&db, &book(&fathima, None, Some("17:00"), &off), None).await.unwrap();
+    let day = |cancel: bool| ClosureInput { from_date: off.clone(), reason: "Onam".into(), cancel, ..Default::default() };
+    assert_eq!(closures::preview(&db, &main, &day(true)).await.unwrap().len(), 2);
+    let morning = ClosureInput { from_time: "09:00".into(), to_time: "12:00".into(), ..day(true) };
+    assert_eq!(closures::preview(&db, &main, &morning).await.unwrap().len(), 1, "part of a day");
+    assert!(closures::add(&db, &main, &ClosureInput { reason: " ".into(), ..day(true) }, &owner).await.is_err(), "a reason is needed");
+    assert!(closures::add(&db, &main, &ClosureInput { from_date: add_days(&today(), -1).unwrap(), ..day(true) }, &owner).await.is_err(), "over");
+    assert!(closures::add(&db, &main, &ClosureInput { to_date: tomorrow.clone(), ..day(true) }, &owner).await.is_err(), "ends before it starts");
+    let kept = closures::add(&db, &main, &day(false), &owner).await.unwrap();
+    assert_eq!(kept.cancelled_count, 0);
+    assert_eq!(bk::day_list(&db, Some(&main), &off, None).await.unwrap().iter().filter(|a| a.status == "booked").count(), 2);
+    assert!(closures::add(&db, &main, &morning, &owner).await.is_err(), "already closed then");
+    let a = bk::availability(&db, &d.id, &main, &off).await.unwrap();
+    assert_eq!((a.free, a.closed.as_deref()), (0, Some("Onam")));
+    assert!(bk::book(&db, &book(&lakshmi, Some("09:45"), None, &off), None).await.is_err());
+    closures::remove(&db, &main, &kept.id).await.unwrap();
+    assert!(bk::availability(&db, &d.id, &main, &off).await.unwrap().free > 0, "open again");
+    assert_eq!(closures::add(&db, &main, &day(true), &owner).await.unwrap().cancelled_count, 2);
+    let gone = bk::day_list(&db, Some(&main), &off, None).await.unwrap();
+    assert!(gone.iter().all(|a| a.status == "cancelled" && a.cancellation_reason.as_deref() == Some("Clinic closed: Onam")));
+    let told = pm::log(&db, None, 200).await.unwrap().into_iter().filter(|m| m.event == "appointment.cancelled").count();
+    assert_eq!(told, 5);
+    assert_eq!(closures::list(&db, &main).await.unwrap().len(), 1);
+
     // Leave on the day after closes all its times.
     let after = add_days(&today(), 2).unwrap();
     doctors::add_time_off(&db, &all, &d.id, &TimeOffInput { kind: "leave".into(), clinic_id: None, from_date: after.clone(), ..Default::default() }, None)

@@ -9,6 +9,7 @@ pub mod bills;
 pub mod bookings;
 pub mod cash;
 pub mod clinical;
+pub mod closures;
 pub mod demo;
 pub mod doctors;
 pub mod encounters;

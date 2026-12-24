@@ -76,7 +76,8 @@ Nothing here is used by a clinic yet.
 | 35 | Certificates and referral letters (mock-up `certificates-referrals.html`, port step 5b): Certificate and Refer beside the patient's name during or after a visit. Sick leave, fitness or free-text certificates, numbered `{CLINIC}/MC/{YY}/0001`; the illness can be left out. Refer to a doctor of the company (told by a notification, marked Seen once they finish a visit with the patient) or outside. Printed on the clinic's letterhead and signed by the doctor who wrote it; a mistake is cancelled with a reason and stays listed. Not yet: referrals over FHIR | done |
 | 36 | Pharmacy reports (port step 9h, on the Reports page): medicine returns, stock corrections with what was lost at cost, and supplier dues by age (up to 30, 60, 90 days and older); Purchases now takes off goods sent back. Stock value and expiry are on the Stock page. **Decision needed:** commission to outside referring doctors (today's app has it) is not built, because medical ethics rules in India forbid doctors taking it | done |
 | 37 | Statement of account (port step 9i): Patients › a patient › Bills prints the bills and payments of a period (3 months unless changed) on the clinic's paper, with what was given back and what is due; bills to an insurance or company are marked and not counted as the patient's due | done |
-| 38 | Port of the rest of today's app (below) | after |
+| 38 | Days closed (mock-up `clinic-closures.html`, port step 3b): Settings › Clinics closes a clinic for days or part of a day with a reason patients see; no booking at the desk or online then; bookings already made are cancelled with a WhatsApp message, or left for staff to move. "Cancel bookings" for a doctor now also messages the patients. Scan times are not stopped by a closure | done |
+| 39 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -120,7 +121,7 @@ Order of the port, each with its screens from the agreed mock-ups:
 The "Not yet" notes in the table were true when each row was written; several have been done since. This list counts.
 
 - **Messages:** SMS and email, quiet hours and patient preferences, template sync from Meta, dues reminders.
-- **Bookings:** clinic closures, no-shows marked on a timer.
+- **Bookings:** no-shows marked on a timer; closed days for scan times.
 - **Lab and scans:** editing the test and scan lists, printed barcode labels, health packages ordering their lab and scan work.
 - **Pharmacy:** a central warehouse. Purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying online (needs the payment provider), requiring an open drawer for cash.

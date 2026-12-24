@@ -58,6 +58,30 @@ struct DayReply {
     summary: Summary,
     doctors: Vec<Practitioner>,
     can_change: bool,
+    closed: Vec<Closure>,
+}
+
+/// A day, some days or part of a day the clinic is closed (set in Settings › Clinics).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(crate) struct Closure {
+    pub id: String,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub reason: String,
+    pub cancelled_count: i64,
+}
+
+impl Closure {
+    /// "Fri 25 Dec", "Fri 25 Dec to Sun 27 Dec", "Fri 25 Dec, 2:00 pm to 5:00 pm".
+    pub fn when(&self) -> String {
+        let cut = |s: &str| s.split_once('T').map(|(d, t)| (d.to_owned(), t.to_owned())).unwrap_or_default();
+        let ((d1, t1), (d2, t2)) = (cut(&self.starts_at), cut(&self.ends_at));
+        match (d1 == d2, t1 == "00:00" && t2 == "23:59") {
+            (true, true) => day_text(&d1),
+            (true, false) => format!("{}, {} to {}", day_text(&d1), time_text(&t1), time_text(&t2)),
+            _ => format!("{} to {}", day_text(&d1), day_text(&d2)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -293,6 +317,7 @@ pub fn Bookings() -> impl IntoView {
                         if r.summary.requests > 0 { bits.push(format!("{} booking requests waiting for a time", r.summary.requests)); }
                         (!bits.is_empty()).then(|| view! { <p class="muted small">{bits.join(" · ")}</p> })
                     })}
+                    {move || reply.get().map(|r| r.closed.into_iter().map(|c| view! { <p class="note warn">{format!("Clinic closed, {}: {}", c.when(), c.reason)}</p> }).collect_view())}
                     <div class="panel">
                         <div role="list">
                             {move || {
@@ -676,6 +701,7 @@ fn NewBooking(start: Start, doctors: Signal<Vec<Practitioner>>, on_done: Callbac
                                 }).collect_view()}
                                 {(d.free == 0 && moving.get_value().is_none()).then(|| view! {
                                     <div class="note">
+                                        {d.closed.clone().map(|c| view! { <p><strong>{format!("Clinic closed: {c}")}</strong></p> })}
                                         <p>"No free slots on this day. Try another day or add the patient to the waitlist."</p>
                                         {move || if waited.get() {
                                             view! { <p class="muted small">"Added to the waitlist for the next 7 days."</p> }.into_any()
@@ -775,7 +801,7 @@ fn BulkCancel(doctors: Signal<Vec<Practitioner>>, date: String, on_done: Callbac
                     Some(n) => view! {
                         <div class="done"><strong>{format!("{} cancelled", bookings_n(n))}</strong>
                         {block.get_untracked().then(|| view! { <p class="muted small">"New bookings are stopped for this time."</p> })}
-                        <p class="muted small">"Messages to patients come with WhatsApp templates. Call them from the list below for now."</p></div>
+                        <p class="muted small">"Patients with a phone number get a WhatsApp message, if WhatsApp is connected. For something urgent, call them from the list below."</p></div>
                     }.into_any(),
                     None => view! {
                         <div>

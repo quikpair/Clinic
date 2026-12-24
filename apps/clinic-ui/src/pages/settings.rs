@@ -2,6 +2,7 @@
 //! staff, roles, plan and cloud sync. A side list on desktop; a row of chips on tablet and phone.
 //! Company admins see everything; clinic admins their own clinics, staff and roles.
 
+use super::bookings::{Closure, day_text, time_text};
 use crate::api::{self, Data};
 use crate::app::Ctx;
 use crate::util::ago_text;
@@ -376,6 +377,7 @@ struct ClinicFull {
 
 #[component]
 fn ClinicDetail(id: String, open: RwSignal<Option<String>>, on_saved: Callback<()>) -> impl IntoView {
+    let booking = expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("booking")));
     let is_new = id.is_empty();
     let form = RwSignal::new(if is_new { json!({"open": true, "call_order": "booked", "timezone": "Asia/Kolkata"}) } else { Value::Null });
     let depts = RwSignal::new(Vec::<Dept>::new());
@@ -468,6 +470,7 @@ fn ClinicDetail(id: String, open: RwSignal<Option<String>>, on_saved: Callback<(
                 </div>
             }.into_any() }}
         </div>
+        {(!is_new && booking).then(|| view! { <ClosuresPanel clinic_id=cid.get_value()/> })}
         {(!is_new).then(|| view! {
             <div class="set-two">
                 <div class="panel">
@@ -517,6 +520,152 @@ fn ClinicDetail(id: String, open: RwSignal<Option<String>>, on_saved: Callback<(
             <PlaceSheet kind=kind start=v clinic_id=cid.get_value() depts=depts.get_untracked()
                 on_close=Callback::new(move |changed: bool| { sheet.set(None); if changed { refresh(); on_saved.run(()); } })/>
         })}
+    }
+}
+
+/// Days the clinic is closed (mock-up docs/mockups/clinic-closures.html).
+#[component]
+fn ClosuresPanel(clinic_id: String) -> impl IntoView {
+    let cid = StoredValue::new(clinic_id);
+    let list = RwSignal::new(None::<Vec<Closure>>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let adding = RwSignal::new(false);
+    let refresh = move || {
+        spawn_local(async move {
+            match api::get::<Data<Vec<Closure>>>(&format!("/admin/clinics/{}/closures", cid.get_value())).await {
+                Ok(d) => list.set(Some(d.data)),
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+    refresh();
+    view! {
+        <div class="panel">
+            <div class="section spread">
+                <span class="section-title">"Days closed"</span>
+                <button class="btn small" on:click=move |_| adding.set(true)><Icon name="plus"/>"Add closed days"</button>
+            </div>
+            <ErrorNote error=error/>
+            {move || match list.get() {
+                None => loading(),
+                Some(l) if l.is_empty() => view! { <Empty title="No closed days coming up" hint="E.g. Onam, Eid, a power cut. Nobody can book on those days."/> }.into_any(),
+                Some(l) => view! { <div class="list">{l.into_iter().map(|c| {
+                    let id = StoredValue::new(c.id.clone());
+                    let cancelled = match c.cancelled_count { 0 => String::new(), 1 => " · 1 booking cancelled".into(), n => format!(" · {n} bookings cancelled") };
+                    view! {
+                        <div class="li">
+                            <span class="grow"><strong>{c.when()}</strong><div class="sub">{format!("{}{cancelled}", c.reason)}</div></span>
+                            <button class="btn small" disabled=move || busy.get() on:click=move |_| {
+                                save(format!("/admin/clinics/{}/closures/{}/remove", cid.get_value(), id.get_value()), json!({}), busy, error, move |_| refresh());
+                            }>"Open again"</button>
+                        </div>
+                    }
+                }).collect_view()}</div> }.into_any(),
+            }}
+        </div>
+        {move || adding.get().then(|| view! {
+            <ClosureSheet clinic_id=cid.get_value() on_close=Callback::new(move |changed: bool| { adding.set(false); if changed { refresh(); } })/>
+        })}
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Meets {
+    starts_at: String,
+    token: Option<String>,
+    patient_name: String,
+    phone: Option<String>,
+}
+
+#[component]
+fn ClosureSheet(clinic_id: String, on_close: Callback<bool>) -> impl IntoView {
+    let cid = StoredValue::new(clinic_id);
+    let form = RwSignal::new(json!({"from_date": "", "to_date": "", "part": "days", "from_time": "", "to_time": "", "reason": "", "cancel": true}));
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let meets = RwSignal::new(None::<Vec<Meets>>);
+    let body = move || {
+        let mut b = form.get_untracked();
+        if b["part"] == json!("days") {
+            b["from_time"] = json!("");
+            b["to_time"] = json!("");
+        } else {
+            b["to_date"] = json!("");
+        }
+        b
+    };
+    // Which bookings the chosen time meets. Asked again only when the time changes, not while the reason is typed.
+    let when =
+        Memo::new(move |_| form.with(|f| ["part", "from_date", "to_date", "from_time", "to_time"].map(|k| f[k].as_str().unwrap_or_default().to_owned())));
+    Effect::new(move |_| {
+        let w = when.get();
+        meets.set(None);
+        if w[1].is_empty() || (w[0] == "times" && (w[3].is_empty() || w[4].is_empty())) {
+            return;
+        }
+        spawn_local(async move {
+            let r = api::post::<Data<Vec<Meets>>>(&format!("/admin/clinics/{}/closures/preview", cid.get_value()), body()).await;
+            if when.try_get_untracked().as_ref() != Some(&w) {
+                return;
+            }
+            match r {
+                Ok(d) => {
+                    error.set(None);
+                    meets.set(Some(d.data));
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    });
+    let plain = Signal::derive(|| false);
+    view! {
+        <Sheet title="Add closed days" on_close=Callback::new(move |_| on_close.run(false))>
+            <div class="sheet-body">
+                <div>
+                    {select("Closed for", form, "part", opts(&[("days", "Whole days"), ("times", "Part of a day")]))}
+                    {move || if when.with(|w| w[0] == "days") { view! {
+                        <div class="set-two">
+                            {text_with("From", form, "from_date", "date", "", plain)}
+                            {text_with("To", form, "to_date", "date", "Leave empty for one day.", plain)}
+                        </div>
+                    }.into_any() } else { view! {
+                        {text_with("Day", form, "from_date", "date", "", plain)}
+                        <div class="set-two">
+                            {text_with("From time", form, "from_time", "time", "", plain)}
+                            {text_with("To time", form, "to_time", "time", "", plain)}
+                        </div>
+                    }.into_any() }}
+                    {text_with("Reason", form, "reason", "text", "Patients see this when they try to book, e.g. Onam.", plain)}
+                    {move || meets.get().map(|m| if m.is_empty() {
+                        view! { <p class="muted">"No bookings at this time."</p> }.into_any()
+                    } else {
+                        let n = m.len();
+                        view! {
+                            <p><strong>{if n == 1 { "1 booking is at this time".to_owned() } else { format!("{n} bookings are at this time") }}</strong></p>
+                            {tick("Cancel them and tell the patients on WhatsApp", form, "cancel")}
+                            {move || (!form.with(|f| f["cancel"].as_bool().unwrap_or(false))).then(|| view! { <p class="muted small">"They stay in Bookings. Call the patients and move each one to another day."</p> })}
+                            <div class="list">{m.into_iter().map(|b| {
+                                let (d, t) = b.starts_at.split_once('T').map(|(d, t)| (d.to_owned(), t.to_owned())).unwrap_or_default();
+                                view! { <div class="li"><span class="grow">{b.patient_name}<div class="sub">{format!("{}, {}", day_text(&d), b.token.map(|t| format!("token {t}")).unwrap_or_else(|| time_text(&t)))}</div></span>
+                                    <span class="sub mono">{b.phone}</span></div> }
+                            }).collect_view()}</div>
+                        }.into_any()
+                    })}
+                    <ErrorNote error=error/>
+                </div>
+            </div>
+            <div class="sheet-foot">
+                <button class="btn" on:click=move |_| on_close.run(false)>"Back"</button>
+                <button class="btn primary" disabled=move || busy.get() on:click=move |_| {
+                    save(format!("/admin/clinics/{}/closures", cid.get_value()), body(), busy, error, move |_| on_close.run(true));
+                }>{move || match meets.get().map(|m| m.len()).filter(|n| *n > 0 && form.with(|f| f["cancel"].as_bool().unwrap_or(false))) {
+                    Some(1) => "Close and cancel 1 booking".to_owned(),
+                    Some(n) => format!("Close and cancel {n} bookings"),
+                    None => "Close the clinic".to_owned(),
+                }}</button>
+            </div>
+        </Sheet>
     }
 }
 

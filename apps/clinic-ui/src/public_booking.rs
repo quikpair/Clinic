@@ -237,7 +237,7 @@ pub fn PublicBooking() -> impl IntoView {
                         {move || view! { <Chips options=days().into_iter().map(|d| (d.clone(), day_text(&d))).collect() selected=date label="Day"/> }}
                         {move || match day.get() {
                             None => view! { <p class="muted">"Loading…"</p> }.into_any(),
-                            Some(d) if d.free == 0 => view! { <p class="muted">"No free times on this day. Please try another day."</p> }.into_any(),
+                            Some(d) if d.free == 0 => view! { <p class="muted">{d.closed.map(|c| format!("The clinic is closed: {c}. ")).unwrap_or_default()}"No free times on this day. Please try another day."</p> }.into_any(),
                             Some(d) => view! {
                                 <div class="slots" role="radiogroup" aria-label="Time">
                                     {d.slots.into_iter().filter(|s| s.free).map(|s| {
