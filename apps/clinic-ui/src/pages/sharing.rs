@@ -53,7 +53,7 @@ pub fn SharingPart() -> impl IntoView {
         <div class="panel import">
             <div class="section">
                 <span class="section-title">"Data sharing"</span>
-                <p class="muted">"Another system, such as a hospital or a health app, can read your records in FHIR R4, the standard format. It reads every clinic's patients and changes nothing. Each record it reads is listed in that patient's Who opened."</p>
+                <p class="muted">"Another system, such as a hospital or a health app, can read your records in FHIR R4, the standard format. It reads every clinic's patients, one by one or all at once, and changes nothing. Each record it reads is listed in that patient's Who opened."</p>
                 {move || data.get().map(|d| view! { <p>"Address to give them: "<span class="mono">{d.address}</span></p> })}
             </div>
             <form class="section" on:submit=make>

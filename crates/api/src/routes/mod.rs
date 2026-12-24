@@ -15,6 +15,7 @@ mod doctors;
 mod download;
 mod export;
 mod fhir;
+mod fhir_export;
 mod imports;
 pub(crate) mod lab;
 pub(crate) mod messages;
@@ -87,6 +88,7 @@ pub(crate) fn api() -> Router<AppState> {
         .merge(reports::routes())
         .merge(imports::routes())
         .merge(fhir::routes())
+        .merge(fhir_export::routes())
         .merge(abdm::routes())
         .merge(bills::routes())
         .merge(cash::routes())

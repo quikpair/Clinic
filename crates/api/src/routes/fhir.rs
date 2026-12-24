@@ -28,12 +28,12 @@ pub fn routes() -> Router<AppState> {
         .route("/fhir-keys/{id}/remove", post(remove_key))
 }
 
-fn answer(status: StatusCode, v: &Value) -> Response {
+pub(super) fn answer(status: StatusCode, v: &Value) -> Response {
     (status, [(header::CONTENT_TYPE, "application/fhir+json; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], v.to_string()).into_response()
 }
 
 /// An error in FHIR's own form.
-struct Refused(ApiError);
+pub(super) struct Refused(ApiError);
 
 impl<E: Into<ApiError>> From<E> for Refused {
     fn from(e: E) -> Refused {
@@ -54,16 +54,16 @@ impl IntoResponse for Refused {
     }
 }
 
-type Fhir = Result<Response, Refused>;
+pub(super) type Fhir = Result<Response, Refused>;
 
-struct Caller {
-    db: Db,
-    org: Org,
+pub(super) struct Caller {
+    pub db: Db,
+    pub org: Org,
     /// The key's name.
-    who: String,
+    pub who: String,
 }
 
-async fn caller(s: &AppState, h: &HeaderMap) -> Result<Caller, ApiError> {
+pub(super) async fn caller(s: &AppState, h: &HeaderMap) -> Result<Caller, ApiError> {
     let no = || ApiError::new(StatusCode::UNAUTHORIZED, "unauthenticated", "Send a valid access key: Authorization: Bearer fhir.<account>.<key>");
     let key = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer fhir.")).ok_or_else(no)?;
     let (slug, secret) = key.split_once('.').ok_or_else(no)?;
@@ -85,11 +85,11 @@ pub(super) fn origin(h: &HeaderMap) -> String {
 }
 
 /// For links in the answer.
-fn base(h: &HeaderMap) -> String {
+pub(super) fn base(h: &HeaderMap) -> String {
     format!("{}/api/fhir/r4", origin(h))
 }
 
-fn known(kind: &str) -> Result<(), ApiError> {
+pub(super) fn known(kind: &str) -> Result<(), ApiError> {
     if fhir::TYPES.contains(&kind) { Ok(()) } else { Err(ApiError::new(StatusCode::NOT_FOUND, "not_found", format!("{kind} is not published here"))) }
 }
 
@@ -104,15 +104,18 @@ async fn metadata(h: HeaderMap) -> Response {
             }
             let mut r = json!({"type": t, "interaction": [{"code": "read"}, {"code": "search-type"}], "searchParam": params});
             if *t == "Patient" {
-                r["operation"] = json!([{"name": "everything", "definition": "http://hl7.org/fhir/OperationDefinition/Patient-everything"}]);
+                r["operation"] = json!([{"name": "everything", "definition": "http://hl7.org/fhir/OperationDefinition/Patient-everything"},
+                    {"name": "export", "definition": "http://hl7.org/fhir/uv/bulkdata/OperationDefinition/patient-export"}]);
             }
             r
         })
+        .chain([json!({"type": "Binary", "interaction": [{"code": "read"}]})])
         .collect();
     let v = json!({
-        "resourceType": "CapabilityStatement", "status": "active", "date": "2026-12-23", "kind": "instance", "fhirVersion": "4.0.1", "format": ["json"],
+        "resourceType": "CapabilityStatement", "status": "active", "date": "2026-12-24", "kind": "instance", "fhirVersion": "4.0.1", "format": ["json"],
         "software": {"name": "ClinicFlow", "version": env!("CARGO_PKG_VERSION")}, "implementation": {"description": "ClinicFlow, read only", "url": base(&h)},
-        "rest": [{"mode": "server", "security": {"description": "Bearer key made in ClinicFlow, Settings, Data sharing"}, "resource": resources}],
+        "rest": [{"mode": "server", "security": {"description": "Bearer key made in ClinicFlow, Settings, Data sharing"}, "resource": resources,
+            "operation": [{"name": "export", "definition": "http://hl7.org/fhir/uv/bulkdata/OperationDefinition/export"}]}],
     });
     answer(StatusCode::OK, &v)
 }
@@ -173,6 +176,9 @@ async fn search(State(s): State<AppState>, Path(kind): Path<String>, RawQuery(q)
 }
 
 async fn read(State(s): State<AppState>, Path((kind, id)): Path<(String, String)>, h: HeaderMap) -> Fhir {
+    if kind == "Binary" {
+        return super::fhir_export::binary(&s, &h, &id).await;
+    }
     let c = caller(&s, &h).await?;
     known(&kind)?;
     Ok(answer(StatusCode::OK, &fhir::read(&c.db, &c.org, &kind, &id, &c.who).await?))

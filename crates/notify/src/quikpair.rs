@@ -53,12 +53,27 @@ impl Quikpair {
     }
 
     async fn call(&self, key: &str, method: reqwest::Method, path: &str, body: Option<&Value>) -> GResult<Value> {
-        let base = self.base.as_deref().ok_or_else(|| stop("This server is in test mode and does not reach Quikpair."))?;
-        let mut req =
-            self.http.request(method, format!("{base}/{path}")).bearer_auth(key.strip_prefix(KEY).unwrap_or(key)).header("Accept", "application/json");
+        let mut req = self.ask(key, method, path)?;
         if let Some(b) = body {
             req = req.json(b);
         }
+        self.answer(req).await
+    }
+
+    fn ask(&self, key: &str, method: reqwest::Method, path: &str) -> GResult<reqwest::RequestBuilder> {
+        let base = self.base.as_deref().ok_or_else(|| stop("This server is in test mode and does not reach Quikpair."))?;
+        Ok(self.http.request(method, format!("{base}/{path}")).bearer_auth(key.strip_prefix(KEY).unwrap_or(key)).header("Accept", "application/json"))
+    }
+
+    /// Hand Quikpair a file: `field` of its answer names it from then on.
+    async fn file(&self, key: &str, path: &str, name: &str, mime: &str, bytes: Vec<u8>, field: &str) -> GResult<String> {
+        let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_owned()).mime_str(mime).map_err(|_| stop("This kind of file cannot be sent"))?;
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let v = self.answer(self.ask(key, reqwest::Method::POST, path)?.multipart(form)).await?;
+        v[field].as_str().filter(|s| !s.is_empty()).map(str::to_owned).ok_or_else(|| stop("Quikpair did not take the file"))
+    }
+
+    async fn answer(&self, req: reqwest::RequestBuilder) -> GResult<Value> {
         let res = req.send().await.map_err(|_| GraphError {
             status: 0,
             code: None,
@@ -139,7 +154,6 @@ impl Quikpair {
 }
 
 const THERE: &str = "This number is connected in Quikpair; change it there.";
-const NO_FILES: &str = "Files cannot be sent through Quikpair yet.";
 
 #[async_trait]
 impl Graph for Quikpair {
@@ -174,8 +188,8 @@ impl Graph for Quikpair {
     async fn mark_read(&self, token: &str, _pn: &str, wamid: &str) -> GResult<()> {
         self.post(token, &format!("messages/{}/read", part(wamid)), &json!({"typing_indicator": false})).await.map(drop)
     }
-    async fn upload(&self, _t: &str, _pn: &str, _name: &str, _mime: &str, _bytes: Vec<u8>) -> GResult<String> {
-        Err(stop(NO_FILES))
+    async fn upload(&self, token: &str, _pn: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String> {
+        self.file(token, "media", name, mime, bytes, "id").await
     }
     async fn templates(&self, token: &str, _waba: &str) -> GResult<Vec<Value>> {
         let v = self.get(token, "templates").await?;
@@ -201,8 +215,8 @@ impl Graph for Quikpair {
         body["language"] = json!(language);
         self.call(token, reqwest::Method::PUT, &format!("templates/{}", part(name)), Some(&body)).await.map(drop)
     }
-    async fn sample_file(&self, _t: &str, _name: &str, _mime: &str, _bytes: Vec<u8>) -> GResult<String> {
-        Err(stop(NO_FILES))
+    async fn sample_file(&self, token: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String> {
+        self.file(token, "templates/media", name, mime, bytes, "handle").await
     }
     /// Quikpair holds the number's key and passes the opened form data on.
     async fn upload_flow_key(&self, _t: &str, _pn: &str, _pem: &str) -> GResult<()> {

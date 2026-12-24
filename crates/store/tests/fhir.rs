@@ -18,6 +18,18 @@ fn required(kind: &str) -> &'static [&'static str] {
         "MedicationRequest" => &["status", "intent", "medicationCodeableConcept", "subject"],
         "DiagnosticReport" => &["status", "code", "subject", "issued"],
         "Patient" => &["identifier", "name"],
+        "PractitionerRole" => &["practitioner", "organization", "location"],
+        "Schedule" => &["actor"],
+        "Medication" => &["code", "status"],
+        "RelatedPerson" => &["patient", "relationship", "name"],
+        "ServiceRequest" => &["status", "intent", "subject", "code", "category"],
+        "MedicationDispense" => &["status", "medicationReference", "subject", "quantity"],
+        "Specimen" => &["status", "subject", "accessionIdentifier"],
+        "ImagingStudy" => &["status", "subject", "numberOfInstances"],
+        "DocumentReference" => &["status", "subject", "content"],
+        "Composition" => &["status", "type", "subject", "date", "author", "title"],
+        "Consent" => &["status", "scope", "category", "patient", "policyRule"],
+        "AuditEvent" => &["type", "recorded", "agent", "source", "entity"],
         _ => &["name"],
     }
 }
@@ -29,7 +41,13 @@ fn codes(kind: &str) -> &'static [&'static str] {
         "Observation" => &["registered", "preliminary", "final", "amended", "corrected", "cancelled", "entered-in-error"],
         "MedicationRequest" => &["active", "completed", "cancelled"],
         "DiagnosticReport" => &["final", "amended"],
-        "Location" => &["active", "inactive"],
+        "Location" | "Medication" | "Consent" => &["active", "inactive"],
+        "ServiceRequest" => &["active", "completed", "revoked"],
+        "MedicationDispense" => &["completed"],
+        "Specimen" => &["available", "unsatisfactory"],
+        "ImagingStudy" => &["available"],
+        "DocumentReference" => &["current"],
+        "Composition" => &["final", "amended"],
         _ => &[],
     }
 }
@@ -160,6 +178,70 @@ async fn records_are_well_formed() {
     let numbers = p["identifier"].to_string();
     assert!(numbers.contains("OP-77") && !numbers.contains("someone"), "{numbers}");
 
+    // What the demo lacks: a department, a mother, consents, a file that is also a scan image, medicine given, a note.
+    let put = async |sql: &str, values: &[&str]| {
+        let sql = db.sql(sql);
+        let mut q = sqlx::query(&sql);
+        for v in values {
+            q = q.bind(*v);
+        }
+        q.execute(db.pool()).await.unwrap();
+    };
+    put("INSERT INTO departments (id, clinic_id, code, name, status, version, updated_at, updated_by_device) VALUES ('dep-1', ?, 'GEN', 'General', 'active', 1, 0, 't')", &[&main]).await;
+    put("UPDATE practitioner_clinics SET department_id = 'dep-1' WHERE practitioner_id = ?", &[&doctor]).await;
+    put(
+        "INSERT INTO patient_relationships (id, patient_id, related_name, relationship, shares_phone, is_emergency_contact, version, updated_at, updated_by_device) \
+         VALUES ('rel-1', ?, 'Amina', 'MTH', 0, 1, 1, 0, 't')",
+        &[&me],
+    )
+    .await;
+    for (id, granted, at) in [("con-1", 1, 1), ("con-2", 0, 2)] {
+        let sql = format!(
+            "INSERT INTO patient_consents (id, patient_id, kind, granted, created_at, version, updated_at, updated_by_device) VALUES ('{id}', ?, 'offers', {granted}, {at}, 1, 0, 't')"
+        );
+        put(&sql, &[&me]).await;
+    }
+    let info = patient_record::DocumentInfo { category: "scan_image".into(), title: "Chest".into(), document_date: None };
+    let stored = patient_record::StoredFile {
+        id: clinicflow_domain::new_id(),
+        disk: "local".into(),
+        node: "test".into(),
+        path: "demo/a.jpg".into(),
+        original_name: "a.jpg".into(),
+        mime: "image/jpeg".into(),
+        size: 3,
+        checksum: "00".into(),
+    };
+    let file = patient_record::add_document(&db, &me, &info, &stored, None, None).await.unwrap().id;
+    put(
+        "INSERT INTO scan_images (id, scan_exam_id, patient_document_id, created_at, version, updated_at, updated_by_device) VALUES ('img-1', ?, ?, 0, 1, 0, 't')",
+        &[&exam, &file],
+    )
+    .await;
+    put(
+        "INSERT INTO medication_dispenses (id, clinic_id, patient_id, medicine_id, batch_id, quantity, unit_price, dispensed_at, version, updated_at, updated_by_device) \
+         SELECT 'dis-1', ?, ?, medicine_id, id, 10, 100, 1, 1, 0, 't' FROM stock_batches ORDER BY id LIMIT 1",
+        &[&main, &me],
+    )
+    .await;
+    put(
+        "INSERT INTO clinical_notes (id, clinic_id, patient_id, encounter_id, practitioner_id, chief_complaint, status, note_version, finalized_at, created_at, version, updated_at, \
+         updated_by_device) VALUES ('note-1', ?, ?, ?, ?, 'Fever', 'final', 2, 1, 1, 1, 0, 't')",
+        &[&main, &me, &visit, &doctor],
+    )
+    .await;
+    let consents = mine("Consent").await.resources;
+    let state = |id: &str| consents.iter().find(|c| c["id"] == id).map(|c| (c["status"].clone(), c["provision"]["type"].clone())).unwrap();
+    assert_eq!(state("con-1"), ("inactive".into(), "permit".into()));
+    assert_eq!(state("con-2"), ("active".into(), "deny".into()));
+    let orders = mine("ServiceRequest").await.resources;
+    assert!(orders.iter().any(|o| o["id"] == exam.as_str() && o["status"] == "completed"), "the reported scan");
+    let note = fhir::read(&db, &org, "Composition", "note-1", "Test").await.unwrap();
+    assert_eq!(note["status"], "amended");
+    assert!(note["section"].to_string().contains("Condition/"), "{note}");
+    let role = fhir::search(&db, &org, "PractitionerRole", &Search { count: 100, ..Default::default() }, "Test").await.unwrap();
+    assert!(role.resources.iter().any(|r| r["healthcareService"][0]["reference"] == "HealthcareService/dep-1"));
+
     // Everything the demo clinic has.
     let mut ids = HashSet::new();
     let mut links = vec![];
@@ -197,6 +279,21 @@ async fn records_are_well_formed() {
     }
     let log = patient_record::access_log(&db, &me).await.unwrap();
     assert!(log.iter().any(|a| a.action == "fhir" && a.detail.as_deref().is_some_and(|d| d.contains("City Hospital"))));
+
+    // In bulk: the same records as page by page, one line for each patient's list.
+    for kind in ["Patient", "Observation", "Medication", "Composition"] {
+        let all = fhir::search(&db, &org, kind, &Search { count: 10_000, ..Default::default() }, "Test").await.unwrap();
+        let (mut seen, mut got) = (std::collections::BTreeSet::new(), HashSet::new());
+        let mut write = |page: &[Value]| {
+            got.extend(page.iter().map(|r| r["id"].to_string()));
+            Ok(())
+        };
+        assert_eq!(fhir::export(&db, &org, kind, None, None, &mut seen, &mut write).await.unwrap(), all.total, "{kind}");
+        assert_eq!(got, all.resources.iter().map(|r| r["id"].to_string()).collect());
+        assert_eq!(seen.is_empty(), kind == "Medication");
+        let later = Some(clinicflow_store::now_ms() + 60_000);
+        assert_eq!(fhir::export(&db, &org, kind, Some(&me), later, &mut seen, &mut |_| Ok(())).await.unwrap(), 0);
+    }
 
     // Paging and filters.
     let all = fhir::search(&db, &org, "Patient", &Search { count: 100, ..Default::default() }, "Test").await.unwrap();

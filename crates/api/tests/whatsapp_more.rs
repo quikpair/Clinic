@@ -21,7 +21,9 @@ async fn stand_in(seen: Seen) -> String {
     async fn all(State(seen): State<Seen>, r: Request) -> (StatusCode, Json<Value>) {
         let key = r.headers().get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
         let what = format!("{} {}", r.method(), r.uri().path());
-        let body: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap_or(Value::Null);
+        let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        // A file comes as a form, not JSON: keep how it looks.
+        let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes)));
         if key != format!("Bearer {KEY}") {
             return (StatusCode::UNAUTHORIZED, Json(json!({"message": "no"})));
         }
@@ -40,6 +42,8 @@ async fn stand_in(seen: Seen) -> String {
             "GET /templates" => {
                 json!({"data": [{"name": "cf_payment_received", "language": "en", "category": "UTILITY", "status": "APPROVED", "components": []}]})
             }
+            "POST /media" => json!({"id": "med_7", "mime": "application/pdf", "size": 9}),
+            "POST /templates/media" => json!({"handle": "4::sample", "format": "DOCUMENT"}),
             "POST /flows" => json!({"meta_flow_id": "flow77", "validation_errors": []}),
             "POST /messages" if body["to"] == "919999999999" => {
                 return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error": {"code": "opted_out", "message": "This person stopped messages"}})));
@@ -150,6 +154,24 @@ async fn through_quikpair() {
         let (got, text) = (r.status().as_u16(), r.text().await.unwrap());
         assert!(got == code && text.contains(has), "{ask}: {got} {text}");
     }
+
+    // Files: the sample a template with a document needs, then a real prescription.
+    w.data(&owner, "/whatsapp/templates", Some(json!({}))).await;
+    assert!(asked("POST /templates").iter().any(|t| t.to_string().contains("4::sample")), "the sample's handle goes with its template");
+    let visit: String =
+        sqlx::query_scalar("SELECT encounter_id FROM prescriptions WHERE issued_at IS NOT NULL ORDER BY id LIMIT 1").fetch_one(w.db.pool()).await.unwrap();
+    let q = w.db.sql("UPDATE patients SET phone_e164 = '+919800000005' WHERE id = (SELECT patient_id FROM encounters WHERE id = ?)");
+    sqlx::query(&q).bind(&visit).execute(w.db.pool()).await.unwrap();
+    clinicflow_store::repo::prescription::send(&w.db, &visit, "u1").await.unwrap();
+    w.whatsapp.run_outbox(&w.db).await.unwrap();
+    let file = asked("POST /media").pop().expect("the paper is handed over");
+    assert!(file.as_str().unwrap().contains("%PDF") && file.as_str().unwrap().contains("name=\"file\"; filename="), "{file}");
+    let paper = asked("POST /messages").pop().unwrap();
+    assert_eq!(
+        (paper["to"].as_str(), &paper["template"]["components"][0]["parameters"][0]["document"]["id"]),
+        (Some("919800000005"), &json!("med_7")),
+        "{paper}"
+    );
 
     // Leaving: Quikpair stops sending news here, and what still comes is refused.
     let r = w.http.delete(format!("{}/api/whatsapp/numbers/{}", w.at, n["id"].as_str().unwrap())).bearer_auth(&owner).send().await.unwrap();

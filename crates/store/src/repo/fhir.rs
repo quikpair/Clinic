@@ -11,6 +11,10 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 use sqlx::any::AnyRow;
 use std::collections::BTreeSet;
+use std::pin::Pin;
+
+mod more;
+pub use more::{export, file, log_export};
 
 /// The company, as FHIR's Organization (its account name is its id).
 #[derive(Debug, Clone)]
@@ -31,11 +35,15 @@ impl Org {
     }
 }
 
-/// Published types. The ones after Practitioner belong to a patient.
-pub const TYPES: [&str; 11] = [
+/// Published types. Those from [`PATIENT`] on belong to a patient.
+pub const TYPES: [&str; 24] = [
     "Organization",
     "Location",
     "Practitioner",
+    "HealthcareService",
+    "PractitionerRole",
+    "Schedule",
+    "Medication",
     "Patient",
     "Appointment",
     "Encounter",
@@ -44,11 +52,26 @@ pub const TYPES: [&str; 11] = [
     "Observation",
     "MedicationRequest",
     "DiagnosticReport",
+    "RelatedPerson",
+    "ServiceRequest",
+    "MedicationDispense",
+    "Specimen",
+    "ImagingStudy",
+    "DocumentReference",
+    "Composition",
+    "Consent",
+    "AuditEvent",
 ];
 
+const PATIENT: usize = 7;
+
 pub fn of_patient(kind: &str) -> bool {
-    TYPES.iter().position(|t| *t == kind).is_some_and(|i| i >= 3)
+    TYPES[PATIENT..].contains(&kind)
 }
+
+/// The columns of a signed note.
+const NOTE: &str =
+    "id, patient_id, encounter_id, practitioner_id, chief_complaint, history, examination, assessment, plan, advice, note_version, finalized_at, updated_at";
 
 const NONE: &str = "CAST(NULL AS TEXT)";
 
@@ -99,7 +122,7 @@ fn sql(kind: &str) -> Option<String> {
                 FROM scan_reports p JOIN scan_exams e ON e.id = p.scan_exam_id JOIN scan_orders o ON o.id = e.scan_order_id JOIN radiology_services s ON s.id = e.radiology_service_id \
                 WHERE p.status IN ('final', 'amended') AND p.superseded_by_id IS NULL AND p.deleted_at IS NULL"
         ),
-        _ => return None,
+        k => return more::sql(k),
     })
 }
 
@@ -187,11 +210,16 @@ async fn extra(db: &Db, org: &Org, kind: &str, r: &R) -> Result<Value> {
             let ids: Vec<String> = sqlx::query_scalar(&q).bind(r.t("source_id")).fetch_all(db.pool()).await?;
             Ok(ids.iter().map(|i| reference("Observation", Some(i), None)).collect())
         }
+        "Schedule" => more::sessions(db, r).await,
+        "Composition" => Ok(compose(db, org, r).await?.0),
         _ => Ok(Value::Null),
     }
 }
 
 fn map(org: &Org, kind: &str, r: &R, extra: Value) -> Value {
+    if kind == "Composition" {
+        return extra;
+    }
     let status = r.t("status").unwrap_or_default();
     let mut v = match kind {
         "Location" => json!({
@@ -313,7 +341,7 @@ fn map(org: &Org, kind: &str, r: &R, extra: Value) -> Value {
                 },
             })
         }
-        _ => {
+        "DiagnosticReport" => {
             let lab = r.t("section").as_deref() == Some("LAB");
             let (code, words) = if lab { ("LAB", "Laboratory") } else { ("RAD", "Radiology") };
             let parts = [("Findings", r.t("findings")), ("Impression", if lab { None } else { r.t("conclusion") }), ("Advice", r.t("advice"))];
@@ -327,6 +355,7 @@ fn map(org: &Org, kind: &str, r: &R, extra: Value) -> Value {
                 "presentedForm": (!lab && !text.is_empty()).then(|| json!([{"contentType": "text/plain; charset=utf-8", "data": base64(text.as_bytes()), "title": "Report"}])),
             })
         }
+        _ => more::map(org, kind, r, extra),
     };
     v["resourceType"] = json!(kind);
     v["id"] = json!(r.t("id"));
@@ -361,6 +390,8 @@ pub struct Search {
     pub updated: Vec<(&'static str, i64)>,
     pub count: i64,
     pub offset: i64,
+    /// Bulk export: in the order of their ids, after this one. No total is counted.
+    pub after: Option<String>,
 }
 
 pub struct Found {
@@ -375,7 +406,15 @@ pub async fn search(db: &Db, org: &Org, kind: &str, s: &Search, who: &str) -> Re
     Ok(found)
 }
 
-async fn fetch(db: &Db, org: &Org, kind: &str, s: &Search) -> Result<(Found, BTreeSet<String>)> {
+/// What was found and whose it is.
+type Fetched<'a> = Pin<Box<dyn Future<Output = Result<(Found, BTreeSet<String>)>> + Send + 'a>>;
+
+/// Boxed, since a note's sections look for other types.
+fn fetch<'a>(db: &'a Db, org: &'a Org, kind: &'a str, s: &'a Search) -> Fetched<'a> {
+    Box::pin(fetch_now(db, org, kind, s))
+}
+
+async fn fetch_now(db: &Db, org: &Org, kind: &str, s: &Search) -> Result<(Found, BTreeSet<String>)> {
     if kind == "Organization" {
         let hit = s.patient.is_none() && s.encounter.is_none() && s.id.as_ref().is_none_or(|i| *i == org.slug);
         let resources = if hit && s.offset == 0 && s.count > 0 { vec![clean(organization(org))] } else { vec![] };
@@ -393,9 +432,13 @@ async fn fetch(db: &Db, org: &Org, kind: &str, s: &Search) -> Result<(Found, BTr
         cond += &format!(" AND x.updated_at {op} ?");
     }
     // Compare on whole milliseconds: `>` skips the counter part, `<=` includes it.
+    if s.after.is_some() {
+        cond += " AND x.id > ?";
+    }
     let clock = |(op, ms): &(&str, i64)| if matches!(*op, ">" | "<=") { (ms << 16) | 0xFFFF } else { ms << 16 };
+    let order = if s.after.is_some() { "x.id" } else { "x.updated_at DESC, x.id" };
     let count = db.sql(&format!("SELECT CAST(COUNT(*) AS BIGINT) FROM ({base}) x WHERE {cond}"));
-    let page = db.sql(&format!("SELECT x.* FROM ({base}) x WHERE {cond} ORDER BY x.updated_at DESC, x.id LIMIT ? OFFSET ?"));
+    let page = db.sql(&format!("SELECT x.* FROM ({base}) x WHERE {cond} ORDER BY {order} LIMIT ? OFFSET ?"));
     let (mut c, mut p) = (sqlx::query_scalar::<_, i64>(&count), sqlx::query(&page));
     for v in texts.iter().filter_map(|t| t.1.as_ref()) {
         c = c.bind(v);
@@ -405,7 +448,13 @@ async fn fetch(db: &Db, org: &Org, kind: &str, s: &Search) -> Result<(Found, BTr
         c = c.bind(clock(u));
         p = p.bind(clock(u));
     }
-    let total = c.fetch_one(db.pool()).await?;
+    let total = match &s.after {
+        Some(a) => {
+            p = p.bind(a);
+            0
+        }
+        None => c.fetch_one(db.pool()).await?,
+    };
     let rows: Vec<R> = p.bind(s.count).bind(s.offset).fetch_all(db.pool()).await?.into_iter().map(R).collect();
     let mut resources = Vec::with_capacity(rows.len());
     let mut patients = BTreeSet::new();
@@ -440,7 +489,8 @@ pub async fn everything(db: &Db, org: &Org, patient: &str, who: &str) -> Result<
         return Err(StoreError::NotFound);
     }
     let s = Search { patient: Some(patient.into()), count: EVERYTHING, ..Default::default() };
-    for kind in TYPES.iter().skip(4) {
+    // Who opened the record is not part of it.
+    for kind in TYPES[PATIENT + 1..].iter().filter(|k| **k != "AuditEvent") {
         let f = fetch(db, org, kind, &s).await?.0;
         if f.total > EVERYTHING {
             return Err(StoreError::Invalid(format!("This patient has more than {EVERYTHING} {kind} records. Search each type by patient instead.")));
@@ -448,8 +498,8 @@ pub async fn everything(db: &Db, org: &Org, patient: &str, who: &str) -> Result<
         out.extend(f.resources);
     }
     let text = Value::Array(out.clone()).to_string();
-    let all = Search { count: 10_000, ..Default::default() };
-    for kind in ["Practitioner", "Location"] {
+    let all = Search { count: 100_000, ..Default::default() };
+    for kind in ["Practitioner", "Location", "Medication"] {
         for r in fetch(db, org, kind, &all).await?.0.resources {
             if r["id"].as_str().is_some_and(|i| text.contains(&format!("\"{kind}/{i}\""))) {
                 out.push(r);
@@ -501,13 +551,57 @@ fn words(text: &str) -> Value {
 /// The signed consultation of a visit as an NRCeS "OP consultation" document: the note first, then everything it points
 /// at, so it can be read on its own. `NotFound` when no note was signed.
 pub async fn consultation(db: &Db, org: &Org, encounter_id: &str) -> Result<Value> {
-    let q = db.sql(
-        "SELECT id, patient_id, encounter_id, practitioner_id, chief_complaint, history, examination, assessment, plan, advice, note_version, finalized_at, updated_at \
-         FROM clinical_notes WHERE encounter_id = ? AND status = 'final' AND deleted_at IS NULL ORDER BY note_version DESC LIMIT 1",
-    );
+    let q = db.sql(&format!(
+        "SELECT {NOTE} FROM clinical_notes WHERE encounter_id = ? AND status = 'final' AND deleted_at IS NULL ORDER BY note_version DESC LIMIT 1"
+    ));
     let note = R(sqlx::query(&q).bind(encounter_id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)?);
     let patient = note.t("patient_id").ok_or(StoreError::NotFound)?;
+    let (composition, found) = compose(db, org, &note).await?;
 
+    // Follow what each resource points at until nothing new is named.
+    let name = |r: &Value| format!("{}/{}", r["resourceType"].as_str().unwrap_or(""), r["id"].as_str().unwrap_or(""));
+    let mut inside: BTreeSet<String> = found.iter().map(name).collect();
+    inside.insert(name(&composition));
+    let mut asked = inside.clone();
+    let mut all = vec![composition];
+    all.extend(found);
+    let mut i = 0;
+    while i < all.len() && all.len() < DOCUMENT {
+        let mut named = vec![];
+        references(&all[i], &mut named);
+        i += 1;
+        for r in named {
+            let Some((kind, id)) = r.split_once('/') else { continue };
+            if !asked.insert(r.clone()) || !TYPES.contains(&kind) {
+                continue;
+            }
+            if let Some(x) = fetch(db, org, kind, &Search { id: Some(id.into()), count: 1, ..Default::default() }).await?.0.resources.pop() {
+                inside.insert(r);
+                all.push(x);
+            }
+        }
+    }
+    if !inside.contains(&format!("Patient/{patient}")) {
+        return Err(StoreError::Invalid("The visit's patient record is missing".into()));
+    }
+    let base = format!("https://clinicflow.invalid/{}", org.slug);
+    let entries: Vec<Value> = all
+        .into_iter()
+        .map(|mut r| {
+            unlink(&mut r, &inside);
+            json!({"fullUrl": format!("{base}/{}", name(&r)), "resource": clean(r)})
+        })
+        .collect();
+    Ok(json!({
+        "resourceType": "Bundle", "id": clinicflow_domain::new_id(), "meta": {"profile": [format!("{NRCES}/DocumentBundle")]}, "type": "document",
+        "identifier": {"system": org.system("document"), "value": clinicflow_domain::new_id()}, "timestamp": instant(now_ms()), "entry": entries,
+    }))
+}
+
+/// A signed note as a Composition, and the records its sections name.
+async fn compose(db: &Db, org: &Org, note: &R) -> Result<(Value, Vec<Value>)> {
+    let encounter_id = &note.t("encounter_id").ok_or(StoreError::NotFound)?;
+    let patient = note.t("patient_id").ok_or(StoreError::NotFound)?;
     let of_visit = Search { encounter: Some(encounter_id.into()), count: 100, ..Default::default() };
     let of_patient = Search { patient: Some(patient.clone()), count: 100, ..Default::default() };
     let mut found: Vec<Value> = Vec::new();
@@ -558,45 +652,7 @@ pub async fn consultation(db: &Db, org: &Org, encounter_id: &str) -> Result<Valu
             section("736271009", "Assessment and plan", (!plan.is_empty()).then_some(plan), ""),
         ],
     }));
-
-    // Follow what each resource points at until nothing new is named.
-    let name = |r: &Value| format!("{}/{}", r["resourceType"].as_str().unwrap_or(""), r["id"].as_str().unwrap_or(""));
-    let mut inside: BTreeSet<String> = found.iter().map(name).collect();
-    inside.insert(name(&composition));
-    let mut asked = inside.clone();
-    let mut all = vec![composition];
-    all.extend(found);
-    let mut i = 0;
-    while i < all.len() && all.len() < DOCUMENT {
-        let mut named = vec![];
-        references(&all[i], &mut named);
-        i += 1;
-        for r in named {
-            let Some((kind, id)) = r.split_once('/') else { continue };
-            if !asked.insert(r.clone()) || !TYPES.contains(&kind) {
-                continue;
-            }
-            if let Some(x) = fetch(db, org, kind, &Search { id: Some(id.into()), count: 1, ..Default::default() }).await?.0.resources.pop() {
-                inside.insert(r);
-                all.push(x);
-            }
-        }
-    }
-    if !inside.contains(&format!("Patient/{patient}")) {
-        return Err(StoreError::Invalid("The visit's patient record is missing".into()));
-    }
-    let base = format!("https://clinicflow.invalid/{}", org.slug);
-    let entries: Vec<Value> = all
-        .into_iter()
-        .map(|mut r| {
-            unlink(&mut r, &inside);
-            json!({"fullUrl": format!("{base}/{}", name(&r)), "resource": clean(r)})
-        })
-        .collect();
-    Ok(json!({
-        "resourceType": "Bundle", "id": clinicflow_domain::new_id(), "meta": {"profile": [format!("{NRCES}/DocumentBundle")]}, "type": "document",
-        "identifier": {"system": org.system("document"), "value": clinicflow_domain::new_id()}, "timestamp": instant(now_ms()), "entry": entries,
-    }))
+    Ok((composition, found))
 }
 
 // ---------------------------------------------------------------- access keys
