@@ -1476,6 +1476,20 @@ pub async fn amend(db: &Db, order_id: &str, values: &[ResultIn], reason: &str, u
     Ok(report)
 }
 
+/// Everything the printed report needs: the clinic's head, the frozen snapshot, who gave it and which version.
+pub async fn printed(db: &Db, report_id: &str) -> Result<Value> {
+    let (r, snapshot) = report_snapshot(db, report_id).await?;
+    let (clinic, by): (String, Option<String>) =
+        sqlx::query_as(&db.sql("SELECT r.clinic_id, u.name FROM lab_reports r LEFT JOIN users u ON u.id = r.released_by WHERE r.id = ?"))
+            .bind(report_id)
+            .fetch_one(db.pool())
+            .await?;
+    Ok(json!({
+        "letterhead": super::clinical::clinic_head(db, &clinic).await?, "snapshot": snapshot, "given_at": r.released_at, "given_by": by,
+        "version": r.report_version, "reason": r.amendment_reason, "replaced": r.status == "superseded",
+    }))
+}
+
 /// A given report as printed (its frozen snapshot).
 pub async fn report_snapshot(db: &Db, report_id: &str) -> Result<(Report, Value)> {
     let r: Report = sqlx::query_as(

@@ -187,6 +187,5 @@ async fn amend(a: Auth, Path(id): Path<String>, Json(m): Json<Amend>) -> ApiResu
 /// A given report as it was printed.
 async fn report(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     reader(&a)?;
-    let (r, snapshot) = lab::report_snapshot(&a.db, &id).await?;
-    ok(json!({"report": r, "snapshot": snapshot}))
+    ok(lab::printed(&a.db, &id).await?)
 }

@@ -1099,6 +1099,22 @@ pub async fn amend(db: &Db, exam_id: &str, r: &ReportIn, reason: &str, user_id: 
     Ok(out)
 }
 
+/// Everything the printed report needs: the clinic's head, the frozen snapshot, who signed it and which version.
+pub async fn printed(db: &Db, report_id: &str) -> Result<Value> {
+    let snapshot = report_snapshot(db, report_id).await?;
+    let (clinic, at, version, status, reason): (String, Option<i64>, i64, String, Option<String>) = sqlx::query_as(&db.sql(
+        "SELECT o.clinic_id, r.signed_at, r.report_version, r.status, r.amendment_reason FROM scan_reports r JOIN scan_exams e ON e.id = r.scan_exam_id \
+         JOIN scan_orders o ON o.id = e.scan_order_id WHERE r.id = ?",
+    ))
+    .bind(report_id)
+    .fetch_one(db.pool())
+    .await?;
+    Ok(json!({
+        "letterhead": super::clinical::clinic_head(db, &clinic).await?, "given_at": at.unwrap_or_default(), "given_by": snapshot["signed_by"].clone(),
+        "version": version, "reason": reason, "replaced": status == "superseded", "snapshot": snapshot,
+    }))
+}
+
 /// A signed version as it was frozen.
 pub async fn report_snapshot(db: &Db, report_id: &str) -> Result<Value> {
     let snap: Option<Option<String>> =

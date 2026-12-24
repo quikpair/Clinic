@@ -244,5 +244,5 @@ async fn amend(a: Auth, Path(id): Path<String>, Json(m): Json<Amend>) -> ApiResu
 /// A signed version as it was frozen.
 async fn report(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     reader(&a)?;
-    ok(rad::report_snapshot(&a.db, &id).await?)
+    ok(rad::printed(&a.db, &id).await?)
 }

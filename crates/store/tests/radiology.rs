@@ -184,6 +184,8 @@ async fn scan_order_to_signed_report() {
     assert_eq!(e.reports.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(), vec!["amended", "superseded"]);
     let snap = rad::report_snapshot(&db, &v1.id).await.unwrap();
     assert_eq!(snap["impression"], "Cholelithiasis.");
+    let paper = rad::printed(&db, &v1.id).await.unwrap();
+    assert_eq!((paper["replaced"].as_bool(), paper["letterhead"]["clinic"].as_str()), (Some(true), Some("Main")));
 
     // The doctor orders a scan at Complete: on the visit's bill, waiting to be booked; the consultation shows it.
     let mut tx = db.begin().await.unwrap();

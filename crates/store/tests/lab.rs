@@ -152,6 +152,10 @@ async fn lab_order_to_report() {
     assert_eq!(flag(&o, "Haemoglobin"), "N");
     let (_, snap) = lab::report_snapshot(&db, &r1.id).await.unwrap();
     assert!(snap.to_string().contains("11.0"), "version 1 keeps what was given");
+    let p1 = lab::printed(&db, &r1.id).await.unwrap();
+    let p2 = lab::printed(&db, &r2.id).await.unwrap();
+    assert_eq!((p1["replaced"].as_bool(), p1["letterhead"]["clinic"].as_str()), (Some(true), Some("Main")));
+    assert_eq!((p2["version"].as_i64(), p2["reason"].as_str(), p2["replaced"].as_bool()), (Some(2), Some("Typing mistake"), Some(false)));
 
     // Walk-in with an outside doctor typed in: billed and paid at the lab.
     let pay = serde_json::from_value(serde_json::json!({"method": "cash"})).unwrap();

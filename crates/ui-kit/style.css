@@ -710,5 +710,10 @@ tr.muted td{color:var(--muted)}
   .rx-statement h2{font-size:15pt;margin:16px 0 0}.rx-print th.num,.rx-print td.num{text-align:right;padding-right:0;padding-left:8px;white-space:nowrap}.rx-total td{font-weight:700;border-top:2px solid #000}
   .rx-letter h2{font-size:15pt;text-align:center;margin:24px 0 2px}.rx-letter>p{margin:0 0 12px}.rx-letter .rx-no{text-align:center;margin-bottom:20px}
   .rx-print tr,.rx-print footer{break-inside:avoid}
+  .rx-report h2{margin:16px 0 8px}.rx-group td{padding-top:12px}.rx-report>p{margin:0 0 10px}
+  .rx-labels{font-size:7.5pt;line-height:1.15}.rx-label{width:48mm;height:22.5mm;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between}
+  .rx-label+.rx-label{break-before:page}.rx-label>div{display:flex;justify-content:space-between;gap:2mm;white-space:nowrap;overflow:hidden}
+  .rx-print .bars{display:block;height:9mm;max-width:100%;margin:0 auto}.rx-code{font:8pt ui-monospace,monospace;letter-spacing:.04em;text-align:center}.rx-label .rx-code{justify-content:center}
+  .rx-slip{text-align:center;font-size:9pt}.rx-print.rx-slip h2{font-size:13pt;margin:0 0 4px}.rx-slip hr{border:0;border-top:1px dashed #000}.rx-slip>p{margin:0 0 4px}.rx-slip .bars{height:12mm}.rx-prep{border:1px dashed #000;padding:6px;margin-top:8px;text-align:left}
   .rx-print footer{display:flex;justify-content:space-between;margin-top:60px;text-align:right}
 }

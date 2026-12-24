@@ -1,6 +1,7 @@
 //! Laboratory (mock-up docs/mockups/laboratory.html): the work queue by stage beside the open order —
 //! collect the sample, enter results, verify, give the report, amend. New lab order for walk-ins and outside doctors.
 
+use super::prints::{self, Label, Paper, Printing};
 use super::settings::Sheet;
 use crate::api::{self, Data, q};
 use crate::app::Ctx;
@@ -256,6 +257,23 @@ fn LabWork(on_lists: Callback<()>) -> impl IntoView {
 const STEPS: [(&str, &[&str]); 4] =
     [("Sample", &["registered"]), ("Results", &["collected", "in_process"]), ("Verify", &["to_verify"]), ("Report", &["verified", "reported"])];
 
+/// One label for each sample still good.
+fn labels(o: &Order) -> Vec<Label> {
+    let sex = o.card.gender.as_deref().and_then(|g| g.chars().next()).map(|g| g.to_ascii_uppercase().to_string());
+    let about = [o.card.age.map(|a| format!("{a}y")), sex].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    o.specimens
+        .iter()
+        .filter(|s| s.status == "collected")
+        .map(|s| Label {
+            patient: o.card.patient_name.clone(),
+            about: about.clone(),
+            number: s.accession_no.clone(),
+            tube: s.container.clone().unwrap_or_else(|| s.specimen_type.clone()),
+            collected_at: s.collected_at,
+        })
+        .collect()
+}
+
 #[component]
 fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl IntoView {
     let senior = senior();
@@ -269,6 +287,7 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
     let reason = RwSignal::new(String::new());
     let rejecting = RwSignal::new(None::<String>);
     let reject_reason = RwSignal::new(String::new());
+    let printing = RwSignal::new(None::<Paper>);
     let set_order = move |o: Order| {
         values.set(o.rows.iter().map(|r| ((r.item_id.clone(), r.test_id.clone()), r.value.clone().unwrap_or_default())).collect());
         order.set(Some(o));
@@ -318,6 +337,7 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
     view! {
         <section class="panel lab-order" aria-label="Lab order">
             <ErrorNote error=error/>
+            <Printing what=printing/>
             {move || order.get().map(|o| {
                 let status = o.card.status.clone();
                 let editable = matches!(status.as_str(), "collected" | "in_process" | "to_verify");
@@ -352,7 +372,12 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                     // Samples
                     {(!o.specimens.is_empty()).then(|| view! {
                         <div class="section">
-                            <h3 class="label">"Samples"</h3>
+                            <div class="spread">
+                                <h3 class="label">"Samples"</h3>
+                                {(!labels(&o).is_empty()).then(|| { let l = labels(&o); view! {
+                                    <button class="btn small" on:click=move |_| prints::print(Paper::Labels(l.clone()), printing)>{if l.len() == 1 { "Print label" } else { "Print labels" }}</button>
+                                } })}
+                            </div>
                             <ul class="plain">
                                 {o.specimens.iter().map(|s| {
                                     let sid = s.id.clone();
@@ -485,7 +510,9 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                                         </div>
                                     </Show>
                                     <div class="section lab-foot">
-                                        <button class="btn" on:click=move |_| { let _ = window().print(); }>"Print"</button>
+                                        {o.reports.first().map(|r| r.id.clone()).map(|rid| view! {
+                                            <button class="btn" on:click=move |_| prints::print_report(format!("/lab/reports/{rid}"), Paper::Lab, printing, error)>"Print report"</button>
+                                        })}
                                         {move || if !senior {
                                             view! { <span></span> }.into_any()
                                         } else if amending.get() {

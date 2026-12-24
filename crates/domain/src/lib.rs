@@ -3,6 +3,7 @@
 //! Nothing in this crate touches the network, the disk or the clock directly: callers pass the time in.
 //! That keeps the same rules usable in the cloud, on an offline hub and inside the WebAssembly UI.
 
+pub mod barcode;
 pub mod billing;
 pub mod booking;
 pub mod encounter;

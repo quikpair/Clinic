@@ -2,6 +2,7 @@
 //! book a room and time, start, finish, write and sign the report, amend. New scan for walk-ins and outside doctors.
 
 use super::lab::{CatalogTest, Referrer, TestPicker, modality_label};
+use super::prints::{self, Paper, Printing, Slip};
 use super::settings::Sheet;
 use crate::api::{self, Data, q};
 use crate::app::Ctx;
@@ -109,6 +110,24 @@ struct Slot {
     free: bool,
     #[serde(default)]
     closed: Option<String>,
+}
+
+fn signed_or_off(status: &str) -> bool {
+    matches!(status, "reported" | "cancelled")
+}
+
+/// The slip the patient takes along.
+fn slip(e: &Exam) -> Slip {
+    Slip {
+        clinic: expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().map(|s| s.clinic.name.clone())).unwrap_or_default(),
+        scan: e.card.scan.clone(),
+        when: e.card.starts_at.map(when),
+        room: e.card.room.clone(),
+        patient: who(&e.card).replace(" ·", ","),
+        numbers: format!("{}, {}", e.card.mrn, e.card.order_no),
+        number: e.card.accession_no.clone(),
+        preparation: e.preparation.clone(),
+    }
 }
 
 fn who(c: &Card) -> String {
@@ -332,6 +351,7 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
             }
         });
     });
+    let printing = RwSignal::new(None::<Paper>);
     let act = move |path: String, body: Value| {
         busy.set(true);
         error.set(None);
@@ -363,7 +383,10 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
     view! {
         <section class="panel lab-order" aria-label="Scan">
             <ErrorNote error=error/>
+            <Printing what=printing/>
             {move || exam.get().map(|e| {
+                let report_id = e.reports.first().map(|r| r.id.clone());
+                let paper = (desk && !signed_or_off(&e.card.status)).then(|| slip(&e));
                 let status = e.card.status.clone();
                 let step_now = STEPS.iter().position(|(_, s)| s.contains(&status.as_str())).unwrap_or(0);
                 let signed = status == "reported";
@@ -394,7 +417,9 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                     </div>
                     <div class="section">
                         <h3>{format!("{} · {} min", e.card.scan, e.duration_minutes)}<span class="muted small">{format!(" · {}", modality_label(&e.card.modality))}</span></h3>
-                        <p class="mono small">{e.card.accession_no.clone()}</p>
+                        <div class="spread"><p class="mono small">{e.card.accession_no.clone()}</p>
+                            {paper.map(|p| view! { <button class="btn small" on:click=move |_| prints::print(Paper::Slip(p.clone()), printing)>"Print slip"</button> })}
+                        </div>
                         {e.card.starts_at.map(|t| view! { <p class="small">{format!("Booked {} · {}", when(t), e.card.room.clone().unwrap_or_default())}</p> })}
                         {e.preparation.clone().map(|p| view! { <p class="muted small">{format!("Preparation: {p}")}</p> })}
                         {e.started_at.map(|t| view! { <p class="small">{format!("Started {}{}", clock(t), e.done_at.map(|d| format!(" · done {}", clock(d))).unwrap_or_default())}</p> })}
@@ -505,7 +530,9 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                                     </div>
                                 </Show>
                                 <div class="section lab-foot">
-                                    <button class="btn" on:click=move |_| { let _ = window().print(); }>"Print"</button>
+                                    {report_id.clone().map(|rid| view! {
+                                        <button class="btn" on:click=move |_| prints::print_report(format!("/radiology/reports/{rid}"), Paper::Scan, printing, error)>"Print report"</button>
+                                    })}
                                     {reporter.then_some(move || if amending.get() {
                                         view! { <button class="btn primary" disabled=move || busy.get() || reason.get().trim().is_empty() || impression.get().trim().is_empty()
                                             on:click=move |_| { let mut b = report_body(); b["reason"] = json!(reason.get_untracked()); act(format!("/radiology/exams/{}/amend", id.get_value()), b); }>"Sign amended report"</button> }.into_any()
