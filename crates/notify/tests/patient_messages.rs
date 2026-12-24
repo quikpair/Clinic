@@ -106,6 +106,39 @@ async fn patients_told_by_template() {
         assert!(files[0].starts_with("upload pn1 Prescription ") && files[0].ends_with(".pdf application/pdf pdf=true"), "{files:?}");
     }
 
+    // Templates: nothing asked yet, then all sent for approval at once; Meta's answers come back in words.
+    let count = |l: &clinicflow_notify::templates::List, s: &str| l.rows.iter().filter(|r| r.status == s).count();
+    let all = clinicflow_notify::templates::WANTED.len();
+    let l = wa.templates(&t).await.unwrap();
+    assert_eq!((l.rows.len(), l.to_send, count(&l, "missing")), (all, all, all));
+    let done = wa.submit_templates(&t, None).await.unwrap();
+    assert_eq!((done.sent, done.failed.len()), (all, 0));
+    assert!(graph.calls().contains(&"sample_file prescription.pdf pdf=true".to_owned()));
+    for row in graph.templates.lock().unwrap().iter_mut() {
+        let name = row["name"].as_str().unwrap().to_owned();
+        row["status"] = (if name == "cf_dues_reminder" { "REJECTED" } else { "APPROVED" }).into();
+        row["rejected_reason"] = (if name == "cf_dues_reminder" { "INVALID_FORMAT" } else { "NONE" }).into();
+        if name == "cf_lab_report" {
+            // As approved for today's app: a button with the clinic's name in its address.
+            let button = serde_json::json!({"type": "URL", "text": "View report", "url": "https://x/p/{{1}}"});
+            row["components"] = serde_json::json!([{"type": "BUTTONS", "buttons": [button]}]);
+        }
+    }
+    let l = wa.check_templates(&t).await.unwrap();
+    assert_eq!((count(&l, "approved"), count(&l, "rejected"), l.to_send), (all - 1, 1, 1));
+    assert_eq!(l.rows.iter().find(|r| r.name == "cf_dues_reminder").unwrap().reason.as_deref(), Some("INVALID_FORMAT"));
+    let waba = clinicflow_store::repo::whatsapp::templates(&db, "waba1").await.unwrap();
+    assert_eq!(
+        waba.iter().filter(|t| t.link.is_some()).map(|t| (t.name.as_str(), t.link.as_deref())).collect::<Vec<_>>(),
+        [("cf_lab_report", Some("alshifa"))]
+    );
+    // The rejected one is changed, not made again; one deleted at Meta is missing here too.
+    assert_eq!(wa.submit_templates(&t, None).await.unwrap().sent, 1);
+    assert!(graph.calls().contains(&"edit_template tpl-cf_dues_reminder".to_owned()));
+    graph.templates.lock().unwrap().retain(|r| r["name"] != "cf_scan_report");
+    let l = wa.check_templates(&t).await.unwrap();
+    assert_eq!((count(&l, "missing"), count(&l, "waiting")), (1, 1));
+
     let log = pm::log(&db, Some(&joseph), 10).await.unwrap();
     assert_eq!(log.len(), 3);
     assert_eq!(log.iter().filter(|m| m.status == "sent").count(), 1);

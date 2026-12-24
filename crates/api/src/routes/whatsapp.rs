@@ -20,6 +20,8 @@ pub fn routes() -> Router<AppState> {
         .route("/whatsapp/onboarding/complete", post(complete))
         .route("/whatsapp/numbers", get(numbers))
         .route("/whatsapp/numbers/{id}", delete(disconnect))
+        .route("/whatsapp/templates", get(templates).post(submit_templates))
+        .route("/whatsapp/templates/check", post(check_templates))
         .route("/whatsapp/conversations", get(conversations))
         .route("/whatsapp/conversations/{id}/messages", get(messages))
         .route("/whatsapp/conversations/{id}/reply", post(reply))
@@ -51,6 +53,35 @@ async fn disconnect(State(s): State<AppState>, a: Auth, Path(id): Path<String>) 
     a.require(Permission::WhatsAppManage)?;
     s.whatsapp.disconnect(&a.tenant, &id).await?;
     Ok(Json(json!({"ok": true})))
+}
+
+async fn templates(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
+    a.module("whatsapp")?;
+    a.require(Permission::WhatsAppManage)?;
+    Ok(Json(json!({"data": s.whatsapp.templates(&a.tenant).await?})))
+}
+
+/// Ask Meta how the templates stand now.
+async fn check_templates(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
+    a.module("whatsapp")?;
+    a.require(Permission::WhatsAppManage)?;
+    Ok(Json(json!({"data": s.whatsapp.check_templates(&a.tenant).await?})))
+}
+
+#[derive(Deserialize)]
+struct Submit {
+    /// The address of the clinic's patient portal, as the browser knows it.
+    #[serde(default)]
+    portal: Option<String>,
+}
+
+async fn submit_templates(State(s): State<AppState>, a: Auth, Json(b): Json<Submit>) -> ApiResult<Json<Value>> {
+    a.module("whatsapp")?;
+    a.require(Permission::WhatsAppManage)?;
+    // A button to the portal only when there is one that opens from the patient's phone.
+    let own = format!("/p/{}", a.tenant.slug);
+    let portal = b.portal.filter(|p| a.tenant.has_module("patient_portal") && p.starts_with("https://") && p.ends_with(&own));
+    Ok(Json(json!({"data": s.whatsapp.submit_templates(&a.tenant, portal.as_deref()).await?})))
 }
 
 #[derive(Deserialize)]

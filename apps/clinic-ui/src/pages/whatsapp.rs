@@ -184,6 +184,111 @@ fn Settings() -> impl IntoView {
                 <p class="muted">"For a number that is not on any WhatsApp app. It will be used only through ClinicFlow."</p>
             </div>
         </div>
+        {move || numbers.get().iter().any(|n| n.is_active == 1).then(|| view! { <Templates/> })}
+        </div>
+    }
+}
+
+// ---------------------------------------------------------------- templates
+
+#[derive(Clone, Deserialize)]
+struct TemplateRow {
+    label: String,
+    body: String,
+    status: String,
+    reason: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+struct TemplateList {
+    rows: Vec<TemplateRow>,
+    checked_at: Option<i64>,
+    to_send: usize,
+}
+
+#[derive(Clone, Deserialize)]
+struct Submitted {
+    sent: usize,
+    failed: Vec<String>,
+}
+
+/// "Invalid format" from Meta's `INVALID_FORMAT`.
+fn plain(reason: &str) -> String {
+    let r = reason.replace('_', " ").to_lowercase();
+    let mut c = r.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// The approved wording Meta asks for before a clinic may write to a patient first.
+#[component]
+fn Templates() -> impl IntoView {
+    let list = RwSignal::new(None::<TemplateList>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let done = RwSignal::new(None::<Submitted>);
+    let open = RwSignal::new(None::<String>);
+    super::stock::get("/whatsapp/templates".into(), list, error);
+    let check = move |_| {
+        done.set(None);
+        super::settings::save("/whatsapp/templates/check".into(), json!({}), busy, error, move |_| {
+            super::stock::get("/whatsapp/templates".into(), list, error)
+        });
+    };
+    let submit = move |_| {
+        done.set(None);
+        super::settings::save("/whatsapp/templates".into(), json!({"portal": api::portal_link()}), busy, error, move |v| {
+            done.set(serde_json::from_value(v["data"].clone()).ok());
+            super::stock::get("/whatsapp/templates".into(), list, error);
+        });
+    };
+    view! {
+        <div class="panel">
+            <div class="section">
+                <h2>"Message templates"</h2>
+                <p class="muted">"Meta must approve the wording before ClinicFlow can write to a patient first. It usually takes a few minutes, sometimes a day."</p>
+                <ErrorNote error=error/>
+                {move || done.get().map(|d| view! {
+                    {(d.sent > 0).then(|| view! { <p class="note ok">{format!("{} sent to Meta for approval.", d.sent)}</p> })}
+                    {d.failed.iter().map(|f| view! { <p class="note bad">{f.clone()}</p> }).collect_view()}
+                })}
+                <div class="row-end">
+                    {move || list.get().and_then(|l| l.checked_at).map(|t| view! { <span class="muted small">{format!("Checked {}", ago_text(t))}</span> })}
+                    <button class="btn" disabled=move || busy.get() on:click=check>"Check again"</button>
+                    {move || list.get().filter(|l| l.to_send != 0).map(|l| view! {
+                        <button class="btn primary" disabled=move || busy.get() on:click=submit>{format!("Send {} for approval", l.to_send)}</button>
+                    })}
+                </div>
+            </div>
+            <div class="list">
+                {move || list.get().map(|l| l.rows.into_iter().map(|r| {
+                    let (tone, word) = match r.status.as_str() {
+                        "approved" => ("ok", "Approved"),
+                        "waiting" => ("info", "Waiting for Meta"),
+                        "rejected" => ("bad", "Refused"),
+                        "stopped" => ("warn", "Stopped by Meta"),
+                        _ => ("", "Not sent yet"),
+                    };
+                    let label = r.label.clone();
+                    let shown = r.label.clone();
+                    let body = if r.body.is_empty() { "Meta writes this one itself: the code, and that it must not be shared.".to_owned() } else {
+                        r.body.replace("{{1}}", "Ravi").replace("{{2}}", "24 Dec 2026, 10:30").replace("{{3}}", "your clinic")
+                    };
+                    view! {
+                        <button type="button" class="li" aria-expanded=move || (open.get().as_ref() == Some(&shown)).to_string()
+                            on:click=move |_| open.update(|o| *o = if o.as_ref() == Some(&label) { None } else { Some(label.clone()) })>
+                            <span class="grow">
+                                <strong>{r.label.clone()}</strong>
+                                {r.reason.as_deref().map(|x| view! { <div class="sub">{format!("Meta says: {}", plain(x))}</div> })}
+                                {
+                                    let mine = r.label.clone();
+                                    move || (open.get().as_ref() == Some(&mine)).then(|| view! { <div class="sub">{body.clone()}</div> })
+                                }
+                            </span>
+                            <Badge tone=tone>{word}</Badge>
+                        </button>
+                    }
+                }).collect_view())}
+            </div>
         </div>
     }
 }

@@ -5,6 +5,7 @@
 use crate::config::Config;
 use crate::graph::{Graph, GraphError};
 use crate::push::{self, Outcome, Post};
+use crate::templates::template_name;
 use clinicflow_domain::roles::Role;
 use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
 use clinicflow_store::repo::notifications::{self, New, To};
@@ -69,12 +70,14 @@ pub struct WhatsApp {
     pub tenants: Tenants,
     /// Reaches the browsers' push services (port step 9e).
     push: Arc<dyn Post>,
-    /// When each clinic account's reminders were last looked at (Unix ms).
+    /// When each clinic account's reminders and templates were last looked at (Unix ms).
     swept: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 /// Look for due reminders this often.
 const SWEEP_EVERY_MS: i64 = 5 * 60 * 1000;
+/// Ask Meta about the templates this often.
+const TEMPLATES_EVERY_MS: i64 = 6 * 3_600_000;
 
 const GREETINGS: [&str; 8] = ["hi", "hii", "hello", "hai", "menu", "0", "start", "main menu"];
 const STAFF_WORDS: [&str; 5] = ["staff", "agent", "help", "human", "call me"];
@@ -167,6 +170,10 @@ impl WhatsApp {
         tx.commit().await?;
         self.tenants.wa_register(&tenant.id, &pn, &c.waba_id).await?;
         tracing::info!(tenant = %tenant.slug, phone_number_id = %pn, coexistence = c.coexistence, "whatsapp number connected");
+        // What is approved already; asked again later when Meta does not answer now.
+        if let Err(e) = self.check_templates(tenant).await {
+            tracing::warn!(tenant = %tenant.slug, error = %e, "templates not checked");
+        }
         Ok(wa::number_by_id(&db, &number_id).await?)
     }
 
@@ -618,7 +625,7 @@ impl WhatsApp {
         Ok(n)
     }
 
-    async fn token(&self, db: &Db, number: &Number) -> Result<String> {
+    pub(crate) async fn token(&self, db: &Db, number: &Number) -> Result<String> {
         Ok(self.tenants.sealer().open(&wa::sealed_token(db, &number.whatsapp_business_account_id).await?)?)
     }
 
@@ -709,6 +716,11 @@ impl WhatsApp {
             let payload = json!([{"type": "payload", "payload": format!("feedback:{visit}")}]);
             components.push(json!({"type": "button", "sub_type": "quick_reply", "index": "0", "parameters": payload}));
         }
+        // Templates approved for today's app have a button to the clinic's own page.
+        if let Some(link) = wa::templates(db, &number.waba_id).await?.into_iter().find(|t| t.name == name && t.language == "en").and_then(|t| t.link) {
+            let text = json!([{"type": "text", "text": link}]);
+            components.push(json!({"type": "button", "sub_type": "url", "index": "0", "parameters": text}));
+        }
         let body = json!({"type": "template", "template": {"name": name, "language": {"code": "en"}, "components": components}});
         let conv = wa::conversation(db, &number.id, to, "closed").await?;
         let wamid = self.graph.send(&token, &number.phone_number_id, to, &body).await?;
@@ -785,12 +797,12 @@ impl WhatsApp {
         Ok(())
     }
 
-    fn sweep_due(&self, slug: &str) -> bool {
+    fn due(&self, what: &str, every_ms: i64) -> bool {
         let now = now_ms();
         let Ok(mut m) = self.swept.lock() else { return false };
-        let due = m.get(slug).is_none_or(|last| now - last >= SWEEP_EVERY_MS);
+        let due = m.get(what).is_none_or(|last| now - last >= every_ms);
         if due {
-            m.insert(slug.to_owned(), now);
+            m.insert(what.to_owned(), now);
         }
         due
     }
@@ -803,7 +815,13 @@ impl WhatsApp {
             n += self.process_inbox(&db).await?;
             // A clinic PC hands its WhatsApp jobs to ClinicFlow online with each sync (doc 03 §10).
             if !clinicflow_store::sync::is_node(&db).await? {
-                if self.sweep_due(&t.slug) {
+                if self.due(&format!("templates:{}", t.slug), TEMPLATES_EVERY_MS)
+                    && wa::active_number_count(&db).await? > 0
+                    && let Err(e) = self.check_templates(&t).await
+                {
+                    tracing::warn!(tenant = %t.slug, error = %e, "templates not checked");
+                }
+                if self.due(&t.slug, SWEEP_EVERY_MS) {
                     n += reminders::sweep(&db, now_ms()).await?;
                     n += bookings::mark_missed(&db, now_ms()).await?;
                     if t.has_module("pharmacy") {
@@ -818,30 +836,6 @@ impl WhatsApp {
         }
         Ok(n)
     }
-}
-
-/// Approved template names (same as today's ClinicFlow, so existing approvals carry over).
-pub fn template_name(event: &str) -> Option<&'static str> {
-    Some(match event {
-        "appointment.booked" => "cf_appointment_booked",
-        "appointment.confirmed" => "cf_appointment_confirmed",
-        "appointment.rescheduled" => "cf_appointment_rescheduled",
-        "appointment.reminder" => "cf_appointment_reminder",
-        "appointment.cancelled" => "cf_appointment_cancelled",
-        "encounter.arrived" => "cf_token_issued",
-        "queue.approaching" => "cf_queue_approaching",
-        "queue.token_called" => "cf_token_called",
-        "consultation.finalized" => "cf_visit_summary",
-        "prescription.sent" => "cf_prescription",
-        "lab.report_released" => "cf_lab_report",
-        "radiology.report_released" => "cf_scan_report",
-        "payment.received" => "cf_payment_received",
-        "payment.refunded" => "cf_payment_refunded",
-        "billing.dues_reminder" => "cf_dues_reminder",
-        "followup.reminder" => "cf_followup_reminder",
-        "visit.feedback_request" => "cf_visit_feedback",
-        _ => return None,
-    })
 }
 
 async fn sqlx_clinics(db: &Db) -> Result<Vec<String>> {

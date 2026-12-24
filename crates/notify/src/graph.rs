@@ -51,6 +51,12 @@ pub trait Graph: Send + Sync {
     async fn mark_read(&self, token: &str, phone_number_id: &str, wamid: &str) -> GResult<()>;
     /// Put a file on Meta to send in a message; returns its media id (kept there for 30 days).
     async fn upload(&self, token: &str, phone_number_id: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String>;
+    /// The account's message templates as Meta describes them (id, name, language, category, status, rejected_reason, components).
+    async fn templates(&self, token: &str, waba_id: &str) -> GResult<Vec<Value>>;
+    async fn create_template(&self, token: &str, waba_id: &str, template: &Value) -> GResult<()>;
+    async fn edit_template(&self, token: &str, template_id: &str, change: &Value) -> GResult<()>;
+    /// A file for Meta's reviewers, shown with a new template; returns its handle.
+    async fn sample_file(&self, token: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String>;
 }
 
 /// The real Meta Cloud API, pinned to a Graph version.
@@ -175,6 +181,40 @@ impl Graph for MetaGraph {
             permanent: false,
         })
     }
+
+    async fn templates(&self, token: &str, waba_id: &str) -> GResult<Vec<Value>> {
+        let mut out = vec![];
+        let mut after = None::<String>;
+        // At most 1,000 templates.
+        for _ in 0..10 {
+            let mut q = vec![("limit", "100".to_owned()), ("fields", "id,name,language,category,status,rejected_reason,components".to_owned())];
+            q.extend(after.take().map(|a| ("after", a)));
+            let v = self.call(self.get(token, &format!("{waba_id}/message_templates")).query(&q)).await?;
+            out.extend(v["data"].as_array().cloned().unwrap_or_default());
+            after = v["paging"]["next"].as_str().and(v["paging"]["cursors"]["after"].as_str()).map(str::to_owned);
+            if after.is_none() {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    async fn create_template(&self, token: &str, waba_id: &str, template: &Value) -> GResult<()> {
+        self.call(self.post(token, &format!("{waba_id}/message_templates"), template)).await.map(|_| ())
+    }
+
+    async fn edit_template(&self, token: &str, template_id: &str, change: &Value) -> GResult<()> {
+        self.call(self.post(token, template_id, change)).await.map(|_| ())
+    }
+
+    async fn sample_file(&self, token: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String> {
+        let refused = || GraphError { status: 200, code: None, message: "Meta did not take the sample file".into(), permanent: true };
+        let about = [("file_name", name.to_owned()), ("file_length", bytes.len().to_string()), ("file_type", mime.to_owned())];
+        let v = self.call(self.http.post(format!("{}{}/uploads", self.base, self.app_id)).bearer_auth(token).query(&about)).await?;
+        let session = v["id"].as_str().ok_or_else(refused)?;
+        let req = self.http.post(format!("{}{session}", self.base)).header("Authorization", format!("OAuth {token}")).header("file_offset", "0").body(bytes);
+        self.call(req).await?["h"].as_str().map(str::to_owned).ok_or_else(refused)
+    }
 }
 
 /// A Meta stand-in that records every call. The account holds one number on the WhatsApp Business app.
@@ -183,6 +223,10 @@ pub struct FakeGraph {
     pub calls: Mutex<Vec<String>>,
     /// Make `request_sync` fail permanently (e.g. the 24-hour window passed).
     pub refuse_sync: bool,
+    /// Refuse a new template of this name.
+    pub refuse_template: Option<String>,
+    /// The account's templates.
+    pub templates: Mutex<Vec<Value>>,
 }
 
 impl FakeGraph {
@@ -249,5 +293,37 @@ impl Graph for FakeGraph {
     async fn upload(&self, _t: &str, pn: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String> {
         self.rec(format!("upload {pn} {name} {mime} pdf={}", bytes.starts_with(b"%PDF-")));
         Ok("media-1".into())
+    }
+    async fn templates(&self, _t: &str, _waba: &str) -> GResult<Vec<Value>> {
+        Ok(self.templates.lock().map(|t| t.clone()).unwrap_or_default())
+    }
+    async fn create_template(&self, _t: &str, waba: &str, template: &Value) -> GResult<()> {
+        let name = template["name"].as_str().unwrap_or_default().to_owned();
+        self.rec(format!("create_template {waba} {name}"));
+        if self.refuse_template.as_deref() == Some(name.as_str()) {
+            return Err(GraphError { status: 400, code: Some(100), message: "Invalid parameter".into(), permanent: true });
+        }
+        if let Ok(mut t) = self.templates.lock() {
+            let mut row = template.clone();
+            row["id"] = json!(format!("tpl-{name}"));
+            row["status"] = json!("PENDING");
+            t.push(row);
+        }
+        Ok(())
+    }
+    async fn edit_template(&self, _t: &str, id: &str, change: &Value) -> GResult<()> {
+        self.rec(format!("edit_template {id}"));
+        if let Ok(mut t) = self.templates.lock()
+            && let Some(row) = t.iter_mut().find(|r| r["id"] == id)
+        {
+            row["status"] = json!("PENDING");
+            row["rejected_reason"] = json!("NONE");
+            row["components"] = change["components"].clone();
+        }
+        Ok(())
+    }
+    async fn sample_file(&self, _t: &str, name: &str, _mime: &str, bytes: Vec<u8>) -> GResult<String> {
+        self.rec(format!("sample_file {name} pdf={}", bytes.starts_with(b"%PDF-")));
+        Ok("handle-1".into())
     }
 }

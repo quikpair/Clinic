@@ -1,5 +1,6 @@
 //! WhatsApp tables: business accounts, numbers (new or coexistence), webhook inbox, conversations, messages.
 
+use super::lab::{V, insert, update};
 use crate::{Db, Result, StoreError, Tx, now_ms};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -60,6 +61,54 @@ pub async fn sealed_token(db: &Db, account_id: &str) -> Result<String> {
 
 pub async fn active_number_count(db: &Db) -> Result<i64> {
     Ok(sqlx::query_scalar("SELECT COUNT(*) FROM whatsapp_phone_numbers WHERE is_active = 1 AND deleted_at IS NULL").fetch_one(db.pool()).await?)
+}
+
+/// A message template as Meta last described it.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct Template {
+    pub meta_id: String,
+    pub name: String,
+    pub language: String,
+    pub category: String,
+    pub status: String,
+    pub reason: Option<String>,
+    pub link: Option<String>,
+    pub checked_at: i64,
+}
+
+pub async fn templates(db: &Db, waba_id: &str) -> Result<Vec<Template>> {
+    let q = "SELECT meta_id, name, language, category, status, reason, link, checked_at FROM whatsapp_templates WHERE waba_id = ? AND deleted_at IS NULL ORDER BY name";
+    Ok(sqlx::query_as(&db.sql(q)).bind(waba_id).fetch_all(db.pool()).await?)
+}
+
+/// Remember what Meta said about an account's templates; those it no longer has are taken off.
+pub async fn save_templates(db: &Db, waba_id: &str, list: &[Template]) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let now = now_ms();
+    let q = tx.sql("SELECT id, name, language FROM whatsapp_templates WHERE waba_id = ? AND deleted_at IS NULL");
+    let mut old: Vec<(String, String, String)> = sqlx::query_as(&q).bind(waba_id).fetch_all(&mut *tx.tx).await?;
+    for t in list {
+        let cols = [
+            ("meta_id", V::T(Some(&t.meta_id))),
+            ("category", V::T(Some(&t.category))),
+            ("status", V::T(Some(&t.status))),
+            ("reason", V::T(t.reason.as_deref())),
+            ("link", V::T(t.link.as_deref())),
+            ("checked_at", V::N(Some(now))),
+        ];
+        match old.iter().position(|o| o.1 == t.name && o.2 == t.language) {
+            Some(i) => update(&mut tx, "whatsapp_templates", &old.swap_remove(i).0, &cols).await?,
+            None => {
+                let mut all = vec![("waba_id", V::T(Some(waba_id))), ("name", V::T(Some(&t.name))), ("language", V::T(Some(&t.language)))];
+                all.extend(cols);
+                insert(&mut tx, "whatsapp_templates", &clinicflow_domain::new_id(), &all).await?;
+            }
+        }
+    }
+    for (id, ..) in old {
+        update(&mut tx, "whatsapp_templates", &id, &[("deleted_at", V::N(Some(now)))]).await?;
+    }
+    tx.commit().await
 }
 
 pub struct ConnectRow<'a> {
