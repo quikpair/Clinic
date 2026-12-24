@@ -48,7 +48,7 @@ pub(crate) struct Choice {
 }
 
 /// "1 Dec 2026" — a report's dates carry the year.
-fn long_day(d: &str) -> String {
+pub(crate) fn long_day(d: &str) -> String {
     let t = day_text(d);
     format!("{} {}", t.split_once(' ').map(|(_, r)| r).unwrap_or(&t), d.get(..4).unwrap_or(""))
 }

@@ -41,6 +41,7 @@ pub fn routes() -> Router<AppState> {
         .route("/patients/{id}/record", get(record).post(update))
         .route("/patients/{id}/visits", get(visits))
         .route("/patients/{id}/bills", get(bills))
+        .route("/patients/{id}/statement", get(statement))
         .route("/patients/{id}/access", get(access))
         .route("/patients/{id}/archive", post(archive))
         .route("/patients/{id}/not-duplicate", post(not_duplicate))
@@ -142,6 +143,21 @@ async fn visits(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
 async fn bills(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     a.require(Permission::PatientsView)?;
     ok(rec::bills(&a.db, &id).await?)
+}
+
+#[derive(Deserialize)]
+struct Dates {
+    from: String,
+    to: String,
+}
+
+/// Bills and payments of a period, on the clinic's paper. Printing it shows in "Who opened".
+async fn statement(a: Auth, Path(id): Path<String>, Query(d): Query<Dates>) -> ApiResult<Json<Value>> {
+    a.require(Permission::PatientsView)?;
+    let clinic = super::cash::clinic_of(&a).await?;
+    let s = rec::statement(&a.db, &id, &d.from, &d.to, &clinic).await?;
+    rec::log_access(&a.db, &id, Some(&a.user.id), "document", Some("Statement of account")).await?;
+    ok(s)
 }
 
 /// "Who opened": admins only, as in patient.html.

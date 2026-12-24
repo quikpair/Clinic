@@ -690,6 +690,29 @@ struct HeadRow {
     registration_council: Option<String>,
 }
 
+/// An address on one line. Kept as JSON; an older plain-text address is used as it is.
+fn address_line(raw: Option<String>) -> String {
+    let raw = raw.unwrap_or_default();
+    match serde_json::from_str::<Value>(&raw) {
+        Ok(Value::Object(a)) => {
+            let parts = ["line1", "city", "state", "postal_code"].iter().filter_map(|k| a.get(*k)?.as_str()).filter(|s| !s.trim().is_empty());
+            parts.collect::<Vec<_>>().join(", ")
+        }
+        _ => raw,
+    }
+}
+
+/// Paper from the clinic, not from one doctor.
+pub(crate) async fn clinic_head(db: &Db, clinic_id: &str) -> Result<Letterhead> {
+    let (clinic, address, phone): (String, Option<String>, Option<String>) =
+        sqlx::query_as(&db.sql("SELECT name, address, COALESCE(phone, phone_e164) FROM clinics WHERE id = ?"))
+            .bind(clinic_id)
+            .fetch_optional(db.pool())
+            .await?
+            .ok_or(StoreError::NotFound)?;
+    Ok(Letterhead { clinic, address: address_line(address), phone: phone.filter(|p| !p.trim().is_empty()), ..Default::default() })
+}
+
 /// The clinic of a visit and a doctor: `practitioner_id`, else the visit's own.
 pub(crate) async fn letterhead(db: &Db, encounter_id: &str, practitioner_id: Option<&str>) -> Result<Letterhead> {
     let r: HeadRow = sqlx::query_as(&db.sql(
@@ -700,15 +723,7 @@ pub(crate) async fn letterhead(db: &Db, encounter_id: &str, practitioner_id: Opt
     .bind(encounter_id)
     .fetch_one(db.pool())
     .await?;
-    // Kept as JSON; an older plain-text address is used as it is.
-    let raw = r.address.unwrap_or_default();
-    let address = match serde_json::from_str::<Value>(&raw) {
-        Ok(Value::Object(a)) => {
-            let parts = ["line1", "city", "state", "postal_code"].iter().filter_map(|k| a.get(*k)?.as_str()).filter(|s| !s.trim().is_empty());
-            parts.collect::<Vec<_>>().join(", ")
-        }
-        _ => raw,
-    };
+    let address = address_line(r.address);
     let filled = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
     let registration = filled(r.registration_no).map(|n| match filled(r.registration_council) {
         Some(c) => format!("{n} ({c})"),

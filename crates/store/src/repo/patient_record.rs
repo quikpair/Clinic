@@ -516,6 +516,103 @@ pub async fn bills(db: &Db, pid: &str) -> Result<Vec<Bill>> {
     .await?)
 }
 
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct StatementBill {
+    pub invoice_no: Option<String>,
+    pub visit_date: String,
+    pub total: i64,
+    pub paid: i64,
+    pub given_back: i64,
+    pub balance: i64,
+    /// The insurance or company it was billed to: that part is not the patient's to pay.
+    pub account: Option<String>,
+    #[serde(skip)]
+    pub id: String,
+    #[sqlx(skip)]
+    pub items: Vec<String>,
+}
+
+/// Money received (or given back, below zero).
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct StatementMoney {
+    pub at: i64,
+    pub no: String,
+    pub method: String,
+    pub amount: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Statement {
+    pub head: super::clinical::Letterhead,
+    pub from: String,
+    pub to: String,
+    pub name: String,
+    pub mrn: String,
+    pub bills: Vec<StatementBill>,
+    pub money: Vec<StatementMoney>,
+    pub billed: i64,
+    pub paid: i64,
+    pub given_back: i64,
+    /// Still to be paid by the patient on these bills.
+    pub due: i64,
+}
+
+/// Bills by visit day, and money by the day it moved, oldest first. Drafts and voided bills are left out.
+pub async fn statement(db: &Db, pid: &str, from: &str, to: &str, clinic_id: &str) -> Result<Statement> {
+    let ok = clinicflow_domain::lab::days_between(from, to).is_some_and(|d| (0..=1100).contains(&d)) && from.len() == 10 && to.len() == 10;
+    if !ok {
+        return Err(StoreError::Invalid("Choose the dates (up to 3 years)".into()));
+    }
+    let d = details(db, pid).await?;
+    let mut bills: Vec<StatementBill> = sqlx::query_as(&db.sql(
+        "SELECT i.id, i.invoice_no, i.visit_date, i.total, i.amount_paid AS paid, i.amount_refunded AS given_back, i.balance, a.name AS account FROM invoices i \
+         LEFT JOIN credit_accounts a ON a.id = i.credit_account_id WHERE i.patient_id = ? AND i.deleted_at IS NULL AND i.status NOT IN ('draft', 'void') \
+         AND i.visit_date >= ? AND i.visit_date <= ? ORDER BY i.visit_date, i.created_at",
+    ))
+    .bind(pid)
+    .bind(from)
+    .bind(to)
+    .fetch_all(db.pool())
+    .await?;
+    let items: Vec<(String, String)> = sqlx::query_as(&db.sql(
+        "SELECT l.invoice_id, l.description FROM invoice_items l JOIN invoices i ON i.id = l.invoice_id \
+         WHERE i.patient_id = ? AND i.visit_date >= ? AND i.visit_date <= ? AND l.deleted_at IS NULL AND l.quantity > 0 ORDER BY l.id",
+    ))
+    .bind(pid)
+    .bind(from)
+    .bind(to)
+    .fetch_all(db.pool())
+    .await?;
+    for (id, what) in items {
+        if let Some(b) = bills.iter_mut().find(|b| b.id == id) {
+            b.items.push(what);
+        }
+    }
+    let (start, end) = (crate::day_ms(from), crate::day_ms(to) + 86_400_000);
+    let mut money: Vec<StatementMoney> = vec![];
+    for sql in [
+        "SELECT paid_at AS at, receipt_no AS no, method_code AS method, amount FROM payments WHERE patient_id = ? AND status = 'completed' AND deleted_at IS NULL AND paid_at >= ? AND paid_at < ?",
+        "SELECT refunded_at AS at, refund_no AS no, method_code AS method, -amount AS amount FROM refunds WHERE patient_id = ? AND deleted_at IS NULL AND refunded_at >= ? AND refunded_at < ?",
+    ] {
+        money.extend(sqlx::query_as::<_, StatementMoney>(&db.sql(sql)).bind(pid).bind(start).bind(end).fetch_all(db.pool()).await?);
+    }
+    money.sort_by_key(|m| m.at);
+    let sum = |f: fn(&StatementBill) -> i64| bills.iter().map(f).sum();
+    Ok(Statement {
+        head: super::clinical::clinic_head(db, clinic_id).await?,
+        from: from.into(),
+        to: to.into(),
+        name: shown_name(&d.full_name),
+        mrn: d.mrn,
+        billed: sum(|b| b.total),
+        paid: sum(|b| b.paid),
+        given_back: sum(|b| b.given_back),
+        due: sum(|b| if b.account.is_none() { b.balance } else { 0 }),
+        bills,
+        money,
+    })
+}
+
 // ---------------------------------------------------------------- edit, archive
 
 /// Change the patient's details (the same fields as registration; the MRN never changes).

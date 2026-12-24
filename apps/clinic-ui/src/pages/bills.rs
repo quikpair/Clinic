@@ -183,7 +183,12 @@ pub(crate) fn role(roles: &[&str]) -> bool {
 }
 
 pub(crate) fn today() -> String {
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(js_sys::Date::now() + 19_800_000.0));
+    day_of(js_sys::Date::now() as i64)
+}
+
+/// The day in the clinic's time (IST) of a moment.
+pub(crate) fn day_of(ms: i64) -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64 + 19_800_000.0));
     format!("{:04}-{:02}-{:02}", d.get_utc_full_year(), d.get_utc_month() + 1, d.get_utc_date())
 }
 

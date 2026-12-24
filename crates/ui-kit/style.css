@@ -194,6 +194,11 @@ button.li:hover{background:var(--zebra)}
 .tally div:last-child{margin-right:0}
 .tally dt{color:#AFC0C8;font-size:var(--fs-s);white-space:nowrap}
 .tally dd{margin:0;font:700 26px/1.1 var(--mono)}
+/* On a white panel, not the dark header. */
+.panel>.tally{border:0;flex-wrap:wrap;gap:12px 0}
+.panel>.tally dt{color:var(--muted)}
+.panel>.tally div{padding-left:0;flex:0 1 auto}
+.panel>.tally dd{font-size:22px}
 .toolbar{display:flex;gap:12px;align-items:center;justify-content:space-between}
 .qhead,.qrow{display:grid;grid-template-columns:76px minmax(0,2fr) minmax(0,1.3fr) 72px 132px;gap:14px;align-items:center;padding:0 16px}
 .qhead{min-height:36px;font-size:var(--fs-s);color:var(--muted);border-bottom:1px solid var(--line);background:var(--zebra);border-radius:var(--r) var(--r) 0 0}
@@ -699,6 +704,7 @@ tr.muted td{color:var(--muted)}
   .rx-patient{display:flex;justify-content:space-between;gap:16px;padding:8px 0;margin-bottom:10px;border-bottom:1px solid #999}
   .rx-print table{width:100%;border-collapse:collapse;margin:12px 0}.rx-print th,.rx-print td{text-align:left;vertical-align:top;padding:6px 8px 6px 0;border-bottom:1px solid #bbb}
   body:has(.rx-letter) .rx-print:not(.rx-letter){display:none!important}
+  .rx-statement h2{font-size:15pt;margin:16px 0 0}.rx-print th.num,.rx-print td.num{text-align:right;padding-right:0;padding-left:8px;white-space:nowrap}.rx-total td{font-weight:700;border-top:2px solid #000}
   .rx-letter h2{font-size:15pt;text-align:center;margin:24px 0 2px}.rx-letter>p{margin:0 0 12px}.rx-letter .rx-no{text-align:center;margin-bottom:20px}
   .rx-print tr,.rx-print footer{break-inside:avoid}
   .rx-print footer{display:flex;justify-content:space-between;margin-top:60px;text-align:right}

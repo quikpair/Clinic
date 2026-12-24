@@ -4,7 +4,7 @@
 
 use clinicflow_domain::billing::Method;
 use clinicflow_store::repo::bills::{self, BillsQ, RefundIn};
-use clinicflow_store::repo::{billing, demo};
+use clinicflow_store::repo::{billing, demo, patient_record};
 use clinicflow_store::{Db, today};
 
 async fn fresh() -> (Db, std::path::PathBuf) {
@@ -51,6 +51,17 @@ async fn void_refund_settle_and_collections() {
     let lakshmi = billing::counter_bill(&mut tx, &bill_of(&card("Lakshmi Devi"), Some(account.clone()), None), &user, None, false, 20).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(abdul.total, 55_000);
+
+    // Statements of account: what was billed is paid or still due, and an insurance bill is not the patient's to pay.
+    let clinic: String = sqlx::query_scalar("SELECT id FROM clinics ORDER BY name LIMIT 1").fetch_one(db.pool()).await.unwrap();
+    let on_paper = async |name: &str| patient_record::statement(&db, &card(name).patient_id, &today(), &today(), &clinic).await.unwrap();
+    let s = on_paper("Joseph Varghese").await;
+    assert_eq!((s.billed, s.paid, s.due), (joseph.total, 0, joseph.total));
+    assert!(!s.head.clinic.is_empty() && !s.bills[0].items.is_empty() && s.money.is_empty());
+    let s = on_paper("Lakshmi Devi").await;
+    assert_eq!((s.billed, s.due), (lakshmi.total, 0));
+    assert!(s.bills[0].account.is_some());
+    assert!(patient_record::statement(&db, &card("Lakshmi Devi").patient_id, "2026-02-01", "2026-01-01", &clinic).await.is_err());
 
     let list = bills::list(&db, &BillsQ { from: Some(today()), ..Default::default() }).await.unwrap();
     assert!(list.rows.iter().any(|r| r.id == joseph.invoice_id));
@@ -117,6 +128,11 @@ async fn void_refund_settle_and_collections() {
     assert!(c.billed >= 55_000 + lakshmi.total, "void bills are not counted");
     assert_eq!(c.refunds.len(), 2);
 
+    // After the refunds, Abdul's payments less what was given back are the money lines.
+    let s = on_paper("Abdul Salam").await;
+    assert!(s.given_back > 0 && s.money.iter().any(|m| m.amount < 0));
+    assert_eq!(s.money.iter().map(|m| m.amount).sum::<i64>(), s.paid - s.given_back);
+    assert_eq!(s.billed, s.paid + s.due);
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }

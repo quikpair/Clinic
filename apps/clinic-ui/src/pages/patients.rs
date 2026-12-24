@@ -775,8 +775,87 @@ struct Bill {
     clinic: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct StatementBill {
+    invoice_no: Option<String>,
+    visit_date: String,
+    total: i64,
+    paid: i64,
+    given_back: i64,
+    balance: i64,
+    account: Option<String>,
+    items: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct StatementMoney {
+    at: i64,
+    no: String,
+    method: String,
+    amount: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Statement {
+    head: super::consult::Letterhead,
+    from: String,
+    to: String,
+    name: String,
+    mrn: String,
+    bills: Vec<StatementBill>,
+    money: Vec<StatementMoney>,
+    billed: i64,
+    paid: i64,
+    given_back: i64,
+    due: i64,
+}
+
+/// On paper only: bills and payments of a period.
+#[component]
+fn PrintedStatement(s: Statement) -> impl IntoView {
+    let day = super::reports::long_day;
+    let no_bills = s.bills.is_empty();
+    view! {
+        <article class="rx-print rx-statement" aria-hidden="true">
+            {super::consult::print_head(s.head)}
+            <h2>"Statement of account"</h2>
+            <div class="rx-patient"><span><b>{s.name}</b>" "{s.mrn}</span><span>{format!("{} to {}", day(&s.from), day(&s.to))}</span></div>
+            <table>
+                <thead><tr><th>"Date"</th><th>"Bill"</th><th>"For"</th><th class="num">"Total"</th><th class="num">"Paid"</th><th class="num">"Given back"</th><th class="num">"Due"</th></tr></thead>
+                <tbody>
+                    {s.bills.into_iter().map(|b| {
+                        let more = b.items.len().saturating_sub(4);
+                        let what = b.items.into_iter().take(4).collect::<Vec<_>>().join(", ");
+                        view! {
+                            <tr><td>{day(&b.visit_date)}</td><td>{b.invoice_no}</td><td>{what}{(more > 0).then(|| format!(" and {more} more"))}{b.account.as_ref().map(|a| view! { <div>{format!("Billed to {a}")}</div> })}</td>
+                                <td class="num">{rs(b.total)}</td><td class="num">{rs(b.paid)}</td><td class="num">{(b.given_back > 0).then(|| rs(b.given_back))}</td>
+                                <td class="num">{if b.account.is_some() { "—".to_owned() } else { rs(b.balance) }}</td></tr>
+                        }
+                    }).collect_view()}
+                    {no_bills.then(|| view! { <tr><td colspan="7">"No bills in this period."</td></tr> })}
+                    <tr class="rx-total"><td colspan="3">"Total"</td><td class="num">{rs(s.billed)}</td><td class="num">{rs(s.paid)}</td><td class="num">{rs(s.given_back)}</td><td class="num">{rs(s.due)}</td></tr>
+                </tbody>
+            </table>
+            {(!s.money.is_empty()).then(|| view! {
+                <table>
+                    <thead><tr><th>"Date"</th><th>"Receipt"</th><th>"How"</th><th class="num">"Amount"</th></tr></thead>
+                    <tbody>{s.money.into_iter().map(|m| view! {
+                        <tr><td>{day(&super::bills::day_of(m.at))}</td><td>{m.no}</td>
+                            <td>{format!("{}{}", super::bills::method_label(&m.method), if m.amount < 0 { ", given back" } else { "" })}</td><td class="num">{rs(m.amount)}</td></tr>
+                    }).collect_view()}</tbody>
+                </table>
+            })}
+        </article>
+    }
+}
+
 #[component]
 fn Bills(id: String, money: Money) -> impl IntoView {
+    let pid = StoredValue::new(id.clone());
+    let to = RwSignal::new(super::bills::today());
+    let from = RwSignal::new(clinicflow_domain::booking::add_days(&to.get_untracked(), -90).unwrap_or_default());
+    let paper = RwSignal::new(None::<Statement>);
+    let busy = RwSignal::new(false);
     let list = RwSignal::new(None::<Vec<Bill>>);
     let error = RwSignal::new(None::<String>);
     spawn_local(async move {
@@ -785,6 +864,27 @@ fn Bills(id: String, money: Money) -> impl IntoView {
             Err(e) => error.set(Some(e)),
         }
     });
+    let print = move |_| {
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            let path = format!("/patients/{}/statement?from={}&to={}", pid.get_value(), q(&from.get_untracked()), q(&to.get_untracked()));
+            match api::get::<Data<Statement>>(&path).await {
+                Ok(s) => {
+                    paper.set(Some(s.data));
+                    // After the page has drawn.
+                    set_timeout(
+                        || {
+                            let _ = window().print();
+                        },
+                        std::time::Duration::from_millis(300),
+                    );
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
     view! {
         <div class="panel">
             <dl class="tally section">
@@ -792,7 +892,13 @@ fn Bills(id: String, money: Money) -> impl IntoView {
                 <div><dt>"Paid"</dt><dd>{rs(money.paid)}</dd></div>
                 <div><dt>"Due"</dt><dd>{rs(money.due)}</dd></div>
             </dl>
+            <div class="section bill-filters">
+                <label class="inline-field">"From"<input class="input" type="date" prop:value=move || from.get() on:change=move |ev| from.set(event_target_value(&ev))/></label>
+                <label class="inline-field">"To"<input class="input" type="date" prop:value=move || to.get() on:change=move |ev| to.set(event_target_value(&ev))/></label>
+                <button class="btn" disabled=move || busy.get() on:click=print>"Print statement"</button>
+            </div>
             <ErrorNote error=error/>
+            {move || paper.get().map(|s| view! { <PrintedStatement s=s/> })}
             {move || match list.get() {
                 None => super::settings::loading(),
                 Some(v) if v.is_empty() => view! { <Empty title="No bills yet"/> }.into_any(),
