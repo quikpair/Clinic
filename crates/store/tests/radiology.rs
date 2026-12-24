@@ -5,6 +5,7 @@
 
 use clinicflow_store::Db;
 use clinicflow_store::repo::clinical::{self as cl, Complete};
+use clinicflow_store::repo::closures::{self, ClosureInput};
 use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput};
 use clinicflow_store::repo::encounters::{self, CheckIn};
 use clinicflow_store::repo::patients::{self, NewPatient};
@@ -112,6 +113,42 @@ async fn scan_order_to_signed_report() {
     assert!(rad::book(&db, &xr.id, &usg, at + 10 * 60_000).await.is_err(), "overlaps the ultrasound");
     assert!(rad::book(&db, &xr.id, &usg, at - 6 * 3_600_000).await.is_err(), "before 08:00");
     assert_eq!(rad::worklist(&db, "upcoming", None).await.unwrap().1.len(), 1);
+
+    // The clinic closes tomorrow 10:30–12:00: the booked scan is shown and stays, the desk is told, no times then.
+    let tech = admin::StaffInput {
+        name: "Tech".into(),
+        email: "tech@care.test".into(),
+        phone: None,
+        password: Some("tech-pass-12".into()),
+        roles: vec![admin::Grant { role: "radiology_technician".into(), clinic_id: Some(main.clone()) }],
+        default_clinic: None,
+    };
+    admin::save_staff(&db, &all, &owner, None, &tech).await.unwrap();
+    let c = ClosureInput {
+        from_date: day.clone(),
+        from_time: "10:30".into(),
+        to_time: "12:00".into(),
+        reason: "Power cut".into(),
+        cancel: true,
+        ..Default::default()
+    };
+    let met = closures::preview_scans(&db, &main, &c).await.unwrap();
+    assert_eq!((met.len(), met[0].patient_name.as_str(), met[0].starts_at), (1, "Mary Thomas", at));
+    let early = ClosureInput { to_time: "11:00".into(), ..c.clone() };
+    assert!(closures::preview_scans(&db, &main, &early).await.unwrap().is_empty(), "over when the scan starts");
+    let closed = closures::add(&db, &main, &c, &owner).await.unwrap();
+    assert_eq!(rad::exam(&db, &us.id).await.unwrap().card.status, "booked");
+    let told: i64 =
+        sqlx::query_scalar("SELECT CAST(COUNT(*) AS BIGINT) FROM app_notifications WHERE title LIKE '1 scan is booked%'").fetch_one(db.pool()).await.unwrap();
+    assert_eq!(told, 1);
+    let s = rad::slots(&db, &usg, &day, 20, None).await.unwrap();
+    let slot = |l: &str| s.iter().find(|x| x.label == l).unwrap().clone();
+    assert!(slot("10:00").free && slot("12:00").free);
+    assert_eq!((slot("10:20").free, slot("11:40").free, slot("10:20").closed.as_deref()), (false, false, Some("Power cut")));
+    let e = rad::book(&db, &xr.id, &usg, at + 30 * 60_000).await.unwrap_err().to_string();
+    assert!(e.contains("Power cut"), "{e}");
+    closures::remove(&db, &main, &closed.id).await.unwrap();
+    assert!(rad::slots(&db, &usg, &day, 20, None).await.unwrap().iter().all(|x| x.closed.is_none()));
 
     // Cancel needs a reason; the X-ray is cancelled.
     assert!(rad::cancel(&db, &xr.id, " ").await.is_err());

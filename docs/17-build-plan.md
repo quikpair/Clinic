@@ -79,7 +79,8 @@ Nothing here is used by a clinic yet.
 | 38 | Days closed (mock-up `clinic-closures.html`, port step 3b): Settings › Clinics closes a clinic for days or part of a day with a reason patients see; no booking at the desk or online then; bookings already made are cancelled with a WhatsApp message, or left for staff to move. "Cancel bookings" for a doctor now also messages the patients. Scan times are not stopped by a closure | done |
 | 39 | Dues reminders (port step 7h): Bills › Who owes › Patients has a Remind button that sends the amount by WhatsApp (template `cf_dues_reminder`: first name, amount, clinic) or as a notification, once a day at most as in today's app; the list shows when a patient was last reminded; can be switched off in Settings › Patient messages. Never sent on its own | done |
 | 40 | No-shows on a timer (port step 3c): 2 hours after the time (as today), for tokens once the session has ended too; not when the clinic was closed or the patient saw that doctor anyway; bookings wait for a clinic PC that is offline (3 days at most). A no-show who comes late the same day can still be checked in | done |
-| 41 | Port of the rest of today's app (below) | after |
+| 41 | Closed days for scans (port step 6d): no scan times while the clinic is closed, with the reason; scans already booked are listed when you close a day, stay booked, and the scan desk is told to call and move them | done |
+| 42 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -123,7 +124,6 @@ Order of the port, each with its screens from the agreed mock-ups:
 The "Not yet" notes in the table were true when each row was written; several have been done since. This list counts.
 
 - **Messages:** SMS and email, quiet hours and patient preferences, template sync from Meta.
-- **Bookings:** closed days for scan times.
 - **Lab and scans:** editing the test and scan lists, printed barcode labels, health packages ordering their lab and scan work.
 - **Pharmacy:** a central warehouse. Purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying online (needs the payment provider), requiring an open drawer for cash.

@@ -7,6 +7,7 @@ use super::billing::{self, CounterBill, ExtraLine, InvoiceOut, PaymentIn};
 use super::encounters::{self, ChargeIn};
 use super::lab::{V, day_start_ms, insert, referrer, update};
 use super::notifications::{self, New, To};
+use super::reminders::local;
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::numbering;
 use clinicflow_domain::roles::Role;
@@ -724,10 +725,12 @@ pub struct Slot {
     /// "10:40" India time.
     pub label: String,
     pub free: bool,
+    /// Why the clinic is closed then.
+    pub closed: Option<String>,
 }
 
 /// Start times in a room on a day, every `minutes` from 08:00 to 20:00; taken ones (overlapping a booked or started
-/// scan, other than `except`) and past ones are not free.
+/// scan, other than `except`), past ones and those while the clinic is closed are not free.
 pub async fn slots(db: &Db, room_id: &str, day: &str, minutes: i64, except: Option<&str>) -> Result<Vec<Slot>> {
     let minutes = minutes.clamp(5, 240);
     let start = midnight(day)?;
@@ -741,6 +744,8 @@ pub async fn slots(db: &Db, room_id: &str, day: &str, minutes: i64, except: Opti
     .bind(except.unwrap_or(""))
     .fetch_all(db.pool())
     .await?;
+    let clinic: Option<String> = sqlx::query_scalar(&db.sql("SELECT clinic_id FROM scan_rooms WHERE id = ?")).bind(room_id).fetch_optional(db.pool()).await?;
+    let closures = super::closures::on_day(db, clinic.as_deref().unwrap_or(""), day).await?;
     let now = now_ms();
     let mut out = Vec::new();
     let mut m = DAY_OPENS;
@@ -748,7 +753,9 @@ pub async fn slots(db: &Db, room_id: &str, day: &str, minutes: i64, except: Opti
         let at = start + m * MINUTE;
         let end = at + minutes * MINUTE;
         let clash = busy.iter().any(|(s, d)| at < s + d * MINUTE && *s < end);
-        out.push(Slot { starts_at: at, label: format!("{:02}:{:02}", m / 60, m % 60), free: !clash && at >= now - 10 * MINUTE });
+        let (from, to) = (local(at), local(end));
+        let closed = closures.iter().find(|c| c.starts_at < to && c.ends_at > from).map(|c| c.reason.clone());
+        out.push(Slot { starts_at: at, label: format!("{:02}:{:02}", m / 60, m % 60), free: closed.is_none() && !clash && at >= now - 10 * MINUTE, closed });
         m += minutes;
     }
     Ok(out)
@@ -764,6 +771,10 @@ pub async fn book(db: &Db, exam_id: &str, room_id: &str, starts_at: i64) -> Resu
     let local = (starts_at + IST).rem_euclid(86_400_000) / MINUTE;
     if local < DAY_OPENS || local + minutes > DAY_CLOSES {
         return Err(StoreError::Invalid("Pick a time between 08:00 and 20:00".into()));
+    }
+    let clinic: Option<String> = sqlx::query_scalar(&tx.sql("SELECT clinic_id FROM scan_rooms WHERE id = ?")).bind(room_id).fetch_optional(&mut *tx.tx).await?;
+    if let Some(why) = super::closures::reason_between(&mut tx, clinic.as_deref().unwrap_or(""), starts_at, starts_at + minutes * MINUTE).await? {
+        return Err(StoreError::Conflict(format!("The clinic is closed then: {why}. Pick another time")));
     }
     let clash: i64 = sqlx::query_scalar(&tx.sql(
         "SELECT CAST(COUNT(*) AS BIGINT) FROM scan_exams WHERE room_id = ? AND id <> ? AND status IN ('booked', 'in_progress') AND deleted_at IS NULL \

@@ -120,7 +120,8 @@ async fn closure_list(ad: Admin, Path(id): Path<String>) -> ApiResult<Json<Value
 
 async fn closure_preview(ad: Admin, Path(id): Path<String>, Json(c): Json<ClosureInput>) -> ApiResult<Json<Value>> {
     own_clinic(&ad, &id)?;
-    ok(closures::preview(&ad.a.db, &id, &c).await?)
+    let bookings = closures::preview(&ad.a.db, &id, &c).await?;
+    ok(json!({"bookings": bookings, "scans": closures::preview_scans(&ad.a.db, &id, &c).await?}))
 }
 
 async fn closure_add(ad: Admin, Path(id): Path<String>, Json(c): Json<ClosureInput>) -> ApiResult<Json<Value>> {

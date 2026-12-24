@@ -107,6 +107,8 @@ struct Slot {
     starts_at: i64,
     label: String,
     free: bool,
+    #[serde(default)]
+    closed: Option<String>,
 }
 
 fn who(c: &Card) -> String {
@@ -405,6 +407,7 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                                     </div>
                                 </div>
                                 <span class="label">"Free times"</span>
+                                {move || slots.with(|l| l.iter().find_map(|s| s.closed.clone())).map(|why| view! { <p class="note warn">{format!("Clinic closed: {why}")}</p> })}
                                 <div class="chips slots" role="radiogroup" aria-label="Free times">
                                     {move || {
                                         let list = slots.get();

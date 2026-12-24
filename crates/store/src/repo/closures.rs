@@ -1,10 +1,12 @@
 //! Days a clinic is closed (mock-up docs/mockups/clinic-closures.html, port step 3b): no new bookings then, and the
-//! bookings already made are cancelled with a message to the patient, or left for staff to move.
+//! bookings already made are cancelled with a message to the patient, or left for staff to move. No scan times either;
+//! scans already booked stay (the scan is still needed) and the scan desk is told to move them.
 
 use super::bookings::{self, Appointment, now_local};
 use super::lab::{V, insert, update};
+use super::reminders::local;
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
-use clinicflow_domain::{lab::days_between, new_id};
+use clinicflow_domain::{lab::days_between, new_id, roles::Role};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -95,6 +97,41 @@ pub(crate) async fn covers(tx: &mut Tx, clinic_id: &str, at: &str) -> Result<boo
     Ok(n > 0)
 }
 
+/// Why the clinic is closed between two moments (ms), if it is.
+pub(crate) async fn reason_between(tx: &mut Tx, clinic_id: &str, from: i64, to: i64) -> Result<Option<String>> {
+    let q =
+        tx.sql("SELECT reason FROM clinic_closures WHERE clinic_id = ? AND starts_at < ? AND ends_at > ? AND deleted_at IS NULL ORDER BY starts_at LIMIT 1");
+    Ok(sqlx::query_scalar(&q).bind(clinic_id).bind(local(to)).bind(local(from)).fetch_optional(&mut *tx.tx).await?)
+}
+
+/// A booked scan that a closure meets.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct ScanMet {
+    pub id: String,
+    pub starts_at: i64,
+    pub scan: String,
+    pub patient_name: String,
+    pub phone: Option<String>,
+}
+
+/// Scans booked in the clinic's rooms in the period, still to come.
+async fn scans_met(tx: &mut Tx, clinic_id: &str, from: &str, to: &str) -> Result<Vec<ScanMet>> {
+    let ms = |t: &str| crate::db::day_ms(&t[..10]) + (t[11..13].parse::<i64>().unwrap_or(0) * 60 + t[14..].parse::<i64>().unwrap_or(0)) * 60_000;
+    let q = tx.sql(
+        "SELECT e.id, e.starts_at, s.name AS scan, p.full_name AS patient_name, p.phone FROM scan_exams e JOIN scan_rooms r ON r.id = e.room_id \
+         JOIN scan_orders o ON o.id = e.scan_order_id JOIN patients p ON p.id = o.patient_id JOIN radiology_services s ON s.id = e.radiology_service_id \
+         WHERE r.clinic_id = ? AND e.status = 'booked' AND e.starts_at < ? AND e.starts_at + e.duration_minutes * 60000 > ? AND e.starts_at >= ? \
+         AND e.deleted_at IS NULL ORDER BY e.starts_at",
+    );
+    Ok(sqlx::query_as(&q).bind(clinic_id).bind(ms(to)).bind(ms(from)).bind(now_ms()).fetch_all(&mut *tx.tx).await?)
+}
+
+pub async fn preview_scans(db: &Db, clinic_id: &str, c: &ClosureInput) -> Result<Vec<ScanMet>> {
+    let (from, to) = period(c)?;
+    let mut tx = db.begin().await?;
+    scans_met(&mut tx, clinic_id, &from, &to).await
+}
+
 /// The bookings a closure would meet: still to come, and the patient has not reached.
 pub async fn preview(db: &Db, clinic_id: &str, c: &ClosureInput) -> Result<Vec<Appointment>> {
     let (from, to) = period(c)?;
@@ -138,6 +175,13 @@ pub async fn add(db: &Db, clinic_id: &str, c: &ClosureInput, user: &str) -> Resu
     .await?;
     for a in &meets {
         bookings::cancel_told(&mut tx, a, &format!("Clinic closed: {reason}"), user).await?;
+    }
+    let scans = scans_met(&mut tx, clinic_id, &from, &to).await?.len();
+    if scans > 0 {
+        let title =
+            if scans == 1 { "1 scan is booked while the clinic is closed".to_owned() } else { format!("{scans} scans are booked while the clinic is closed") };
+        let body = format!("Closed: {reason}. Call the patients and move them to another time.");
+        super::notifications::notify_clinic(&mut tx, &[Role::RadiologyTechnician], clinic_id, None, "radiology.move_scans", &title, &body, "/scans").await?;
     }
     tx.commit().await?;
     Ok(Closure { id, starts_at: from, ends_at: to, reason: reason.into(), cancelled_count: meets.len() as i64 })

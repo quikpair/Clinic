@@ -571,6 +571,21 @@ fn ClosuresPanel(clinic_id: String) -> impl IntoView {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+struct ScanMet {
+    starts_at: i64,
+    scan: String,
+    patient_name: String,
+    phone: Option<String>,
+}
+
+/// What the chosen time meets.
+#[derive(Clone, Debug, Deserialize)]
+struct AllMeets {
+    bookings: Vec<Meets>,
+    scans: Vec<ScanMet>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct Meets {
     starts_at: String,
     token: Option<String>,
@@ -585,6 +600,7 @@ fn ClosureSheet(clinic_id: String, on_close: Callback<bool>) -> impl IntoView {
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let meets = RwSignal::new(None::<Vec<Meets>>);
+    let scans = RwSignal::new(Vec::<ScanMet>::new());
     let body = move || {
         let mut b = form.get_untracked();
         if b["part"] == json!("days") {
@@ -601,18 +617,20 @@ fn ClosureSheet(clinic_id: String, on_close: Callback<bool>) -> impl IntoView {
     Effect::new(move |_| {
         let w = when.get();
         meets.set(None);
+        scans.set(vec![]);
         if w[1].is_empty() || (w[0] == "times" && (w[3].is_empty() || w[4].is_empty())) {
             return;
         }
         spawn_local(async move {
-            let r = api::post::<Data<Vec<Meets>>>(&format!("/admin/clinics/{}/closures/preview", cid.get_value()), body()).await;
+            let r = api::post::<Data<AllMeets>>(&format!("/admin/clinics/{}/closures/preview", cid.get_value()), body()).await;
             if when.try_get_untracked().as_ref() != Some(&w) {
                 return;
             }
             match r {
                 Ok(d) => {
                     error.set(None);
-                    meets.set(Some(d.data));
+                    meets.set(Some(d.data.bookings));
+                    scans.set(d.data.scans);
                 }
                 Err(e) => error.set(Some(e)),
             }
@@ -651,6 +669,14 @@ fn ClosureSheet(clinic_id: String, on_close: Callback<bool>) -> impl IntoView {
                                     <span class="sub mono">{b.phone}</span></div> }
                             }).collect_view()}</div>
                         }.into_any()
+                    })}
+                    {move || Some(scans.get()).filter(|s| !s.is_empty()).map(|s| view! {
+                        <p><strong>{if s.len() == 1 { "1 scan is booked at this time".to_owned() } else { format!("{} scans are booked at this time", s.len()) }}</strong></p>
+                        <p class="muted small">"Scans are not cancelled. The scan desk is told to call these patients and move them."</p>
+                        <div class="list">{s.into_iter().map(|x| view! {
+                            <div class="li"><span class="grow">{x.patient_name}<div class="sub">{format!("{}, {}, {}", x.scan, day_text(&super::bills::day_of(x.starts_at)), crate::util::clock(x.starts_at))}</div></span>
+                                <span class="sub mono">{x.phone}</span></div>
+                        }).collect_view()}</div>
                     })}
                     <ErrorNote error=error/>
                 </div>
