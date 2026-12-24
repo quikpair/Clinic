@@ -326,7 +326,8 @@ pub async fn suggestions(db: &Db) -> Result<Vec<Suggestion>> {
         "SELECT m.id, m.name, m.pack_size, m.reorder_level, m.reorder_quantity, \
          CAST(COALESCE((SELECT SUM(s.qty_available) FROM stock s JOIN stock_batches b ON b.id = s.batch_id WHERE s.medicine_id = m.id AND s.deleted_at IS NULL AND b.status = 'active' AND b.expiry_date > ?), 0) AS BIGINT), \
          CAST(COALESCE((SELECT SUM((i.packs - i.received_packs) * m.pack_size) FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.order_id \
-            WHERE i.medicine_id = m.id AND i.deleted_at IS NULL AND o.status IN ('draft', 'waiting', 'approved', 'partly_received') AND i.packs > i.received_packs), 0) AS BIGINT) \
+            WHERE i.medicine_id = m.id AND i.deleted_at IS NULL AND o.status IN ('draft', 'waiting', 'approved', 'partly_received') AND i.packs > i.received_packs), 0) \
+            + COALESCE((SELECT SUM(b.sent) FROM stock_transfer_batches b JOIN stock_transfers t ON t.id = b.transfer_id WHERE b.medicine_id = m.id AND t.status = 'sent' AND b.deleted_at IS NULL), 0) AS BIGINT) \
          FROM medicines m WHERE m.is_active = 1 AND m.deleted_at IS NULL AND m.reorder_level > 0 ORDER BY m.name",
     ))
     .bind(&day)

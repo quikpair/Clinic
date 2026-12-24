@@ -24,6 +24,7 @@ mod reports;
 mod setup;
 pub(crate) mod stock;
 mod sync;
+pub(crate) mod transfers;
 mod whatsapp;
 
 use crate::error::ApiResult;
@@ -60,6 +61,7 @@ pub fn router(state: AppState) -> Router {
         .merge(radiology::routes())
         .merge(stock::routes())
         .merge(purchasing::routes())
+        .merge(transfers::routes())
         .merge(messages::routes())
         .merge(portal::routes())
         .merge(reports::routes())

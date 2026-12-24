@@ -147,7 +147,7 @@ fn today() -> String {
 }
 
 /// "Nov 2027" from `2027-11-30`.
-fn month(day: &str) -> String {
+pub(crate) fn month(day: &str) -> String {
     const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let m: usize = day.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(1);
     format!("{} {}", M[m.clamp(1, 12) - 1], day.get(..4).unwrap_or(""))
@@ -184,6 +184,9 @@ pub fn Stock() -> impl IntoView {
     let open = RwSignal::new(None::<String>);
     let receiving = RwSignal::new(false);
     let adding = RwSignal::new(false);
+    let transfers = RwSignal::new(None::<super::transfers::List>);
+    let load_transfers = move || get("/pharmacy/transfers".into(), transfers, error);
+    load_transfers();
     let load = move || {
         let t = tab.get_untracked();
         if ["all", "low", "expiring"].contains(&t.as_str()) {
@@ -198,14 +201,20 @@ pub fn Stock() -> impl IntoView {
     let tabs = move || {
         let s = shelf.get();
         let n = |f: fn(&Shelf) -> i64| s.as_ref().map(f).map(|n| format!(" · {n}")).unwrap_or_default();
-        [
+        let moving =
+            transfers.get().filter(|t| t.useful()).map(|t| ("transfers", if t.to_do > 0 { format!("Transfers · {}", t.to_do) } else { "Transfers".into() }));
+        let mut all = vec![
             ("all", "On the shelf".to_string()),
             ("low", format!("Low{}", n(|s| s.low))),
             ("expiring", format!("Expiring{}", n(|s| s.expiring))),
             ("orders", "Orders".into()),
             ("suppliers", "Suppliers".into()),
             ("received", "Received".into()),
-        ]
+        ];
+        if let Some(m) = moving {
+            all.insert(4, m);
+        }
+        all
     };
     view! {
         <div class="page">
@@ -227,6 +236,7 @@ pub fn Stock() -> impl IntoView {
                 "suppliers" => view! { <Suppliers/> }.into_any(),
                 "orders" => view! { <super::orders::Orders/> }.into_any(),
                 "received" => view! { <Received/> }.into_any(),
+                "transfers" => view! { <super::transfers::Transfers list=transfers reload=Callback::new(move |_| load_transfers())/> }.into_any(),
                 _ => view! {
                     <div class="lab-split" class:has-open=move || open.get().is_some()>
                         <div class="panel lab-list">
@@ -303,6 +313,8 @@ fn kind_text(kind: &str, action: Option<&str>, bucket: &str, qty: i64) -> String
         "dispense" => "Given on prescription",
         "sale_return" => "Returned by patient",
         "expiry" => "Expired, written off",
+        "transfer_out" => "Sent to another clinic",
+        "transfer_in" => "Came from another clinic",
         "opening" | "opening_stock" => "Opening stock",
         _ => match action {
             Some("damage") => "Damaged",

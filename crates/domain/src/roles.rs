@@ -57,6 +57,7 @@ pub enum Permission {
     PharmacyStock,
     PharmacySuppliers,
     PharmacyApproveOrders,
+    PharmacyApproveTransfers,
     WhatsAppManage,
     WhatsAppReply,
 }
@@ -168,13 +169,16 @@ impl Role {
             Role::Nurse => matches!(p, PatientsView | EncountersCheckIn | VitalsRecord | ClinicalDocuments),
             Role::Doctor => matches!(p, PatientsView | PatientsEdit | VitalsRecord | EncountersFinish | ClinicalDocuments),
             Role::Pharmacist => matches!(p, PatientsView | PharmacySell | PaymentsCollect | PharmacyStock),
-            Role::PharmacyManager => matches!(p, PatientsView | PharmacySell | PaymentsCollect | PharmacyStock | PharmacySuppliers | PharmacyApproveOrders),
+            Role::PharmacyManager => matches!(
+                p,
+                PatientsView | PharmacySell | PaymentsCollect | PharmacyStock | PharmacySuppliers | PharmacyApproveOrders | PharmacyApproveTransfers
+            ),
             Role::LabTechnician => matches!(p, PatientsView | ClinicalDocuments | LabWork),
             Role::LabManager => matches!(p, PatientsView | ClinicalDocuments | LabWork | LabVerify | PaymentsCollect),
             Role::RadiologyTechnician => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform),
             Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform | ScanReport | PaymentsCollect),
             Role::PurchaseOfficer => matches!(p, PharmacyStock | PharmacySuppliers),
-            Role::InventoryManager | Role::WarehouseManager => matches!(p, PharmacyStock),
+            Role::InventoryManager | Role::WarehouseManager => matches!(p, PharmacyStock | PharmacyApproveTransfers),
             Role::TvManager => false,
         }
     }
@@ -182,7 +186,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 30] = [
+    pub const ALL: [Permission; 31] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -211,6 +215,7 @@ impl Permission {
         Permission::PharmacyStock,
         Permission::PharmacySuppliers,
         Permission::PharmacyApproveOrders,
+        Permission::PharmacyApproveTransfers,
         Permission::WhatsAppReply,
         Permission::WhatsAppManage,
     ];
@@ -245,6 +250,7 @@ impl Permission {
             Permission::PharmacyStock => "pharmacy.stock",
             Permission::PharmacySuppliers => "pharmacy.suppliers",
             Permission::PharmacyApproveOrders => "pharmacy.approve_orders",
+            Permission::PharmacyApproveTransfers => "pharmacy.approve_transfers",
             Permission::WhatsAppReply => "whatsapp.reply",
             Permission::WhatsAppManage => "whatsapp.manage",
         }
@@ -285,6 +291,7 @@ impl Permission {
             Permission::PharmacyStock => "Pharmacy: receive goods and correct stock",
             Permission::PharmacySuppliers => "Pharmacy: pay suppliers and return goods",
             Permission::PharmacyApproveOrders => "Pharmacy: approve large purchase orders",
+            Permission::PharmacyApproveTransfers => "Pharmacy: approve stock sent to another clinic",
             Permission::WhatsAppReply => "Reply to patients on WhatsApp",
             Permission::WhatsAppManage => "Connect and manage the WhatsApp number",
         }
@@ -307,7 +314,11 @@ impl Permission {
             | Permission::ReportsView => "Billing",
             Permission::LabWork | Permission::LabVerify => "Laboratory",
             Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport => "Radiology",
-            Permission::PharmacySell | Permission::PharmacyStock | Permission::PharmacySuppliers | Permission::PharmacyApproveOrders => "Pharmacy",
+            Permission::PharmacySell
+            | Permission::PharmacyStock
+            | Permission::PharmacySuppliers
+            | Permission::PharmacyApproveOrders
+            | Permission::PharmacyApproveTransfers => "Pharmacy",
             Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",
         }
     }

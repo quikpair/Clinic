@@ -25,6 +25,7 @@ pub mod sharing;
 pub mod stock;
 pub mod sync;
 pub mod today;
+pub mod transfers;
 pub mod vitals;
 pub mod whatsapp;
 

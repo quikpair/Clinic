@@ -32,6 +32,7 @@ pub mod reports;
 pub mod sale_returns;
 pub mod setup;
 pub mod stock;
+pub mod transfers;
 pub mod whatsapp;
 
 /// Booleans are stored as 0/1 BIGINT so the same SQL runs everywhere.
