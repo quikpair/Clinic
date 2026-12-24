@@ -2,6 +2,7 @@
 
 mod auth;
 mod error;
+mod excel;
 pub mod routes;
 pub mod storage;
 pub mod sync;

@@ -1,7 +1,8 @@
-//! Bring in lists from a CSV (Settings › Import data, port step 9b). Administrators only, into a clinic of theirs.
+//! Bring in lists from a CSV or Excel file (Settings › Import data, port step 9b). Administrators only, into a clinic of theirs.
 
 use crate::error::ApiResult;
 use crate::{ApiError, AppState, Auth};
+use axum::body::Bytes;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::post;
 use axum::{Json, Router};
@@ -13,7 +14,19 @@ use std::collections::HashMap;
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/imports", post(run).layer(DefaultBodyLimit::max(MAX_BODY)))
+    Router::new().route("/imports", post(run)).route("/imports/excel", post(excel)).layer(DefaultBodyLimit::max(MAX_BODY))
+}
+
+/// An Excel file as text for `run`; nothing is kept. On a thread of its own: a broken file only loses that thread.
+async fn excel(a: Auth, body: Bytes) -> ApiResult<Json<Value>> {
+    if !a.user.is_admin() {
+        return Err(ApiError::forbidden("Only an administrator can import"));
+    }
+    let sheet = tokio::task::spawn_blocking(move || crate::excel::read(body.into()))
+        .await
+        .map_err(|_| ApiError::invalid("This Excel file could not be read. Save it as CSV UTF-8 and choose that file."))?
+        .map_err(ApiError::invalid)?;
+    Ok(Json(json!({"data": sheet})))
 }
 
 #[derive(Deserialize)]

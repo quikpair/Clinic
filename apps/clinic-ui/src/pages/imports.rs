@@ -1,9 +1,10 @@
-//! Settings › Import data (mock-up docs/mockups/import.html, port step 9b): choose a CSV, see how its columns match,
+//! Settings › Import data (mock-up docs/mockups/import.html, port step 9b): choose an Excel or CSV file, see how its columns match,
 //! Check (changes nothing), then Import. Rows with a problem can be downloaded, fixed and brought in again.
 
 use super::reports::{Choice, download};
 use super::settings::save;
 use super::stock::get;
+use crate::api::{self, Data};
 use crate::app::Ctx;
 use clinicflow_domain::import::{self, LISTS};
 use clinicflow_ui_kit::{Chips, ErrorNote, Icon};
@@ -31,10 +32,19 @@ struct Outcome {
 #[derive(Clone, Debug, PartialEq)]
 struct Picked {
     name: String,
+    /// Which sheet of an Excel file was read, when it has several.
+    sheet: Option<String>,
     text: String,
     headings: Vec<String>,
     first: Vec<String>,
     rows: usize,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Sheet {
+    text: String,
+    sheet: String,
+    others: usize,
 }
 
 fn rows_word(n: usize) -> String {
@@ -97,17 +107,28 @@ pub fn ImportPart() -> impl IntoView {
         outcome.set(None);
         picked.set(None);
         let name = file.name();
-        if name.to_lowercase().ends_with(".xlsx") || name.to_lowercase().ends_with(".xls") {
-            error.set(Some("This is an Excel file. In Excel choose File, Save As, CSV UTF-8, then choose that file.".into()));
+        let kind_of = name.to_lowercase();
+        if kind_of.ends_with(".xls") {
+            error.set(Some("This is an old Excel file. In Excel choose File, Save As, Excel Workbook (.xlsx), then choose that file.".into()));
             input.set_value("");
             return;
         }
+        busy.set(true);
         spawn_local(async move {
-            let text = wasm_bindgen_futures::JsFuture::from(file.text()).await.ok().and_then(|t| t.as_string());
+            let read = if kind_of.ends_with(".xlsx") || kind_of.ends_with(".xlsm") {
+                api::upload::<Data<Sheet>>("/imports/excel", &file).await.map(|s| (s.data.text, (s.data.others > 0).then_some(s.data.sheet)))
+            } else {
+                let text = wasm_bindgen_futures::JsFuture::from(file.text()).await.ok().and_then(|t| t.as_string());
+                text.map(|t| (t, None)).ok_or_else(|| "The file could not be read".to_owned())
+            };
+            busy.set(false);
             input.set_value("");
-            let Some(text) = text else {
-                error.set(Some("The file could not be read".into()));
-                return;
+            let (text, sheet) = match read {
+                Ok(r) => r,
+                Err(e) => {
+                    error.set(Some(e));
+                    return;
+                }
             };
             let rows = import::read(&text);
             let Some((_, headings)) = rows.first().cloned() else {
@@ -115,7 +136,7 @@ pub fn ImportPart() -> impl IntoView {
                 return;
             };
             columns.set(import::guess(import::list(&kind.get_untracked()).unwrap_or(&LISTS[0]), &headings));
-            picked.set(Some(Picked { name, headings, first: rows.get(1).map(|r| r.1.clone()).unwrap_or_default(), rows: rows.len() - 1, text }));
+            picked.set(Some(Picked { name, sheet, headings, first: rows.get(1).map(|r| r.1.clone()).unwrap_or_default(), rows: rows.len() - 1, text }));
         });
     };
     let run = move |keep: bool| {
@@ -138,14 +159,15 @@ pub fn ImportPart() -> impl IntoView {
                 })}
                 <div class="row">
                     <button class="btn" on:click=move |_| { let l = list(); download(&format!("{}.csv", l.key.replace('_', "-")), &import::sample(l)); }>"Download sample file"</button>
-                    <label class="btn primary file-btn"><input type="file" accept=".csv,.txt,.tsv,text/csv" aria-label="Choose a CSV file" on:change=choose/>"Choose file"</label>
+                    <label class="btn primary file-btn"><input type="file" accept=".xlsx,.xlsm,.xls,.csv,.txt,.tsv,text/csv" aria-label="Choose an Excel or CSV file" disabled=move || busy.get() on:change=choose/>"Choose Excel or CSV file"</label>
                 </div>
             </div>
             {move || picked.get().map(|p| {
                 let (headings, first) = (StoredValue::new(p.headings.clone()), StoredValue::new(p.first.clone()));
                 let text = StoredValue::new(p.text.clone());
                 view! {
-                    <div class="section"><b>{format!("{}, {}", p.name, rows_word(p.rows))}</b></div>
+                    <div class="section"><b>{format!("{}, {}", p.name, rows_word(p.rows))}</b>
+                        {p.sheet.map(|s| view! { <p class="muted">{format!("Only the sheet {s} is read. To bring in another sheet, move it to the front in Excel.")}</p> })}</div>
                     <div class="table-wrap"><table class="grid">
                         <thead><tr><th>"ClinicFlow"</th><th>"Column in your file"</th><th>"First row"</th></tr></thead>
                         <tbody>{list().fields.iter().map(|f| view! {
