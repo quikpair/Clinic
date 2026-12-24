@@ -521,22 +521,24 @@ pub async fn account(db: &Db, id: &str) -> Result<Account> {
         bal += e.amount;
         e.balance = bal;
     }
-    let ageing = age(&entries, &today());
+    let ageing = age(entries.iter().map(|e| (e.amount, e.entry_date.as_str())), &today());
     entries.reverse();
     Ok(Account { supplier, entries, ageing })
 }
 
-fn age(entries: &[Entry], today: &str) -> [i64; 4] {
-    let mut credit: i64 = entries.iter().filter(|e| e.amount < 0).map(|e| -e.amount).sum();
+/// What is still open on bills up to 30, 60, 90 and more days old: `(amount, day)` oldest first; payments and returns
+/// (below zero) settle the oldest bills first.
+pub(crate) fn age<'a>(entries: impl Iterator<Item = (i64, &'a str)> + Clone, today: &str) -> [i64; 4] {
+    let mut credit: i64 = entries.clone().filter(|e| e.0 < 0).map(|e| -e.0).sum();
     let mut out = [0; 4];
     let t = crate::db::day_ms(today);
-    for e in entries.iter().filter(|e| e.amount > 0) {
-        let left = (e.amount - credit).max(0);
-        credit = (credit - e.amount).max(0);
+    for (amount, day) in entries.filter(|e| e.0 > 0) {
+        let left = (amount - credit).max(0);
+        credit = (credit - amount).max(0);
         if left == 0 {
             continue;
         }
-        let days = (t - crate::db::day_ms(&e.entry_date)) / 86_400_000;
+        let days = (t - crate::db::day_ms(day)) / 86_400_000;
         out[match days {
             ..=30 => 0,
             31..=60 => 1,
@@ -933,19 +935,8 @@ mod tests {
 
     #[test]
     fn oldest_bills_paid_first() {
-        let e = |amount: i64, day: &str| Entry {
-            id: String::new(),
-            kind: String::new(),
-            reference_no: None,
-            amount,
-            method: None,
-            notes: None,
-            entry_date: day.into(),
-            created_at: 0,
-            balance: 0,
-        };
         // 100 (70 days old) + 50 (10 days old), 120 paid → 30 left on the newer bill.
-        let a = age(&[e(10_000, "2026-10-14"), e(5_000, "2026-12-13"), e(-12_000, "2026-12-20")], "2026-12-23");
+        let a = age([(10_000, "2026-10-14"), (5_000, "2026-12-13"), (-12_000, "2026-12-20")].into_iter(), "2026-12-23");
         assert_eq!(a, [3_000, 0, 0, 0]);
     }
 }

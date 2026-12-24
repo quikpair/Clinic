@@ -29,10 +29,10 @@ async fn period(a: &Auth, q: &Q) -> Result<Period, ApiError> {
     Ok(Period::new(&q.from, &q.to, q.clinic.as_deref(), &reports::clinics_of(&a.db, &a.user.id).await?)?)
 }
 
-/// Pharmacy managers see the pharmacy's own two reports; everything else needs "See reports and trends".
+/// Pharmacy managers see the pharmacy's own reports; everything else needs "See reports and trends".
 fn may(a: &Auth, kind: &str) -> Result<(), ApiError> {
     match kind {
-        "medicines" | "purchases" => {
+        "medicines" | "purchases" | "returns" | "corrections" | "suppliers" => {
             a.module("pharmacy")?;
             a.require(Permission::PharmacySuppliers).or_else(|_| a.require(Permission::ReportsView))
         }

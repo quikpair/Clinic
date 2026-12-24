@@ -1,5 +1,5 @@
 //! Reports (mock-up docs/mockups/reports.html, port step 9a): a period against the one before, visits and money by
-//! day, then tables that print and download as CSV. The pharmacy manager gets the pharmacy's two tables.
+//! day, then tables that print and download as CSV. The pharmacy manager gets the pharmacy's tables.
 
 use super::bookings::day_text;
 use super::stock::get;
@@ -105,7 +105,16 @@ pub fn ReportsPage() -> impl IntoView {
     };
     add(full, &[("summary", "Summary"), ("days", "By day"), ("doctors", "Doctors")]);
     add(full && billing, &[("services", "Services"), ("gst", "GST"), ("discounts", "Discounts")]);
-    add(pharmacy, &[("medicines", "Medicines"), ("purchases", "Purchases")]);
+    add(
+        pharmacy,
+        &[
+            ("medicines", "Medicines"),
+            ("purchases", "Purchases"),
+            ("returns", "Medicine returns"),
+            ("corrections", "Stock corrections"),
+            ("suppliers", "Supplier dues"),
+        ],
+    );
     add(full && rated, &[("feedback", "Feedback")]);
     let kind = RwSignal::new(kinds.first().map(|k| k.0.clone()).unwrap_or_default());
     let labels = StoredValue::new(kinds.clone());
@@ -261,7 +270,11 @@ fn TableView(t: Table) -> impl IntoView {
         view! {
             <tr class:total-row=total>
                 {cells.into_iter().zip(kinds.clone()).map(|(c, k)| {
-                    let text = if total && matches!(&c, Cell::Text(t) if t.is_empty()) { String::new() } else { cell_text(&c, k) };
+                    let text = match &c {
+                        // "Total" stands in the first column, which may be a day.
+                        Cell::Text(t) if total => t.clone(),
+                        c => cell_text(c, k),
+                    };
                     view! { <td class:num=number(k)>{text}</td> }
                 }).collect_view()}
             </tr>

@@ -13,6 +13,8 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 const DAY: i64 = 86_400_000;
+/// Where a movement `m` happened, down to the clinic.
+const PLACE: &str = "inventory_locations o ON o.id = m.location_id JOIN warehouses w ON w.id = o.warehouse_id";
 const BILLED: &str = "i.status NOT IN ('draft', 'void') AND i.deleted_at IS NULL";
 
 /// The clinics a user's roles reach: `None` is every clinic.
@@ -235,7 +237,7 @@ pub async fn summary(db: &Db, p: &Period) -> Result<Summary> {
     })
 }
 
-/// One of the tables: days | doctors | services | gst | discounts | medicines | purchases | feedback.
+/// One of the tables: days | doctors | services | gst | discounts | medicines | purchases | returns | corrections | suppliers | feedback.
 pub async fn table(db: &Db, kind: &str, p: &Period) -> Result<Table> {
     match kind {
         "days" => days(db, p).await,
@@ -245,6 +247,9 @@ pub async fn table(db: &Db, kind: &str, p: &Period) -> Result<Table> {
         "discounts" => discounts(db, p).await,
         "medicines" => medicines(db, p).await,
         "purchases" => purchases(db, p).await,
+        "returns" => returns(db, p).await,
+        "corrections" => corrections(db, p).await,
+        "suppliers" => suppliers(db, p).await,
         "feedback" => feedback(db, p).await,
         _ => Err(StoreError::NotFound),
     }
@@ -503,10 +508,29 @@ async fn purchases(db: &Db, p: &Period) -> Result<Table> {
         &p.from,
         &p.to
     );
-    let rows = rows
-        .into_iter()
-        .map(|(day, who, bill, receipt, sub, tax, total)| vec![day.into(), who.into(), bill.into(), receipt.into(), sub.into(), tax.into(), total.into()])
-        .collect();
+    let rows = rows.into_iter().map(|(day, who, bill, receipt, sub, tax, total)| {
+        (day.clone(), vec![day.into(), who.into(), bill.into(), receipt.into(), sub.into(), tax.into(), total.into()])
+    });
+    // Sent back: the account has the total; the units that left the stock give the part before GST.
+    type Back = (String, Option<String>, Option<String>, i64, i64);
+    let back: Vec<Back> = ask!(
+        db,
+        p,
+        format!(
+            "SELECT e.entry_date, s.name, e.reference_no, e.amount, \
+             CAST((SELECT COALESCE(SUM(m.quantity * b.purchase_price), 0) FROM stock_movements m JOIN stock_batches b ON b.id = m.batch_id WHERE m.reference_id = e.reference_id) AS BIGINT) \
+             FROM supplier_ledger_entries e LEFT JOIN suppliers s ON s.id = e.supplier_id WHERE e.kind = 'return' AND e.deleted_at IS NULL AND e.entry_date >= ? AND e.entry_date <= ? \
+             AND (? IS NULL OR EXISTS (SELECT 1 FROM stock_movements m JOIN {PLACE} WHERE m.reference_id = e.reference_id AND w.clinic_id = ?)) ORDER BY e.entry_date DESC"
+        ),
+        &p.from,
+        &p.to
+    );
+    let back = back.into_iter().map(|(day, who, note, total, sub)| {
+        (day.clone(), vec![day.into(), who.into(), note.into(), "Sent back".to_string().into(), sub.into(), (total - sub).into(), total.into()])
+    });
+    let mut rows: Vec<(String, Vec<Cell>)> = rows.chain(back).collect();
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    let rows = rows.into_iter().map(|r| r.1).collect();
     let columns = [
         ("Bill date", Kind::Day),
         ("Supplier", Kind::Text),
@@ -516,5 +540,121 @@ async fn purchases(db: &Db, p: &Period) -> Result<Table> {
         ("GST", Kind::Money),
         ("Total", Kind::Money),
     ];
-    Ok(Table::new(&columns, rows, "Goods received, by the date on the supplier's bill. Goods sent back are not taken off.").with_totals())
+    Ok(Table::new(&columns, rows, "Goods received, by the date on the supplier's bill, less goods sent back.").with_totals())
+}
+
+/// Medicines customers brought back.
+async fn returns(db: &Db, p: &Period) -> Result<Table> {
+    type Row = (i64, String, Option<String>, Option<String>, i64, i64, i64, String);
+    let rows: Vec<Row> = ask!(
+        db,
+        p,
+        "SELECT r.returned_at, r.return_no, s.sale_no, md.name, l.quantity, l.to_shelf, l.amount, r.reason FROM sale_return_items l JOIN sale_returns r ON r.id = l.return_id \
+         LEFT JOIN sales s ON s.id = r.sale_id LEFT JOIN medicines md ON md.id = l.medicine_id \
+         WHERE r.deleted_at IS NULL AND l.deleted_at IS NULL AND r.returned_at >= ? AND r.returned_at < ? AND (? IS NULL OR r.clinic_id = ?) ORDER BY r.returned_at DESC, md.name",
+        day_ms(&p.from),
+        day_ms(&p.to) + DAY
+    );
+    let rows = rows
+        .into_iter()
+        .map(|(at, no, sale, name, units, shelf, amount, why)| {
+            let went = if shelf == 1 { "Back on the shelf" } else { "Set aside as damaged" };
+            vec![day_of(at).into(), no.into(), sale.into(), name.into(), units.into(), went.to_string().into(), amount.into(), why.into()]
+        })
+        .collect();
+    let columns = [
+        ("Day", Kind::Day),
+        ("Return", Kind::Text),
+        ("Sale", Kind::Text),
+        ("Medicine", Kind::Text),
+        ("Units", Kind::Number),
+        ("Went", Kind::Text),
+        ("Amount", Kind::Money),
+        ("Reason", Kind::Text),
+    ];
+    Ok(Table::new(&columns, rows, "Medicines customers brought back.").with_totals())
+}
+
+/// Counts put right and medicines thrown away, one line for each correction.
+async fn corrections(db: &Db, p: &Period) -> Result<Table> {
+    type Row = (i64, Option<String>, Option<String>, Option<String>, i64, i64, Option<String>, Option<String>);
+    // Moving units from the shelf to damaged writes two movements; the shelf's one stands for both.
+    let rows: Vec<Row> = ask!(
+        db,
+        p,
+        format!(
+            "SELECT m.created_at, md.name, b.batch_no, m.reference_type, m.quantity, COALESCE(b.purchase_price, 0), m.reason, u.name FROM stock_movements m JOIN {PLACE} \
+             LEFT JOIN medicines md ON md.id = m.medicine_id LEFT JOIN stock_batches b ON b.id = m.batch_id LEFT JOIN users u ON u.id = m.user_id \
+             WHERE m.type IN ('adjustment', 'expiry') AND (m.bucket = 'available' OR m.reference_type = 'write_off') AND m.deleted_at IS NULL \
+             AND m.created_at >= ? AND m.created_at < ? AND (? IS NULL OR w.clinic_id = ?) ORDER BY m.created_at DESC, m.id DESC"
+        ),
+        day_ms(&p.from),
+        day_ms(&p.to) + DAY
+    );
+    let rows = rows
+        .into_iter()
+        .map(|(at, name, batch, action, units, cost, why, by)| {
+            // Damaged and set-aside units are still in the store: they are lost when they are thrown away.
+            let (what, lost) = match action.as_deref() {
+                Some("expired") => ("Expired, thrown away", true),
+                Some("write_off") => ("Damaged, thrown away", true),
+                Some("damage") => ("Found damaged", false),
+                Some("quarantine") => ("Set aside", false),
+                Some("release") => ("Back on the shelf", false),
+                _ => ("Counted", true),
+            };
+            let lost = if lost { -units * cost } else { 0 };
+            vec![day_of(at).into(), name.into(), batch.into(), what.to_string().into(), units.into(), lost.into(), why.into(), by.into()]
+        })
+        .collect();
+    let columns = [
+        ("Day", Kind::Day),
+        ("Medicine", Kind::Text),
+        ("Batch", Kind::Text),
+        ("What happened", Kind::Text),
+        ("Units", Kind::Number),
+        ("Lost at cost", Kind::Money),
+        ("Why", Kind::Text),
+        ("By", Kind::Text),
+    ];
+    let note = "A count that found more units than expected lowers the loss. Damaged units count as lost when they are thrown away.";
+    let mut t = Table::new(&columns, rows, note).with_totals();
+    // Units moved and units lost do not add up to anything.
+    if let Some(units) = t.totals.get_mut(4) {
+        *units = Cell::Text(String::new());
+    }
+    Ok(t)
+}
+
+/// What is owed to each supplier on the last day of the period, by the age of the bills not paid yet.
+async fn suppliers(db: &Db, p: &Period) -> Result<Table> {
+    let rows: Vec<(String, String, i64, String)> = sqlx::query_as(&db.sql(
+        "SELECT s.id, s.name, e.amount, e.entry_date FROM supplier_ledger_entries e JOIN suppliers s ON s.id = e.supplier_id \
+         WHERE e.deleted_at IS NULL AND e.entry_date <= ? ORDER BY s.name, s.id, e.entry_date, e.created_at",
+    ))
+    .bind(&p.to)
+    .fetch_all(db.pool())
+    .await?;
+    let mut by: BTreeMap<(String, String), Vec<(i64, String)>> = BTreeMap::new();
+    for (id, name, amount, day) in rows {
+        by.entry((name, id)).or_default().push((amount, day));
+    }
+    let rows = by
+        .into_iter()
+        .filter_map(|((name, _), entries)| {
+            let owed: i64 = entries.iter().map(|e| e.0).sum();
+            let ages = super::stock::age(entries.iter().map(|(a, d)| (*a, d.as_str())), &p.to);
+            (owed != 0).then(|| [Cell::from(name), owed.into()].into_iter().chain(ages.map(Cell::from)).collect())
+        })
+        .collect();
+    let columns = [
+        ("Supplier", Kind::Text),
+        ("Owed", Kind::Money),
+        ("Up to 30 days", Kind::Money),
+        ("31 to 60", Kind::Money),
+        ("61 to 90", Kind::Money),
+        ("Over 90", Kind::Money),
+    ];
+    Ok(Table::new(&columns, rows, "All clinics together, on the last day chosen. Payments settle the oldest bills first; less than zero means you paid ahead.")
+        .with_totals())
 }
