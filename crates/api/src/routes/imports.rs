@@ -48,6 +48,8 @@ async fn run(a: Auth, Json(b): Json<In>) -> ApiResult<Json<Value>> {
     match b.list.as_str() {
         "medicines" | "suppliers" | "opening_stock" => a.module("pharmacy")?,
         "services" => a.module("billing")?,
+        "lab_tests" => a.module("laboratory")?,
+        "scans" => a.module("radiology")?,
         _ => {}
     }
     let scope = admin::scope(&a.db, &a.user.id).await?;

@@ -4,7 +4,7 @@
 
 use clinicflow_domain::import::{guess, list, read};
 use clinicflow_store::repo::imports::{self, Input, Outcome};
-use clinicflow_store::repo::{setup, stock};
+use clinicflow_store::repo::{catalog, setup, stock};
 use clinicflow_store::{Db, Result, today};
 
 struct World {
@@ -103,6 +103,73 @@ async fn lists_come_in() {
     assert_eq!(numbers(&w.go("suppliers", sup, true).await.unwrap()), (1, 0, 1));
     assert_eq!(numbers(&w.go("suppliers", sup, true).await.unwrap()), (0, 1, 1));
     assert_eq!(stock::suppliers(&w.db).await.unwrap()[0].owed, 1_250_000);
+
+    // Departments, doctors into this clinic, and their hours.
+    assert_eq!(numbers(&w.go("departments", "Code,Department\nGEN,General\n,Paediatrics\nTOO-LONG,X", true).await.unwrap()), (2, 0, 1));
+    assert_eq!(numbers(&w.go("departments", "Code,Department\ngen,General Medicine", true).await.unwrap()), (0, 1, 0));
+    let docs = "Doctor Name,Degree,Reg No,Mobile,Dept,Fee\n\
+        Sara Thomas,MBBS,TCMC-1,9876500001,GEN,300\n\
+        Dr Sara Thomas,MBBS,TCMC-2,,paediatrics,\"1,000\"\n\
+        Ms. Reena,BPT,,,,200\n\
+        Anil,,,,Skin,100\n\
+        Biju,,,,,abc";
+    assert_eq!(numbers(&w.go("doctors", docs, false).await.unwrap()), (3, 0, 2));
+    let o = w.go("doctors", docs, true).await.unwrap();
+    assert_eq!(numbers(&o), (3, 0, 2), "two doctors of one name have their own registration numbers");
+    assert!(o.problems[0].reason.contains("Skin") && o.problems[1].reason.contains("abc"));
+    assert_eq!(numbers(&w.go("doctors", docs, true).await.unwrap()), (0, 3, 2), "the same file adds nobody");
+    let names: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT p.name, c.consultation_fee FROM practitioners p JOIN practitioner_clinics c ON c.practitioner_id = p.id ORDER BY c.consultation_fee",
+    )
+    .fetch_all(w.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(names, [("Ms. Reena".into(), 20_000), ("Dr. Sara Thomas".into(), 30_000), ("Dr. Sara Thomas".into(), 100_000)]);
+    let hours = "Doctor,Days,From,To,Minutes,Booking,Tokens\n\
+        TCMC-1,Mon-Fri,9:00 AM,1 pm,15,,\n\
+        Reena,\"Sat, Sun\",17:00,20:00,10,Token,30\n\
+        TCMC-1,Fri,12:00,14:00,,,\n\
+        Dr. Sara Thomas,Mon,17:00,19:00,,,\n\
+        Nobody,Mon,17:00,19:00,,,\n\
+        Reena,Mon,19:00,17:00,,,\n\
+        Reena,Mon,5,7,,,";
+    let o = w.go("doctor_hours", hours, true).await.unwrap();
+    assert_eq!((numbers(&o), w.count("practitioner_schedules").await), ((2, 0, 5), 7));
+    for (p, says) in
+        o.problems.iter().zip(["Friday from 09:00 to 13:00", "registration number", "Import the doctors first", "From before To", "cannot be read"])
+    {
+        assert!(p.reason.contains(says), "{} / {says}", p.reason);
+    }
+    assert_eq!(w.go("doctor_hours", hours, true).await.unwrap().added, 0, "hours are not added twice");
+
+    // Lab tests: new ones, and one already here keeps what the file does not give.
+    let tests = "Test Code,Test Name,Department,Specimen,Units,Min,Max,Normal,Rate\n\
+        ZINC,Serum zinc,Trace elements,Serum,ug/dL,66,110,,900\n\
+        KETO,Ketone bodies,Clinical pathology,urine,,,,Absent,150\n\
+        HB,Haemoglobin,,,,,,,175\n\
+        CBC,Complete blood count,,,,,,,300\n\
+        BAD,Bad range,,serum,,9,2,,10\n\
+        BAD2,Bad sample,,hair,,,,,10";
+    let o = w.go("lab_tests", tests, true).await.unwrap();
+    assert_eq!(numbers(&o), (2, 1, 3), "{:?}", o.problems);
+    assert!(o.problems[0].reason.contains("panel") && o.problems[1].reason.contains("above") && o.problems[2].reason.contains("hair"));
+    let all = catalog::tests(&w.db).await.unwrap();
+    let t = |c: &str| all.iter().find(|t| t.test.code == c).unwrap();
+    let (zinc, keto, hb) = (t("ZINC"), t("KETO"), t("HB"));
+    assert_eq!(
+        (zinc.test.price, zinc.ranges[0].low, zinc.ranges[0].high, zinc.test.category.as_deref()),
+        (Some(90_000), Some(66_000), Some(110_000), Some("Trace elements"))
+    );
+    assert_eq!((keto.test.result_type.as_str(), keto.ranges[0].text.as_deref()), ("text", Some("Absent")));
+    assert!(hb.test.price == Some(17_500) && hb.ranges.len() > 1 && hb.test.unit.is_some());
+
+    // Scans.
+    let scans = "Scan Code,Study,Modality,Region,Duration,Prep,Rate\nCT-KNEE,CT knee,CT scan,Knee,25,,3500\nPET1,PET,PET,,,,1";
+    let o = w.go("scans", scans, true).await.unwrap();
+    assert_eq!(numbers(&o), (1, 0, 1), "{:?}", o.problems);
+    assert_eq!(numbers(&w.go("scans", "Scan,Kind,Price\nCT knee,ct,3000", true).await.unwrap()), (0, 1, 0));
+    let s = catalog::scans(&w.db).await.unwrap().into_iter().find(|s| s.scan.code == "CT-KNEE").unwrap().scan;
+    assert_eq!((s.price, s.duration_minutes, s.body_site.as_deref()), (Some(300_000), 25, Some("Knee")));
 
     // A needed column left out, an unknown list, no rows.
     assert!(w.go("medicines", "Item Name\nDolo", false).await.is_err());

@@ -5,7 +5,7 @@
 use super::lab::{self, V, insert, update};
 use super::radiology;
 use crate::{Db, Result, StoreError, Tx, now_ms};
-use clinicflow_domain::lab::parse_milli;
+use clinicflow_domain::lab::{parse_milli, show_milli};
 use clinicflow_domain::new_id;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -223,6 +223,52 @@ async fn section(tx: &mut Tx, name: &str) -> Result<Option<String>> {
 /// Add a test or panel (`id` None) or change one. Returns its id.
 pub async fn save_test(db: &Db, id: Option<&str>, t: &TestInput) -> Result<String> {
     lab::provision(db).await?;
+    let mut tx = db.begin().await?;
+    let id = save_test_in(&mut tx, id, t).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// The test as it is now, to change a part of it.
+pub(crate) async fn test_now(tx: &mut Tx, id: &str) -> Result<TestInput> {
+    let t = lab::test_by_id(tx, id).await?;
+    let q = tx.sql("SELECT id, lab_test_id, sex, age_min_days, age_max_days, low, high, text FROM lab_test_ranges WHERE lab_test_id = ? AND deleted_at IS NULL ORDER BY sort");
+    let ranges: Vec<RangeRow> = sqlx::query_as(&q).bind(id).fetch_all(&mut *tx.tx).await?;
+    let n = |v: Option<i64>| v.map(|v| show_milli(v, 3)).unwrap_or_default();
+    Ok(TestInput {
+        choices: t.option_list(),
+        ranges: ranges
+            .into_iter()
+            .map(|r| RangeInput {
+                sex: r.sex,
+                age_min_days: r.age_min_days,
+                age_max_days: r.age_max_days,
+                low: n(r.low),
+                high: n(r.high),
+                text: r.text.unwrap_or_default(),
+            })
+            .collect(),
+        components: vec![],
+        code: t.code,
+        panel: t.is_panel == 1,
+        name: t.name,
+        section: t.category.unwrap_or_default(),
+        loinc: t.loinc.unwrap_or_default(),
+        specimen_type: t.specimen_type,
+        container: t.container.unwrap_or_default(),
+        result_type: t.result_type,
+        unit: t.unit.unwrap_or_default(),
+        decimals: t.decimals,
+        critical_low: n(t.critical_low),
+        critical_high: n(t.critical_high),
+        tat_hours: t.tat_hours,
+        orderable: t.is_orderable == 1,
+        price: t.price,
+        active: t.is_active == 1,
+    })
+}
+
+pub(crate) async fn save_test_in(tx: &mut Tx, id: Option<&str>, t: &TestInput) -> Result<String> {
     let name = needed(&t.name, "the name", 160)?;
     if !SPECIMENS.contains(&t.specimen_type.as_str()) {
         return bad("Choose the sample");
@@ -235,9 +281,8 @@ pub async fn save_test(db: &Db, id: Option<&str>, t: &TestInput) -> Result<Strin
     if loinc.is_some_and(|l| !l.split_once('-').is_some_and(|(a, b)| !a.is_empty() && b.len() == 1 && (a.to_owned() + b).chars().all(|c| c.is_ascii_digit()))) {
         return bad("LOINC code: like 718-7");
     }
-    let mut tx = db.begin().await?;
     let old = match id {
-        Some(id) => Some(lab::test_by_id(&mut tx, id).await?),
+        Some(id) => Some(lab::test_by_id(tx, id).await?),
         None => None,
     };
     let panel = old.as_ref().map_or(t.panel, |o| o.is_panel == 1);
@@ -281,7 +326,7 @@ pub async fn save_test(db: &Db, id: Option<&str>, t: &TestInput) -> Result<Strin
     }
     let ranges = if panel { vec![] } else { check_ranges(t, kind, &choices)? };
     if let Some(o) = old.as_ref().filter(|_| !panel)
-        && count(&mut tx, "SELECT CAST(COUNT(*) AS BIGINT) FROM lab_results WHERE lab_test_id = ?", &o.id).await? > 0
+        && count(tx, "SELECT CAST(COUNT(*) AS BIGINT) FROM lab_results WHERE lab_test_id = ?", &o.id).await? > 0
     {
         if o.result_type != kind || o.unit.as_deref() != unit {
             return Err(StoreError::Conflict(
@@ -292,12 +337,12 @@ pub async fn save_test(db: &Db, id: Option<&str>, t: &TestInput) -> Result<Strin
             return Err(StoreError::Conflict("This test has results already; fewer decimal places would round them.".into()));
         }
     }
-    let category = section(&mut tx, &t.section).await?;
+    let category = section(tx, &t.section).await?;
     let code = match &old {
         Some(o) => o.code.clone(),
         None => {
             let code = code_of(&t.code, 30)?;
-            if count(&mut tx, "SELECT CAST(COUNT(*) AS BIGINT) FROM lab_tests WHERE code = ?", &code).await? > 0 {
+            if count(tx, "SELECT CAST(COUNT(*) AS BIGINT) FROM lab_tests WHERE code = ?", &code).await? > 0 {
                 return Err(StoreError::Conflict(format!("The code {code} is in use already")));
             }
             code
@@ -306,11 +351,11 @@ pub async fn save_test(db: &Db, id: Option<&str>, t: &TestInput) -> Result<Strin
     let mut service = old.as_ref().and_then(|o| o.service_id.clone());
     if let Some(p) = price {
         if service.is_none() {
-            service = Some(lab::service(&mut tx, &code, name, p).await?);
+            service = Some(lab::service(tx, &code, name, p).await?);
         }
-        follow_service(&mut tx, service.as_deref().unwrap_or_default(), name, p, t.active && t.orderable).await?;
+        follow_service(tx, service.as_deref().unwrap_or_default(), name, p, t.active && t.orderable).await?;
     } else if let (Some(s), Some(o)) = (&service, &old) {
-        follow_service(&mut tx, s, name, o.price.unwrap_or(0), false).await?;
+        follow_service(tx, s, name, o.price.unwrap_or(0), false).await?;
     }
     let options = (!choices.is_empty()).then(|| serde_json::to_string(&choices).unwrap_or_default());
     let mut cols = vec![
@@ -332,23 +377,22 @@ pub async fn save_test(db: &Db, id: Option<&str>, t: &TestInput) -> Result<Strin
     ];
     let id = match &old {
         Some(o) => {
-            update(&mut tx, "lab_tests", &o.id, &cols).await?;
+            update(tx, "lab_tests", &o.id, &cols).await?;
             o.id.clone()
         }
         None => {
             let id = new_id();
             let last: i64 = sqlx::query_scalar(&tx.sql("SELECT CAST(COALESCE(MAX(sort), 0) AS BIGINT) FROM lab_tests")).fetch_one(&mut *tx.tx).await?;
             cols.extend([("code", V::T(Some(&code))), ("is_panel", V::N(Some(panel.into()))), ("sort", V::N(Some(last + 1)))]);
-            insert(&mut tx, "lab_tests", &id, &cols).await?;
+            insert(tx, "lab_tests", &id, &cols).await?;
             id
         }
     };
     if panel {
-        save_components(&mut tx, &id, &t.components).await?
+        save_components(tx, &id, &t.components).await?
     } else {
-        save_ranges(&mut tx, &id, &ranges).await?
+        save_ranges(tx, &id, &ranges).await?
     }
-    tx.commit().await?;
     Ok(id)
 }
 
@@ -445,6 +489,30 @@ pub struct ScanInput {
 
 pub async fn save_scan(db: &Db, id: Option<&str>, s: &ScanInput) -> Result<String> {
     radiology::provision(db).await?;
+    let mut tx = db.begin().await?;
+    let id = save_scan_in(&mut tx, id, s).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// The scan as it is now, to change a part of it.
+pub(crate) async fn scan_now(tx: &mut Tx, id: &str) -> Result<ScanInput> {
+    let s = radiology::scan_by_id(tx, id).await?;
+    Ok(ScanInput {
+        code: s.code,
+        name: s.name,
+        modality: s.modality,
+        body_site: s.body_site.unwrap_or_default(),
+        duration_minutes: s.duration_minutes,
+        contrast: s.contrast == 1,
+        preparation: s.preparation.unwrap_or_default(),
+        template: s.report_template.unwrap_or_default(),
+        price: s.price,
+        active: s.is_active == 1,
+    })
+}
+
+pub(crate) async fn save_scan_in(tx: &mut Tx, id: Option<&str>, s: &ScanInput) -> Result<String> {
     let name = needed(&s.name, "the name", 160)?;
     if !MODALITIES.contains(&s.modality.as_str()) {
         return bad("Choose the kind of scan");
@@ -455,16 +523,15 @@ pub async fn save_scan(db: &Db, id: Option<&str>, s: &ScanInput) -> Result<Strin
     let price = price_of(s.price)?;
     let (site, prep, template) =
         (short(&s.body_site, "Body part", 60)?, short(&s.preparation, "Preparation", 500)?, short(&s.template, "The report's starting text", 10_000)?);
-    let mut tx = db.begin().await?;
     let old = match id {
-        Some(id) => Some(radiology::scan_by_id(&mut tx, id).await?),
+        Some(id) => Some(radiology::scan_by_id(tx, id).await?),
         None => None,
     };
     let code = match &old {
         Some(o) => o.code.clone(),
         None => {
             let code = code_of(&s.code, 20)?;
-            if count(&mut tx, "SELECT CAST(COUNT(*) AS BIGINT) FROM radiology_services WHERE code = ?", &code).await? > 0 {
+            if count(tx, "SELECT CAST(COUNT(*) AS BIGINT) FROM radiology_services WHERE code = ?", &code).await? > 0 {
                 return Err(StoreError::Conflict(format!("The code {code} is in use already")));
             }
             code
@@ -472,9 +539,9 @@ pub async fn save_scan(db: &Db, id: Option<&str>, s: &ScanInput) -> Result<Strin
     };
     let service = match old.as_ref().and_then(|o| o.service_id.clone()) {
         Some(s) => s,
-        None => radiology::service(&mut tx, &code, name, price).await?,
+        None => radiology::service(tx, &code, name, price).await?,
     };
-    follow_service(&mut tx, &service, name, price, s.active).await?;
+    follow_service(tx, &service, name, price, s.active).await?;
     let mut cols = vec![
         ("service_id", V::T(Some(service.as_str()))),
         ("name", V::T(Some(name))),
@@ -488,18 +555,17 @@ pub async fn save_scan(db: &Db, id: Option<&str>, s: &ScanInput) -> Result<Strin
     ];
     let id = match &old {
         Some(o) => {
-            update(&mut tx, "radiology_services", &o.id, &cols).await?;
+            update(tx, "radiology_services", &o.id, &cols).await?;
             o.id.clone()
         }
         None => {
             let id = new_id();
             let last: i64 = sqlx::query_scalar(&tx.sql("SELECT CAST(COALESCE(MAX(sort), 0) AS BIGINT) FROM radiology_services")).fetch_one(&mut *tx.tx).await?;
             cols.extend([("code", V::T(Some(code.as_str()))), ("sort", V::N(Some(last + 1)))]);
-            insert(&mut tx, "radiology_services", &id, &cols).await?;
+            insert(tx, "radiology_services", &id, &cols).await?;
             id
         }
     };
-    tx.commit().await?;
     Ok(id)
 }
 

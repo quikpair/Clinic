@@ -175,6 +175,27 @@ pub struct DoctorInput {
     pub status: Option<String>,
 }
 
+fn details(d: &DoctorInput) -> [Option<String>; 7] {
+    [&d.title, &d.qualification, &d.speciality, &d.registration_no, &d.registration_council, &d.phone, &d.email].map(clean)
+}
+
+pub(crate) async fn add_doctor_in(tx: &mut Tx, d: &DoctorInput, user: Option<&str>, status: &str) -> Result<String> {
+    let id = clinicflow_domain::new_id();
+    let (hlc, dev) = stamp(tx);
+    let name = d.name.trim();
+    let sql = tx.sql(
+        "INSERT INTO practitioners (title, qualification, speciality, registration_no, registration_council, phone, email, id, name, user_id, status, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+    );
+    let mut q = sqlx::query(&sql);
+    for v in details(d) {
+        q = q.bind(v);
+    }
+    q.bind(&id).bind(name).bind(user).bind(status).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
+    tx.log("practitioners", &id, "insert", &json!({"name": name})).await?;
+    Ok(id)
+}
+
 pub async fn save_doctor(db: &Db, scope: &Scope, id: Option<&str>, d: &DoctorInput) -> Result<Doctor> {
     let name = d.name.trim();
     if name.is_empty() {
@@ -196,15 +217,7 @@ pub async fn save_doctor(db: &Db, scope: &Scope, id: Option<&str>, d: &DoctorInp
         }
     }
     let status = if d.status.as_deref() == Some("inactive") { "inactive" } else { "active" };
-    let vals = [
-        clean(&d.title),
-        clean(&d.qualification),
-        clean(&d.speciality),
-        clean(&d.registration_no),
-        clean(&d.registration_council),
-        clean(&d.phone),
-        clean(&d.email),
-    ];
+    let vals = details(d);
     let mut tx = db.begin().await?;
     let id = match id {
         Some(id) => {
@@ -222,21 +235,7 @@ pub async fn save_doctor(db: &Db, scope: &Scope, id: Option<&str>, d: &DoctorInp
             tx.log("practitioners", id, "update", &json!({"name": name})).await?;
             id.to_owned()
         }
-        None => {
-            let id = clinicflow_domain::new_id();
-            let (hlc, dev) = stamp(&tx);
-            let sql = tx.sql(
-                "INSERT INTO practitioners (title, qualification, speciality, registration_no, registration_council, phone, email, id, name, user_id, status, version, updated_at, updated_by_device) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-            );
-            let mut q = sqlx::query(&sql);
-            for v in &vals {
-                q = q.bind(v.clone());
-            }
-            q.bind(&id).bind(name).bind(&user).bind(status).bind(hlc).bind(dev).execute(&mut *tx.tx).await?;
-            tx.log("practitioners", &id, "insert", &json!({"name": name})).await?;
-            id
-        }
+        None => add_doctor_in(&mut tx, d, user.as_deref(), status).await?,
     };
     tx.commit().await?;
     doctor(db, &Scope { all: true, ..Default::default() }, &id).await
@@ -259,6 +258,35 @@ pub struct ClinicFee {
     /// Letters before token numbers at this clinic, e.g. AM → AM-01.
     #[serde(default)]
     pub token_prefix: Option<String>,
+}
+
+/// The doctor's place in a clinic, already checked.
+pub(crate) async fn put_clinic(tx: &mut Tx, doctor_id: &str, f: &ClinicFee, dept: Option<&str>, prefix: Option<&str>) -> Result<()> {
+    let (hlc, dev) = stamp(tx);
+    let id = clinicflow_domain::new_id();
+    let q = tx.sql(
+        "INSERT INTO practitioner_clinics (id, practitioner_id, clinic_id, department_id, token_prefix, consultation_fee, follow_up_fee, follow_up_days, is_bookable_online, booking_window_days, is_active, version, updated_at, updated_by_device) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 30, 1, 1, ?, ?) \
+         ON CONFLICT (practitioner_id, clinic_id) DO UPDATE SET department_id = excluded.department_id, token_prefix = excluded.token_prefix, consultation_fee = excluded.consultation_fee, \
+         follow_up_fee = excluded.follow_up_fee, follow_up_days = excluded.follow_up_days, is_bookable_online = excluded.is_bookable_online, is_active = 1, deleted_at = NULL, \
+         version = practitioner_clinics.version + 1, updated_at = excluded.updated_at, updated_by_device = excluded.updated_by_device",
+    );
+    sqlx::query(&q)
+        .bind(&id)
+        .bind(doctor_id)
+        .bind(&f.clinic_id)
+        .bind(dept)
+        .bind(prefix)
+        .bind(f.consultation_fee)
+        .bind(f.follow_up_fee)
+        .bind(f.follow_up_days)
+        .bind(super::flag(f.is_bookable_online))
+        .bind(hlc)
+        .bind(dev)
+        .execute(&mut *tx.tx)
+        .await?;
+    tx.log("practitioner_clinics", &format!("{doctor_id}:{}", f.clinic_id), "upsert", &json!({"consultation_fee": f.consultation_fee})).await?;
+    Ok(())
 }
 
 /// Add the doctor at a clinic, or change their department and fees there.
@@ -287,30 +315,7 @@ pub async fn save_clinic_fee(db: &Db, scope: &Scope, doctor_id: &str, f: &Clinic
         return Err(StoreError::Invalid("Token letters: up to 4 letters or digits".into()));
     }
     let mut tx = db.begin().await?;
-    let (hlc, dev) = stamp(&tx);
-    let id = clinicflow_domain::new_id();
-    let q = tx.sql(
-        "INSERT INTO practitioner_clinics (id, practitioner_id, clinic_id, department_id, token_prefix, consultation_fee, follow_up_fee, follow_up_days, is_bookable_online, booking_window_days, is_active, version, updated_at, updated_by_device) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 30, 1, 1, ?, ?) \
-         ON CONFLICT (practitioner_id, clinic_id) DO UPDATE SET department_id = excluded.department_id, token_prefix = excluded.token_prefix, consultation_fee = excluded.consultation_fee, \
-         follow_up_fee = excluded.follow_up_fee, follow_up_days = excluded.follow_up_days, is_bookable_online = excluded.is_bookable_online, is_active = 1, deleted_at = NULL, \
-         version = practitioner_clinics.version + 1, updated_at = excluded.updated_at, updated_by_device = excluded.updated_by_device",
-    );
-    sqlx::query(&q)
-        .bind(&id)
-        .bind(doctor_id)
-        .bind(&f.clinic_id)
-        .bind(&dept)
-        .bind(&prefix)
-        .bind(f.consultation_fee)
-        .bind(f.follow_up_fee)
-        .bind(f.follow_up_days)
-        .bind(super::flag(f.is_bookable_online))
-        .bind(hlc)
-        .bind(dev)
-        .execute(&mut *tx.tx)
-        .await?;
-    tx.log("practitioner_clinics", &format!("{doctor_id}:{}", f.clinic_id), "upsert", &json!({"consultation_fee": f.consultation_fee})).await?;
+    put_clinic(&mut tx, doctor_id, f, dept.as_deref(), prefix.as_deref()).await?;
     tx.commit().await?;
     doctor(db, scope, doctor_id).await
 }
@@ -367,7 +372,7 @@ pub async fn hours(db: &Db, doctor_id: &str, clinic_id: &str) -> Result<Vec<Sess
     .await?)
 }
 
-const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+pub(crate) const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 /// Check a week of sessions: real times, from before to, nothing overlapping on a day.
 pub fn check_week(sessions: &[Session]) -> Result<()> {
@@ -393,6 +398,29 @@ pub fn check_week(sessions: &[Session]) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+pub(crate) async fn add_session(tx: &mut Tx, doctor_id: &str, clinic_id: &str, s: &Session) -> Result<()> {
+    let id = clinicflow_domain::new_id();
+    let (hlc, dev) = stamp(tx);
+    sqlx::query(&tx.sql(
+            "INSERT INTO practitioner_schedules (id, practitioner_id, clinic_id, weekday, start_time, end_time, slot_minutes, capacity_per_slot, max_bookings, booking_mode, is_active, version, updated_at, updated_by_device) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, 1, ?, ?)",
+        ))
+        .bind(&id)
+        .bind(doctor_id)
+        .bind(clinic_id)
+        .bind(s.weekday)
+        .bind(&s.start_time)
+        .bind(&s.end_time)
+        .bind(s.slot_minutes)
+        .bind(s.max_bookings)
+        .bind(&s.booking_mode)
+        .bind(hlc)
+        .bind(dev)
+        .execute(&mut *tx.tx)
+        .await?;
     Ok(())
 }
 
@@ -439,25 +467,7 @@ pub async fn save_hours(db: &Db, scope: &Scope, doctor_id: &str, clinic_id: &str
     .execute(&mut *tx.tx)
     .await?;
     for s in &sessions {
-        let id = clinicflow_domain::new_id();
-        let (hlc, dev) = stamp(&tx);
-        sqlx::query(&tx.sql(
-            "INSERT INTO practitioner_schedules (id, practitioner_id, clinic_id, weekday, start_time, end_time, slot_minutes, capacity_per_slot, max_bookings, booking_mode, is_active, version, updated_at, updated_by_device) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, 1, ?, ?)",
-        ))
-        .bind(&id)
-        .bind(doctor_id)
-        .bind(clinic_id)
-        .bind(s.weekday)
-        .bind(&s.start_time)
-        .bind(&s.end_time)
-        .bind(s.slot_minutes)
-        .bind(s.max_bookings)
-        .bind(&s.booking_mode)
-        .bind(hlc)
-        .bind(dev)
-        .execute(&mut *tx.tx)
-        .await?;
+        add_session(&mut tx, doctor_id, clinic_id, s).await?;
     }
     tx.log("practitioner_schedules", &format!("{doctor_id}:{clinic_id}"), "replace", &json!({"sessions": sessions.len()})).await?;
     tx.commit().await?;

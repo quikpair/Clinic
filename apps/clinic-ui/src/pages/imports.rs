@@ -72,8 +72,10 @@ pub fn ImportPart() -> impl IntoView {
     let options: Vec<(String, String)> = LISTS
         .iter()
         .filter(|l| match l.key {
-            "patients" => true,
+            "patients" | "departments" | "doctors" | "doctor_hours" => true,
             "services" => has("billing"),
+            "lab_tests" => has("laboratory"),
+            "scans" => has("radiology"),
             _ => has("pharmacy"),
         })
         .map(|l| (l.key.into(), l.label.into()))
@@ -152,7 +154,7 @@ pub fn ImportPart() -> impl IntoView {
             <div class="section">
                 <span class="section-title">{move || list().label}</span>
                 <p class="muted">{move || list().hint}</p>
-                {move || clinics.get().filter(|c| c.clinics.len() > 1 && matches!(kind.get().as_str(), "patients" | "opening_stock")).map(|c| view! {
+                {move || clinics.get().filter(|c| c.clinics.len() > 1 && matches!(kind.get().as_str(), "patients" | "departments" | "doctors" | "doctor_hours" | "opening_stock")).map(|c| view! {
                     <label class="inline-field">"Clinic"<select class="input" on:change=move |ev| { clinic.set(event_target_value(&ev)); outcome.set(None); }>
                         {c.clinics.into_iter().map(|c| { let id = c.id.clone(); view! { <option value=c.id selected=move || clinic.get() == id>{c.name}</option> } }).collect_view()}
                     </select></label>

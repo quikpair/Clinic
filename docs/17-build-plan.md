@@ -83,7 +83,8 @@ Nothing here is used by a clinic yet.
 | 42 | Editing the lab and scan lists (port step 6e, `docs/mockups/lab-scan-lists.html`): tests, panels, sections, normal values, prices, scans, report templates and scan rooms, in Settings and for the lab manager and radiologist (`lab.catalog`, `radiology.catalog`); a result keeps the normal values it was entered with; a test with results keeps its unit | done |
 | 43 | Barcode labels (50 x 25 mm) for samples, a slip for booked scans, and lab and scan reports printed on A4 with the clinic's name, as they were given (port step 6f, `docs/mockups/lab-scan-prints.html`) | done |
 | 44 | Packages order their lab tests and scans; the lab cancels an order before the sample; a voided bill cancels its lab and scan work not begun; cash only with an open drawer (a company setting, off at first); common diagnoses with ICD-10 (WHO) codes to pick from | done |
-| 45 | Port of the rest of today's app (below) | after |
+| 45 | Import data also takes departments, doctors with their fee, their weekly hours, lab tests and scans | done |
+| 46 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -129,7 +130,7 @@ The "Not yet" notes in the table were true when each row was written; several ha
 - **Messages:** SMS and email, quiet hours and patient preferences, template sync from Meta.
 - **Pharmacy:** a central warehouse. Purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying online (needs the payment provider).
-- **Reports and import:** reports by email; importing departments, doctors and their hours, lab tests and scans.
+- **Reports and import:** reports by email.
 - **Documents:** the prescription as a PDF for WhatsApp.
 - **Screens:** live push instead of asking every few seconds.
 - **Needs a decision:** referral commission.

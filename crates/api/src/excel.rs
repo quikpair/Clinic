@@ -96,6 +96,10 @@ fn shown(v: &DataRef, format: &str) -> String {
         DataRef::SharedString(s) => s.trim().to_owned(),
         DataRef::DateTime(d) if d.is_datetime() => {
             let f = letters(format);
+            if f.contains('h') && !f.contains(['d', 'y']) {
+                let minutes = (d.as_f64().fract() * 1440.0).round() as i64 % 1440;
+                return format!("{:02}:{:02}", minutes / 60, minutes % 60);
+            }
             let (y, m, day, ..) = d.to_ymd_hms_milli();
             match (f.contains('d'), f.contains('y')) {
                 // "May-28" is a month: an expiry then means its last day.
@@ -162,7 +166,7 @@ mod tests {
     use std::io::Write;
 
     /// A small workbook: a hidden sheet, an empty one, then `cells`. Styles: 1 date, 2 month and year, 3 day and
-    /// month, 4 per cent, 5 five digits.
+    /// month, 4 per cent, 5 five digits, 6 and 7 a time.
     fn book(cells: &str) -> Vec<u8> {
         let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
         let main = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"";
@@ -197,8 +201,8 @@ mod tests {
                 format!(
                     "<styleSheet {main}><numFmts count=\"4\"><numFmt numFmtId=\"170\" formatCode=\"dd/mm/yyyy;@\"/><numFmt numFmtId=\"171\" formatCode=\"mmm\\-yy\"/>\
                      <numFmt numFmtId=\"172\" formatCode=\"[$-409]d\\-mmm;@\"/><numFmt numFmtId=\"173\" formatCode=\"00000\"/></numFmts>\
-                     <cellXfs count=\"6\">{}</cellXfs></styleSheet>",
-                    [0, 170, 171, 172, 9, 173].map(|i| format!("<xf numFmtId=\"{i}\" applyNumberFormat=\"1\"/>")).concat()
+                     <cellXfs count=\"8\">{}</cellXfs></styleSheet>",
+                    [0, 170, 171, 172, 9, 173, 20, 18].map(|i| format!("<xf numFmtId=\"{i}\" applyNumberFormat=\"1\"/>")).concat()
                 ),
             ),
             ("xl/worksheets/sheet1.xml", sheet("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>")),
@@ -236,6 +240,12 @@ mod tests {
         assert_eq!(import::date(&r[2]).as_deref(), Some("2026-05-28"));
         assert_eq!(import::expiry(&r[3]).as_deref(), Some("2028-06-30"), "a month means its last day");
         assert_eq!((import::date(&r[4]), import::whole(&r[5])), (None, Some(12)), "a date without a year is refused");
+    }
+
+    #[test]
+    fn reads_times() {
+        let cells = "<row r=\"1\"><c r=\"A1\" s=\"6\"><v>0.375</v></c><c r=\"B1\" s=\"7\"><v>0.72916666666666663</v></c></row>";
+        assert_eq!(import::read(&read(book(cells)).unwrap().text)[0].1, ["09:00", "17:30"]);
     }
 
     #[test]

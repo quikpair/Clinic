@@ -1,7 +1,10 @@
-//! Bringing in patients, services, medicines, suppliers and shelf stock from a CSV (today's Settings › Data import;
+//! Bringing in patients, services, departments, doctors and their hours, lab tests, scans, medicines, suppliers and
+//! shelf stock from a CSV (today's Settings › Data import;
 //! mock-up import.html, port step 9b). Checking a file does the whole import and undoes it, so what Check says is what
 //! Import does. Good rows are saved together; rows with a problem are left out and listed.
 
+use super::catalog::{self, RangeInput, ScanInput, TestInput};
+use super::doctors::{self, ClinicFee, DoctorInput, Session};
 use super::lab::{V, insert, update};
 use super::patients::{self, NewPatient};
 use super::stock::{self, NewMedicine, SupplierIn, counter_location};
@@ -85,6 +88,11 @@ pub async fn run(db: &Db, i: &Input<'_>) -> Result<Outcome> {
         return Err(bad(format!("The file has {} rows. Split it into files of at most {MAX_ROWS}.", rows.len())));
     }
     let mut out = Outcome { added: 0, updated: 0, problems: vec![], saved: i.save };
+    match i.kind {
+        "lab_tests" => super::lab::provision(db).await?,
+        "scans" => super::radiology::provision(db).await?,
+        _ => {}
+    }
     let mut tx = db.begin().await?;
     let loc = if i.kind == "opening_stock" { counter_location(&mut tx, i.clinic_id).await? } else { String::new() };
     for (line, cells) in rows {
@@ -92,6 +100,11 @@ pub async fn run(db: &Db, i: &Input<'_>) -> Result<Outcome> {
         let done = match i.kind {
             "patients" => patient(&mut tx, &r, i).await,
             "services" => service(&mut tx, &r).await,
+            "departments" => department(&mut tx, &r, i).await,
+            "doctors" => doctor(&mut tx, &r, i).await,
+            "doctor_hours" => doctor_hours(&mut tx, &r, i).await,
+            "lab_tests" => lab_test(&mut tx, &r).await,
+            "scans" => scan(&mut tx, &r).await,
             "medicines" => medicine(&mut tx, &r).await,
             "suppliers" => supplier(&mut tx, &r, i).await,
             _ => shelf(&mut tx, &r, &loc, i).await,
@@ -101,7 +114,7 @@ pub async fn run(db: &Db, i: &Input<'_>) -> Result<Outcome> {
             Ok(Done::Updated) => out.updated += 1,
             // Each row is checked fully before it writes, so a refused row has changed nothing.
             Err(StoreError::Invalid(reason) | StoreError::Conflict(reason)) => {
-                let row = r.text("name").or_else(|| r.text("medicine")).unwrap_or_default();
+                let row = r.text("name").or_else(|| r.text("medicine")).or_else(|| r.text("doctor")).unwrap_or_default();
                 out.problems.push(Problem { line: *line, row, reason });
             }
             // Anything else (the database itself) stops the import; nothing is saved.
@@ -246,6 +259,249 @@ async fn service(tx: &mut Tx, r: &Row<'_>) -> Result<Done> {
     )
     .await?;
     Ok(Done::Added)
+}
+
+/// A department of this clinic by its code or name.
+async fn department_of(tx: &mut Tx, clinic: &str, which: &str) -> Result<Option<String>> {
+    let q = tx.sql("SELECT id FROM departments WHERE clinic_id = ? AND deleted_at IS NULL AND (UPPER(code) = ? OR LOWER(name) = ?) ORDER BY CASE WHEN UPPER(code) = ? THEN 0 ELSE 1 END LIMIT 1");
+    let code = which.to_uppercase();
+    Ok(sqlx::query_scalar(&q).bind(clinic).bind(&code).bind(which.to_lowercase()).bind(&code).fetch_optional(&mut *tx.tx).await?)
+}
+
+async fn department(tx: &mut Tx, r: &Row<'_>, i: &Input<'_>) -> Result<Done> {
+    let name = r.need("name", "Department")?;
+    let code = r.read("code", "Code", |c| (c.len() <= 16 && c.chars().all(|c| c.is_ascii_alphanumeric())).then(|| c.to_uppercase()))?;
+    let old = match &code {
+        Some(c) => department_of(tx, i.clinic_id, c).await?,
+        None => None,
+    };
+    let old = match old {
+        Some(o) => Some(o),
+        None => department_of(tx, i.clinic_id, &name).await?,
+    };
+    if let Some(id) = old {
+        // Its code is printed and typed by staff; the file only corrects the name.
+        update(tx, "departments", &id, &[("name", V::T(Some(&name))), ("status", V::T(Some("active")))]).await?;
+        return Ok(Done::Updated);
+    }
+    let id = new_id();
+    let code = code.unwrap_or_else(|| made_code(&name, &id));
+    let cols = [("clinic_id", V::T(Some(i.clinic_id))), ("code", V::T(Some(&code))), ("name", V::T(Some(&name))), ("status", V::T(Some("active")))];
+    insert(tx, "departments", &id, &cols).await?;
+    Ok(Done::Added)
+}
+
+/// A doctor's name without "Dr." or "Ms.", to compare.
+fn bare(name: &str) -> String {
+    let n = name.trim().to_lowercase();
+    let n = n.replace('.', ". ");
+    let mut words: Vec<&str> = n.split_whitespace().collect();
+    if words.len() > 1 && matches!(words[0].trim_end_matches('.'), "dr" | "mr" | "mrs" | "ms" | "prof") {
+        words.remove(0);
+    }
+    words.join(" ")
+}
+
+/// A doctor by registration number or name. Two doctors with one name are not guessed between.
+async fn doctor_by(tx: &mut Tx, registration: Option<&str>, name: Option<&str>) -> Result<Option<String>> {
+    let all: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT id, name, registration_no FROM practitioners WHERE deleted_at IS NULL").fetch_all(&mut *tx.tx).await?;
+    if let Some(r) = registration
+        && let Some(d) = all.iter().find(|d| d.2.as_deref().is_some_and(|x| x.trim().eq_ignore_ascii_case(r)))
+    {
+        return Ok(Some(d.0.clone()));
+    }
+    let Some(name) = name.map(bare) else { return Ok(None) };
+    // The same name with another registration number is another doctor.
+    let same: Vec<_> = all
+        .iter()
+        .filter(|d| bare(&d.1) == name)
+        .filter(|d| !matches!((registration, d.2.as_deref().map(str::trim).filter(|x| !x.is_empty())), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b)))
+        .collect();
+    match same.as_slice() {
+        [] => Ok(None),
+        [d] => Ok(Some(d.0.clone())),
+        _ => Err(bad("Two doctors here have this name. Give the registration number.")),
+    }
+}
+
+async fn doctor(tx: &mut Tx, r: &Row<'_>, i: &Input<'_>) -> Result<Done> {
+    let name = r.need("name", "Doctor")?;
+    let registration_no = r.text("registration_no");
+    let phone = r.read("phone", "Phone", phone)?;
+    let email = r.read("email", "Email", |e| e.contains('@').then(|| e.to_owned()))?;
+    let fee = r.read("fee", "Consultation fee", |f| import::rupees(f).filter(|f| (0..=10_000_000).contains(f)))?;
+    let dept = match r.text("department") {
+        Some(d) => Some(
+            department_of(tx, i.clinic_id, &d).await?.ok_or_else(|| bad(format!("“{d}” is not a department of this clinic. Import the departments first.")))?,
+        ),
+        None => None,
+    };
+    if let Some(id) = doctor_by(tx, registration_no.as_deref(), Some(&name)).await? {
+        let q = tx.sql("SELECT id FROM practitioner_clinics WHERE practitioner_id = ? AND clinic_id = ? AND deleted_at IS NULL");
+        let link: Option<String> = sqlx::query_scalar(&q).bind(&id).bind(i.clinic_id).fetch_optional(&mut *tx.tx).await?;
+        match link {
+            Some(l) => {
+                let mut set = vec![("is_active", V::N(Some(1)))];
+                if fee.is_some() {
+                    set.push(("consultation_fee", V::N(fee)));
+                }
+                if dept.is_some() {
+                    set.push(("department_id", V::T(dept.as_deref())));
+                }
+                update(tx, "practitioner_clinics", &l, &set).await?;
+            }
+            None => at_clinic(tx, &id, i.clinic_id, fee, dept.as_deref()).await?,
+        }
+        return Ok(Done::Updated);
+    }
+    let lower = name.to_lowercase();
+    // Doctors are shown as "Dr. Name"; other titles stay as written.
+    let titled = ["mr.", "mrs.", "ms.", "prof.", "mr ", "mrs ", "ms ", "prof "].iter().any(|t| lower.starts_with(t));
+    let shown = if titled {
+        name
+    } else {
+        let rest = if lower.starts_with("dr.") || lower.starts_with("dr ") { name[3..].trim() } else { name.as_str() };
+        format!("Dr. {rest}")
+    };
+    let d = DoctorInput {
+        name: shown,
+        qualification: r.text("qualification"),
+        speciality: r.text("speciality"),
+        registration_no,
+        phone,
+        email,
+        ..Default::default()
+    };
+    let id = doctors::add_doctor_in(tx, &d, None, "active").await?;
+    at_clinic(tx, &id, i.clinic_id, fee, dept.as_deref()).await?;
+    Ok(Done::Added)
+}
+
+async fn at_clinic(tx: &mut Tx, doctor: &str, clinic: &str, fee: Option<i64>, dept: Option<&str>) -> Result<()> {
+    let f = ClinicFee { clinic_id: clinic.into(), consultation_fee: fee, ..Default::default() };
+    doctors::put_clinic(tx, doctor, &f, dept, None).await
+}
+
+async fn doctor_hours(tx: &mut Tx, r: &Row<'_>, i: &Input<'_>) -> Result<Done> {
+    let which = r.need("doctor", "Doctor")?;
+    let days = r.read("days", "Days", import::days)?.ok_or_else(|| bad("Days is missing"))?;
+    let from = r.read("start_time", "From", import::time)?.ok_or_else(|| bad("From is missing"))?;
+    let to = r.read("end_time", "To", import::time)?.ok_or_else(|| bad("To is missing"))?;
+    let max = r.read("max_tokens", "Most tokens", import::whole)?;
+    let mode = r.read("booking", "Time slots or token", |b| {
+        let b = b.to_lowercase();
+        if b.contains("token") || b.contains("walk") {
+            Some("token")
+        } else if b.contains("slot") || b.contains("time") || b.contains("appointment") {
+            Some("slot")
+        } else {
+            None
+        }
+    })?;
+    let mode = mode.unwrap_or(if max.is_some() { "token" } else { "slot" });
+    let minutes = r.read("minutes", "Minutes per patient", import::whole)?.unwrap_or(15);
+    let new: Vec<Session> = days
+        .iter()
+        .map(|d| Session {
+            weekday: *d,
+            start_time: from.clone(),
+            end_time: to.clone(),
+            booking_mode: mode.into(),
+            slot_minutes: minutes,
+            max_bookings: max.filter(|_| mode == "token"),
+        })
+        .collect();
+    doctors::check_week(&new)?;
+    let found = match doctor_by(tx, Some(&which), None).await? {
+        Some(d) => Some(d),
+        None => doctor_by(tx, None, Some(&which)).await?,
+    };
+    let id = found.ok_or_else(|| bad(format!("“{which}” is not in the doctor list. Import the doctors first.")))?;
+    let q = tx
+        .sql("SELECT CAST(COUNT(*) AS BIGINT) FROM practitioner_clinics WHERE practitioner_id = ? AND clinic_id = ? AND is_active = 1 AND deleted_at IS NULL");
+    let here: i64 = sqlx::query_scalar(&q).bind(&id).bind(i.clinic_id).fetch_one(&mut *tx.tx).await?;
+    if here == 0 {
+        return Err(bad(format!("{which} does not work in this clinic yet. Import the doctors into it first.")));
+    }
+    // The doctor's hours everywhere: nobody is in two places at once.
+    let q = tx.sql(
+        "SELECT s.weekday, s.start_time, s.end_time, c.name FROM practitioner_schedules s JOIN clinics c ON c.id = s.clinic_id \
+         WHERE s.practitioner_id = ? AND s.is_active = 1 AND s.deleted_at IS NULL",
+    );
+    let old: Vec<(i64, String, String, String)> = sqlx::query_as(&q).bind(&id).fetch_all(&mut *tx.tx).await?;
+    if let Some(o) = old.iter().find(|o| days.contains(&o.0) && o.1 < to && from < o.2) {
+        return Err(StoreError::Conflict(format!("Already has hours on {} from {} to {} at {}", doctors::DAYS[(o.0 - 1) as usize], o.1, o.2, o.3)));
+    }
+    for s in &new {
+        doctors::add_session(tx, &id, i.clinic_id, s).await?;
+    }
+    Ok(Done::Added)
+}
+
+/// Put what the file gives over what is there.
+fn over(to: &mut String, from: Option<String>) {
+    if let Some(f) = from {
+        *to = f;
+    }
+}
+
+async fn lab_test(tx: &mut Tx, r: &Row<'_>) -> Result<Done> {
+    let name = r.need("name", "Test")?;
+    let price = r.read("price", "Price", import::rupees)?.ok_or_else(|| bad("Price is missing"))?;
+    let code = code(r)?;
+    let old = existing(tx, "lab_tests", &code, &name).await?;
+    let (low, high, text) = (r.text("low"), r.text("high"), r.text("text"));
+    let mut t = match &old {
+        Some(id) => catalog::test_now(tx, id).await?,
+        None => TestInput {
+            code: code.unwrap_or_else(|| made_code(&name, &new_id())),
+            specimen_type: "blood".into(),
+            result_type: if text.is_some() { "text" } else { "numeric" }.into(),
+            // As many places as its normal values are written with.
+            decimals: [&low, &high].into_iter().flatten().filter_map(|v| v.split_once('.').map(|x| x.1.len() as i64)).max().unwrap_or(1).clamp(1, 3),
+            tat_hours: 24,
+            ..Default::default()
+        },
+    };
+    if t.panel {
+        return Err(bad("This is a panel. Change it in Settings, Lab tests"));
+    }
+    (t.name, t.price, t.orderable, t.active) = (name, Some(price), true, true);
+    over(&mut t.section, r.text("section"));
+    over(&mut t.specimen_type, r.read("specimen_type", "Sample", |s| Some(s.to_lowercase()).filter(|s| catalog::SPECIMENS.contains(&s.as_str())))?);
+    over(&mut t.container, r.text("container"));
+    over(&mut t.unit, r.text("unit"));
+    if low.is_some() || high.is_some() || text.is_some() {
+        t.ranges = vec![RangeInput {
+            sex: "any".into(),
+            low: low.unwrap_or_default(),
+            high: high.unwrap_or_default(),
+            text: text.unwrap_or_default(),
+            ..Default::default()
+        }];
+    }
+    catalog::save_test_in(tx, old.as_deref(), &t).await?;
+    Ok(if old.is_some() { Done::Updated } else { Done::Added })
+}
+
+async fn scan(tx: &mut Tx, r: &Row<'_>) -> Result<Done> {
+    let name = r.need("name", "Scan")?;
+    let price = r.read("price", "Price", import::rupees)?.ok_or_else(|| bad("Price is missing"))?;
+    let modality = r.read("modality", "Kind", import::modality)?.ok_or_else(|| bad("Kind is missing"))?;
+    let minutes = r.read("minutes", "Minutes", import::whole)?;
+    let code = code(r)?;
+    let old = existing(tx, "radiology_services", &code, &name).await?;
+    let mut s = match &old {
+        Some(id) => catalog::scan_now(tx, id).await?,
+        None => ScanInput { code: code.unwrap_or_else(|| made_code(&name, &new_id())), duration_minutes: 15, ..Default::default() },
+    };
+    (s.name, s.price, s.modality, s.active) = (name, Some(price), modality.into(), true);
+    s.duration_minutes = minutes.unwrap_or(s.duration_minutes);
+    over(&mut s.body_site, r.text("body_site"));
+    over(&mut s.preparation, r.text("preparation"));
+    catalog::save_scan_in(tx, old.as_deref(), &s).await?;
+    Ok(if old.is_some() { Done::Updated } else { Done::Added })
 }
 
 async fn medicine(tx: &mut Tx, r: &Row<'_>) -> Result<Done> {

@@ -59,6 +59,75 @@ pub const LISTS: &[List] = &[
         ],
     },
     List {
+        key: "departments",
+        label: "Departments",
+        hint: "Each goes into the clinic chosen here. A department already there (same code or name) is updated.",
+        fields: &[
+            f("code", "Code", false, &["deptcode", "departmentcode"], "GEN"),
+            f("name", "Department", true, &["dept", "departmentname", "name"], "General Medicine"),
+        ],
+    },
+    List {
+        key: "doctors",
+        label: "Doctors",
+        hint: "Each goes into the clinic chosen here, with the fee. A doctor already here (same registration number or name) keeps their details; only this clinic, the department and the fee change.",
+        fields: &[
+            f("name", "Doctor", true, &["doctorname", "name", "practitioner"], "Dr. Sara Thomas"),
+            f("qualification", "Qualification", false, &["degree", "qualifications"], "MBBS, MD"),
+            f("speciality", "Speciality", false, &["specialty", "specialisation", "specialization"], "General medicine"),
+            f("registration_no", "Registration number", false, &["regno", "registration", "registrationno", "mcino", "tcmcno"], "TCMC-45678"),
+            f("phone", "Phone", false, &["mobile", "contact"], "9876500001"),
+            f("email", "Email", false, &["emailid"], "sara@example.com"),
+            f("department", "Department (code or name)", false, &["department", "dept", "departmentcode"], ""),
+            f("fee", "Consultation fee", false, &["fee", "consultation", "charge", "rate"], "300"),
+        ],
+    },
+    List {
+        key: "doctor_hours",
+        label: "Doctors' hours",
+        hint: "Import the doctors first. Each row adds weekly hours in the clinic chosen here; hours that overlap the doctor's other hours are refused.",
+        fields: &[
+            f("doctor", "Doctor (name or registration number)", true, &["doctor", "doctorname", "name", "regno", "registrationno"], "Dr. Sara Thomas"),
+            f("days", "Days", true, &["day", "weekday", "weekdays"], "Mon-Fri"),
+            f("start_time", "From", true, &["start", "starttime", "fromtime"], "09:00"),
+            f("end_time", "To", true, &["end", "endtime", "totime"], "13:00"),
+            f("minutes", "Minutes per patient", false, &["slot", "slotminutes", "duration", "minutes"], "15"),
+            f("booking", "Time slots or token", false, &["booking", "mode", "bookingmode", "type"], "time slots"),
+            f("max_tokens", "Most tokens", false, &["maxtokens", "tokens", "limit", "maxbookings"], ""),
+        ],
+    },
+    List {
+        key: "lab_tests",
+        label: "Lab tests",
+        hint: "Single tests with their price. A test already here (same code or name) is updated with what the file gives. Panels, and normal values by age or sex, are set in Settings, Lab tests.",
+        fields: &[
+            f("code", "Code", false, &["testcode"], "FBS"),
+            f("name", "Test", true, &["testname", "name", "investigation"], "Fasting blood sugar"),
+            f("section", "Section", false, &["category", "department"], "Biochemistry"),
+            f("specimen_type", "Sample", false, &["specimen", "sampletype"], "plasma"),
+            f("container", "Tube", false, &["container", "tubetype"], "Fluoride"),
+            f("unit", "Unit", false, &["units"], "mg/dL"),
+            f("low", "Normal from", false, &["low", "min", "lower", "reflow"], "70"),
+            f("high", "Normal to", false, &["high", "max", "upper", "refhigh"], "100"),
+            f("text", "Normal result in words", false, &["normal", "reference", "normalvalue"], ""),
+            f("price", "Price", true, &["rate", "amount", "mrp", "charge", "fee"], "120"),
+        ],
+    },
+    List {
+        key: "scans",
+        label: "Scans",
+        hint: "A scan already here (same code or name) is updated with what the file gives. The report's starting text is set in Settings, Scans and rooms.",
+        fields: &[
+            f("code", "Code", false, &["scancode"], "US-ABD"),
+            f("name", "Scan", true, &["scanname", "name", "study", "investigation"], "Ultrasound whole abdomen"),
+            f("modality", "Kind", true, &["modality", "type", "department"], "Ultrasound"),
+            f("body_site", "Body part", false, &["bodysite", "region"], "Abdomen"),
+            f("minutes", "Minutes", false, &["duration", "time"], "20"),
+            f("preparation", "Preparation", false, &["instructions", "prep"], "Fast for 6 hours"),
+            f("price", "Price", true, &["rate", "amount", "mrp", "charge", "fee"], "1200"),
+        ],
+    },
+    List {
         key: "medicines",
         label: "Medicines",
         hint: "A medicine already here (same code or name) is updated with what the file gives; others are added.",
@@ -268,6 +337,81 @@ pub fn whole(s: &str) -> Option<i64> {
     n.parse().ok()
 }
 
+/// A clock time as `HH:MM`: `09:00`, `9.30`, `9:00 AM`, `5 pm`. A bare `5` is refused: morning or evening?
+pub fn time(s: &str) -> Option<String> {
+    let t = s.trim().to_lowercase().replace([' ', '\u{a0}'], "").replace("a.m.", "am").replace("p.m.", "pm");
+    let (t, half) = match (t.strip_suffix("am"), t.strip_suffix("pm")) {
+        (Some(t), _) => (t.to_owned(), Some(false)),
+        (_, Some(t)) => (t.to_owned(), Some(true)),
+        _ => (t, None),
+    };
+    let mut p = t.split([':', '.']);
+    let h: u32 = p.next()?.parse().ok()?;
+    let m = match p.next() {
+        // 9.3 may be 9:30 or 9:03.
+        Some(m) if m.len() == 2 => m.parse::<u32>().ok()?,
+        None if half.is_some() => 0,
+        _ => return None,
+    };
+    if p.next().is_some_and(|s| s != "00") || p.next().is_some() {
+        return None;
+    }
+    let h = match half {
+        Some(_) if !(1..=12).contains(&h) => return None,
+        Some(pm) => h % 12 + if pm { 12 } else { 0 },
+        None => h,
+    };
+    (h < 24 && m < 60).then(|| format!("{h:02}:{m:02}"))
+}
+
+/// Days of the week, 1 = Monday: `Mon`, `Mon-Fri`, `Mon, Wed & Fri`, `Daily`, `2`. A range may pass Sunday (`Sat-Mon`).
+pub fn days(s: &str) -> Option<Vec<i64>> {
+    fn one(s: &str) -> Option<i64> {
+        const D: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+        let s = s.trim().trim_end_matches('.');
+        if let Ok(n) = s.parse::<i64>() {
+            return (1..=7).contains(&n).then_some(n);
+        }
+        // "Tues", "Thurs", "Weds" are written too.
+        let s = if s == "weds" { "wed" } else { s };
+        (s.len() >= 3).then(|| D.iter().position(|d| d.starts_with(s)).map(|i| i as i64 + 1))?
+    }
+    let s = s.trim().to_lowercase();
+    if matches!(s.as_str(), "daily" | "all" | "all days" | "every day" | "everyday") {
+        return Some((1..=7).collect());
+    }
+    let s = s.replace(" to ", "-").replace(" and ", ",").replace(['–', '—'], "-");
+    let mut out = std::collections::BTreeSet::new();
+    for part in s.split([',', '&', '/', ';', '+']).filter(|p| !p.trim().is_empty()) {
+        match part.split_once('-') {
+            None => {
+                out.insert(one(part)?);
+            }
+            Some((a, b)) => {
+                let (mut d, last) = (one(a)?, one(b)?);
+                out.insert(d);
+                while d != last {
+                    d = d % 7 + 1;
+                    out.insert(d);
+                }
+            }
+        }
+    }
+    (!out.is_empty()).then(|| out.into_iter().collect())
+}
+
+/// The kind of scan as people write it: `X-ray`, `USG`, `CT scan`.
+pub fn modality(s: &str) -> Option<&'static str> {
+    Some(match plain(s).as_str() {
+        "xray" | "xr" | "radiograph" | "dx" | "cr" => "xray",
+        "ultrasound" | "ultrasoundscan" | "usg" | "us" | "sonography" | "ultrasonography" | "scan" => "ultrasound",
+        "ct" | "ctscan" => "ct",
+        "mri" | "mr" | "mriscan" => "mri",
+        "mammography" | "mammogram" | "mg" => "mammography",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +439,24 @@ mod tests {
             let rows = read(&sample(l));
             assert_eq!(guess(l, &rows[0].1).len(), l.fields.len(), "{}: its own sample matches fully", l.key);
         }
+    }
+
+    #[test]
+    fn reads_times_and_days() {
+        for (s, t) in
+            [("09:00", "09:00"), ("9.30", "09:30"), ("9:00 AM", "09:00"), ("5 pm", "17:00"), ("12 am", "00:00"), ("12:15 p.m.", "12:15"), ("17:00:00", "17:00")]
+        {
+            assert_eq!(time(s).as_deref(), Some(t), "{s}");
+        }
+        for s in ["5", "9.3", "25:00", "13 pm", "9:75", "noon", ""] {
+            assert_eq!(time(s), None, "{s}");
+        }
+        assert_eq!(days("Mon-Fri").unwrap(), [1, 2, 3, 4, 5]);
+        assert_eq!(days("Mon, Wed & Friday").unwrap(), [1, 3, 5]);
+        assert_eq!(days("Sat to Mon").unwrap(), [1, 6, 7]);
+        assert_eq!((days("Thurs").unwrap(), days("7").unwrap(), days("Daily").unwrap().len()), (vec![4], vec![7], 7));
+        assert!(days("T").is_none() && days("Mon-Xyz").is_none() && days("8").is_none() && days("").is_none());
+        assert_eq!((modality("X-Ray"), modality("USG"), modality("PET")), (Some("xray"), Some("ultrasound"), None));
     }
 
     #[test]
