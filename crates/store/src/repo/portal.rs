@@ -135,7 +135,7 @@ pub async fn people(db: &Db, phone: &str) -> Result<Vec<Person>> {
 }
 
 /// This patient, if the phone may see them.
-async fn allowed(db: &Db, phone: &str, patient_id: &str) -> Result<()> {
+pub(crate) async fn allowed(db: &Db, phone: &str, patient_id: &str) -> Result<()> {
     if people(db, phone).await?.iter().any(|p| p.id == patient_id) { Ok(()) } else { Err(StoreError::NotFound) }
 }
 
@@ -175,6 +175,8 @@ pub struct Visit {
     pub doctor: Option<String>,
     pub clinic: Option<String>,
     pub medicines: Vec<Medicine>,
+    /// The visit is over: its prescription can be opened as a PDF.
+    pub paper: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -252,7 +254,14 @@ pub async fn overview(db: &Db, phone: &str, patient_id: &str) -> Result<Overview
         .await?
         .into_iter()
         .filter(|v| v.status != "cancelled")
-        .map(|v| Visit { medicines: medicines.remove(&v.id).unwrap_or_default(), id: v.id, day: v.visit_date, doctor: v.doctor, clinic: v.clinic })
+        .map(|v| Visit {
+            paper: v.status == "finished",
+            medicines: medicines.remove(&v.id).unwrap_or_default(),
+            id: v.id,
+            day: v.visit_date,
+            doctor: v.doctor,
+            clinic: v.clinic,
+        })
         .collect();
     let mut reports: Vec<ReportRow> = lab::of_patient(db, patient_id, 100)
         .await?

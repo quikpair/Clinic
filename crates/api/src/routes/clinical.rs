@@ -2,13 +2,13 @@
 
 use crate::error::ApiResult;
 use crate::{ApiError, Auth};
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
 use clinicflow_store::repo::clinical::{self as cl, AllergyIn, Complete, ConditionIn, NoteIn, VitalsIn};
 use clinicflow_store::repo::letters::{self, CertificateIn, Kind, ReferralIn};
-use clinicflow_store::repo::{doctors, encounters, patient_record};
+use clinicflow_store::repo::{doctors, encounters, patient_record, prescription};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -24,6 +24,8 @@ pub fn routes() -> Router<AppState> {
         .route("/consultations/{id}/diagnoses", post(add_diagnosis))
         .route("/consultations/{id}/complete", post(complete))
         .route("/consultations/{id}/versions", get(versions))
+        .route("/consultations/{id}/prescription", post(prescription_pdf))
+        .route("/consultations/{id}/prescription/send", post(prescription_send))
         .route("/consultations/colleagues", get(colleagues))
         .route("/consultations/{id}/certificates", post(certificate))
         .route("/consultations/{id}/referrals", post(refer))
@@ -82,6 +84,21 @@ async fn mine(a: Auth) -> ApiResult<Json<Value>> {
 async fn consultation(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     read(&a)?;
     ok(cl::consultation(&a.db, &id).await?)
+}
+
+/// A link to the prescription as a PDF, good for five minutes.
+async fn prescription_pdf(State(s): State<AppState>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    read(&a)?;
+    let p = prescription::pdf(&a.db, &id).await?;
+    patient_record::log_access(&a.db, &p.patient_id, Some(&a.user.id), "document", Some("Opened the prescription")).await?;
+    super::patients::paper_link(&s, &a.tenant.slug, p.name, p.bytes)
+}
+
+async fn prescription_send(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    read(&a)?;
+    a.module("whatsapp")?;
+    prescription::send(&a.db, &id, &a.user.id).await?;
+    ok(true)
 }
 
 async fn save_draft(a: Auth, Path(id): Path<String>, Json(n): Json<NoteIn>) -> ApiResult<Json<Value>> {

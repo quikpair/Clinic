@@ -10,7 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_notify::push;
 use clinicflow_store::Db;
-use clinicflow_store::repo::{feedback, patients, portal};
+use clinicflow_store::repo::{feedback, patients, portal, prescription};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/portal/{slug}/me", get(me))
         .route("/portal/{slug}/people/{id}", get(overview))
         .route("/portal/{slug}/people/{id}/reports/{kind}/{report}", get(report))
+        .route("/portal/{slug}/people/{id}/visits/{visit}/prescription", post(prescription_pdf))
         .route("/portal/{slug}/bookings/{id}/cancel", post(cancel))
         .route("/portal/{slug}/visits/{id}/feedback", post(rate))
         .route("/portal/{slug}/manifest", get(manifest))
@@ -122,6 +123,13 @@ async fn overview(State(s): State<AppState>, Path((slug, id)): Path<(String, Str
 async fn report(State(s): State<AppState>, Path((slug, id, kind, report)): Path<(String, String, String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let (db, phone) = patient(&s, &slug, &h).await?;
     ok(portal::report(&db, &phone, &id, &kind, &report).await?)
+}
+
+/// A link to a visit's prescription as a PDF, good for five minutes.
+async fn prescription_pdf(State(s): State<AppState>, Path((slug, id, visit)): Path<(String, String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (db, phone) = patient(&s, &slug, &h).await?;
+    let p = prescription::for_patient(&db, &phone, &id, &visit).await?;
+    super::patients::paper_link(&s, &slug, p.name, p.bytes)
 }
 
 async fn cancel(State(s): State<AppState>, Path((slug, id)): Path<(String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {

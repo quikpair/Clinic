@@ -190,7 +190,7 @@ pub async fn vitals_worklist(db: &Db) -> Result<Vec<VitalsRow>> {
 
 // ---------------------------------------------------------------- notes
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, Default)]
 pub struct Note {
     pub id: String,
     pub clinic_id: String,

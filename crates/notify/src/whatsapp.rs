@@ -9,7 +9,7 @@ use clinicflow_domain::roles::Role;
 use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
 use clinicflow_store::repo::notifications::{self, New, To};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
-use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, reminders, stock_alerts};
+use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, stock_alerts};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -681,7 +681,9 @@ impl WhatsApp {
 
     /// Business messages (receipts, reminders) as approved templates: `{to, event, vars: [name, detail, clinic]}`.
     async fn job_template(&self, db: &Db, p: &Value) -> Result<()> {
-        if self.job_push(db, p).await? {
+        // The prescription was sent on purpose to WhatsApp, as a file.
+        let paper = p["event"] == prescription::EVENT;
+        if !paper && self.job_push(db, p).await? {
             return Ok(());
         }
         let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1) else {
@@ -695,13 +697,20 @@ impl WhatsApp {
         let Some(name) = template_name(event) else { return Err(WaError::Invalid(format!("no template for {event}"))) };
         let params: Vec<Value> = p["vars"].as_array().into_iter().flatten().map(|v| json!({"type": "text", "text": v.as_str().unwrap_or_default()})).collect();
         let mut components = vec![json!({"type": "body", "parameters": params})];
+        let token = self.token(db, &number).await?;
+        if paper {
+            let visit = p["key"].as_str().unwrap_or_default().split(':').next().unwrap_or_default();
+            let f = prescription::pdf(db, visit).await?;
+            let media = self.graph.upload(&token, &number.phone_number_id, &f.name, "application/pdf", f.bytes).await?;
+            let file = json!([{"type": "document", "document": {"id": media, "filename": f.name}}]);
+            components.insert(0, json!({"type": "header", "parameters": file}));
+        }
         if let ("visit.feedback_request", Some(visit)) = (event, p["key"].as_str()) {
             let payload = json!([{"type": "payload", "payload": format!("feedback:{visit}")}]);
             components.push(json!({"type": "button", "sub_type": "quick_reply", "index": "0", "parameters": payload}));
         }
         let body = json!({"type": "template", "template": {"name": name, "language": {"code": "en"}, "components": components}});
         let conv = wa::conversation(db, &number.id, to, "closed").await?;
-        let token = self.token(db, &number).await?;
         let wamid = self.graph.send(&token, &number.phone_number_id, to, &body).await?;
         let mut tx = db.begin().await?;
         let preview = format!("Template: {name}");
@@ -823,6 +832,7 @@ pub fn template_name(event: &str) -> Option<&'static str> {
         "queue.approaching" => "cf_queue_approaching",
         "queue.token_called" => "cf_token_called",
         "consultation.finalized" => "cf_visit_summary",
+        "prescription.sent" => "cf_prescription",
         "lab.report_released" => "cf_lab_report",
         "radiology.report_released" => "cf_scan_report",
         "payment.received" => "cf_payment_received",

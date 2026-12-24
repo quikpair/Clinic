@@ -28,6 +28,7 @@ pub mod patients;
 pub mod payouts;
 pub mod pharmacy;
 pub mod portal;
+pub mod prescription;
 pub mod purchasing;
 pub mod queue;
 pub mod radiology;

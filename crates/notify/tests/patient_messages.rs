@@ -6,6 +6,7 @@ use clinicflow_notify::whatsapp::{Complete, WhatsApp};
 use clinicflow_notify::{Config, FakeGraph};
 use clinicflow_store::repo::patient_messages::{self as pm, Tell};
 use clinicflow_store::repo::patients::{self, NewPatient};
+use clinicflow_store::repo::{demo, prescription};
 use clinicflow_store::{Db, Sealer, Tenants};
 use std::sync::Arc;
 
@@ -88,6 +89,22 @@ async fn patients_told_by_template() {
     assert!(!pm::switches(&db).await.unwrap().iter().find(|s| s.event == "payment.received").unwrap().on);
     wa.run_outbox(&db).await.unwrap();
     assert_eq!(graph.calls().into_iter().filter(|c| c.starts_with("send")).count(), 1);
+
+    // A prescription goes as a PDF on the template, made from the visit when it is sent; again only on a new press.
+    demo::seed(&db).await.unwrap();
+    let one = "SELECT e.id FROM encounters e JOIN patients p ON p.id = e.patient_id WHERE p.phone_e164 IS NOT NULL AND e.status";
+    let done: String = sqlx::query_scalar(&format!("{one} = 'finished' LIMIT 1")).fetch_one(db.pool()).await.unwrap();
+    let open: String = sqlx::query_scalar(&format!("{one} <> 'finished' LIMIT 1")).fetch_one(db.pool()).await.unwrap();
+    assert!(prescription::send(&db, &open, "u1").await.is_err(), "the visit goes on");
+    for uploads in [1, 2] {
+        prescription::send(&db, &done, "u1").await.unwrap();
+        assert!(prescription::send(&db, &done, "u1").await.is_err(), "already on its way");
+        wa.run_outbox(&db).await.unwrap();
+        assert_eq!(status(&db).await.0, "sent");
+        let files: Vec<String> = graph.calls().into_iter().filter(|c| c.starts_with("upload")).collect();
+        assert_eq!(files.len(), uploads);
+        assert!(files[0].starts_with("upload pn1 Prescription ") && files[0].ends_with(".pdf application/pdf pdf=true"), "{files:?}");
+    }
 
     let log = pm::log(&db, Some(&joseph), 10).await.unwrap();
     assert_eq!(log.len(), 3);

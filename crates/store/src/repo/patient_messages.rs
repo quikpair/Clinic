@@ -23,6 +23,7 @@ pub const EVENTS: &[(&str, &str, &str)] = &[
     ("queue.token_called", "It is your turn", "Queue"),
     ("consultation.finalized", "Visit summary ready", "Reports"),
     ("visit.feedback_request", "Asked to rate the visit, 2 hours after", "After the visit"),
+    ("prescription.sent", "Prescription as a PDF, when staff press Send", "Reports"),
     ("lab.report_released", "Lab report ready", "Reports"),
     ("radiology.report_released", "Scan report ready", "Reports"),
     ("payment.received", "Payment received", "Bills"),

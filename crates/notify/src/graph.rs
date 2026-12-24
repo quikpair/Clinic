@@ -49,6 +49,8 @@ pub trait Graph: Send + Sync {
     /// Send a message body (`{"type":"text",…}`); returns the wamid.
     async fn send(&self, token: &str, phone_number_id: &str, to: &str, message: &Value) -> GResult<String>;
     async fn mark_read(&self, token: &str, phone_number_id: &str, wamid: &str) -> GResult<()>;
+    /// Put a file on Meta to send in a message; returns its media id (kept there for 30 days).
+    async fn upload(&self, token: &str, phone_number_id: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String>;
 }
 
 /// The real Meta Cloud API, pinned to a Graph version.
@@ -161,6 +163,18 @@ impl Graph for MetaGraph {
             .await
             .map(|_| ())
     }
+
+    async fn upload(&self, token: &str, phone_number_id: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String> {
+        let file = reqwest::multipart::Part::bytes(bytes).file_name(name.to_owned()).mime_str(mime).map_err(GraphError::network)?;
+        let form = reqwest::multipart::Form::new().text("messaging_product", "whatsapp").text("type", mime.to_owned()).part("file", file);
+        let v = self.call(self.http.post(format!("{}{phone_number_id}/media", self.base)).bearer_auth(token).multipart(form)).await?;
+        v["id"].as_str().map(str::to_owned).ok_or_else(|| GraphError {
+            status: 200,
+            code: None,
+            message: "Meta did not take the file".into(),
+            permanent: false,
+        })
+    }
 }
 
 /// A Meta stand-in that records every call. The account holds one number on the WhatsApp Business app.
@@ -231,5 +245,9 @@ impl Graph for FakeGraph {
     async fn mark_read(&self, _t: &str, _pn: &str, wamid: &str) -> GResult<()> {
         self.rec(format!("mark_read {wamid}"));
         Ok(())
+    }
+    async fn upload(&self, _t: &str, pn: &str, name: &str, mime: &str, bytes: Vec<u8>) -> GResult<String> {
+        self.rec(format!("upload {pn} {name} {mime} pdf={}", bytes.starts_with(b"%PDF-")));
+        Ok("media-1".into())
     }
 }

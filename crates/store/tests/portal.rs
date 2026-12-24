@@ -2,7 +2,7 @@
 //! seen (not those it is a contact for, nor anyone after the number changes), only given reports open and opening
 //! one is logged, cancelling up to an hour before, signing out. SQLite, or Postgres with CF_TEST_POSTGRES.
 
-use clinicflow_store::repo::{bookings, demo, lab, patient_record, portal};
+use clinicflow_store::repo::{bookings, demo, lab, patient_record, portal, prescription};
 use clinicflow_store::{Db, StoreError};
 
 const PHONE: &str = "+919811100001";
@@ -66,6 +66,13 @@ async fn patients_see_only_their_own() {
     assert!(!r.rows.is_empty());
     let log = patient_record::access_log(&db, &me).await.unwrap();
     assert!(log.iter().any(|a| a.action == "portal"));
+    // The prescription of a finished visit as a PDF: never someone else's, nor of a visit still going on.
+    let done = o.visits.iter().find(|v| v.paper).expect("a finished visit").id.clone();
+    let p = prescription::for_patient(&db, PHONE, &me, &done).await.unwrap();
+    assert!(p.bytes.starts_with(b"%PDF-") && p.name.starts_with("Prescription ") && p.name.ends_with(".pdf"));
+    assert!(prescription::for_patient(&db, PHONE, &other, &done).await.is_err());
+    let open: Option<String> = sqlx::query_scalar("SELECT id FROM encounters WHERE status <> 'finished' LIMIT 1").fetch_optional(db.pool()).await.unwrap();
+    assert!(prescription::pdf(&db, &open.expect("a visit going on")).await.is_err());
     // Someone else's report, or one asked for under the wrong person.
     assert!(portal::report(&db, PHONE, &other, "lab", &order).await.is_err());
     assert!(portal::report(&db, PHONE, &me, "bill", &order).await.is_err());

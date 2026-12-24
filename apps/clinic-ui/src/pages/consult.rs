@@ -9,6 +9,7 @@ use crate::api::{self, Data};
 use crate::app::{Ctx, Nav};
 use crate::util::clock;
 use clinicflow_domain::diagnosis::{self, Diagnosis};
+use clinicflow_domain::prescription::dose_words;
 use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -947,6 +948,20 @@ fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>, pri
             }
         })
     };
+    let visit = StoredValue::new(c.encounter.id.clone());
+    let whatsapp = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("whatsapp")));
+    let sent = RwSignal::new(false);
+    let paper = move |send: bool| {
+        error.set(None);
+        spawn_local(async move {
+            let url = format!("/consultations/{}/prescription{}", visit.get_value(), if send { "/send" } else { "" });
+            match api::post::<Data<Value>>(&url, json!({})).await {
+                Ok(_) if send => sent.set(true),
+                Ok(d) => api::open(d.data["url"].as_str().unwrap_or_default()),
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
     let row = |label: &'static str, v: Option<String>| v.filter(|v| !v.is_empty()).map(|v| view! { <div><dt>{label}</dt><dd>{v}</dd></div> });
     view! {
         <section class="consult-form" aria-label="Finished visit">
@@ -955,6 +970,8 @@ fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>, pri
                 <Badge tone="ok">{format!("Done{}", if note.note_version > 1 { format!(" · amended (version {})", note.note_version) } else { String::new() })}</Badge>
                 <span class="row">
                     <button class="btn small" on:click=move |_| print()>"Print prescription"</button>
+                    <button class="btn small" on:click=move |_| paper(false)>"PDF"</button>
+                    {whatsapp.then(|| view! { <button class="btn small" disabled=move || sent.get() on:click=move |_| paper(true)>{move || if sent.get() { "Sent to WhatsApp" } else { "Send on WhatsApp" }}</button> })}
                     <button class="btn small" on:click=move |_| amending.update(|a| *a = !*a)>"Amend"</button>
                 </span>
             </div>
@@ -981,15 +998,6 @@ fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>, pri
             <Prescription c=c/>
         </section>
     }
-}
-
-/// "1-0-1" as a patient reads it.
-fn dose_words(f: &str) -> String {
-    let n: Vec<&str> = f.split('-').map(str::trim).collect();
-    let [a, b, c] = n[..] else { return f.to_owned() };
-    let parts: Vec<String> =
-        [(a, "morning"), (b, "noon"), (c, "night")].iter().filter(|(n, _)| *n != "0" && !n.is_empty()).map(|(n, w)| format!("{n} {w}")).collect();
-    if parts.is_empty() { "When needed".into() } else { parts.join(", ") }
 }
 
 /// The printed page (mock-up docs/mockups/prescription-print.html); on the screen it is hidden.

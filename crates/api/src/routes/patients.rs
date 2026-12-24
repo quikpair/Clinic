@@ -30,6 +30,8 @@ pub struct FileLink {
     pub path: String,
     pub mime: String,
     pub name: String,
+    /// A paper made for this link; nothing on disk.
+    pub bytes: Option<Vec<u8>>,
     pub expires_at: i64,
 }
 
@@ -311,9 +313,29 @@ async fn link(State(s): State<AppState>, a: Auth, Path((id, did)): Path<(String,
             path,
             mime: d.mime.clone(),
             name: d.title.clone(),
+            bytes: None,
             expires_at: now + LINK_SECONDS * 1000,
         },
     );
+    ok(json!({"url": format!("/api/files/{token}"), "expires_in": LINK_SECONDS}))
+}
+
+/// The same kind of link for a paper made just now (a prescription PDF), which is kept nowhere else.
+pub(crate) fn paper_link(s: &AppState, tenant: &str, name: String, bytes: Vec<u8>) -> ApiResult<Json<Value>> {
+    let token = hex::encode(rand::random::<[u8; 24]>());
+    let now = clinicflow_store::now_ms();
+    let mut links = s.links.lock().map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "links", "Try again"))?;
+    links.retain(|_, l| l.expires_at > now);
+    let link = FileLink {
+        tenant: tenant.to_owned(),
+        disk: LOCAL.into(),
+        path: format!("{tenant}/"),
+        mime: "application/pdf".into(),
+        name,
+        bytes: Some(bytes),
+        expires_at: now + LINK_SECONDS * 1000,
+    };
+    links.insert(token.clone(), link);
     ok(json!({"url": format!("/api/files/{token}"), "expires_in": LINK_SECONDS}))
 }
 
@@ -326,7 +348,11 @@ async fn open_file(State(s): State<AppState>, Path(token): Path<String>) -> Resp
     if !l.path.starts_with(&format!("{}/", l.tenant)) || l.path.contains("..") {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match s.get_file(&l.disk, &l.path).await {
+    let made = match l.bytes {
+        Some(b) => Some(b),
+        None => s.get_file(&l.disk, &l.path).await,
+    };
+    match made {
         Some(bytes) => {
             let safe: String = l.name.chars().filter(|c| c.is_alphanumeric() || " -_.".contains(*c)).collect();
             (

@@ -61,6 +61,9 @@ struct Medicine {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Visit {
+    id: String,
+    #[serde(default)]
+    paper: bool,
     day: String,
     doctor: Option<String>,
     clinic: Option<String>,
@@ -339,6 +342,16 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
             }
         });
     };
+    let paper = move |visit: String| {
+        let id = who.get_untracked();
+        error.set(None);
+        spawn_local(async move {
+            match api::post::<Data<Value>>(&path(&format!("/people/{id}/visits/{visit}/prescription")), json!({})).await {
+                Ok(d) => api::open(d.data["url"].as_str().unwrap_or_default()),
+                Err(e) => failed(e),
+            }
+        });
+    };
     let cancel = move |id: String| {
         spawn_local(async move {
             match api::post::<Value>(&path(&format!("/bookings/{id}/cancel")), json!({})).await {
@@ -366,8 +379,9 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                 "visits" => if d.visits.is_empty() { view! { <Empty title="No visits yet"/> }.into_any() } else {
                     d.visits.into_iter().map(|v| view! {
                         <section class="panel section">
-                            <div><strong>{day_text(&v.day)}" "{v.day.get(..4).unwrap_or("").to_owned()}</strong>
+                            <div class="spread"><div><strong>{day_text(&v.day)}" "{v.day.get(..4).unwrap_or("").to_owned()}</strong>
                                 <div class="sub">{[v.doctor, v.clinic].into_iter().flatten().collect::<Vec<_>>().join(", ")}</div></div>
+                                {v.paper.then(|| { let id = v.id.clone(); view! { <button class="btn small" on:click=move |_| paper(id.clone())>"Prescription"</button> } })}</div>
                             {(!v.medicines.is_empty()).then(|| view! {
                                 <ul class="portal-meds">{v.medicines.iter().map(|m| view! { <li><strong>{m.name.clone()}</strong><div class="sub">{how(m)}</div></li> }).collect_view()}</ul>
                             })}

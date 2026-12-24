@@ -85,7 +85,8 @@ Nothing here is used by a clinic yet.
 | 44 | Packages order their lab tests and scans; the lab cancels an order before the sample; a voided bill cancels its lab and scan work not begun; cash only with an open drawer (a company setting, off at first); common diagnoses with ICD-10 (WHO) codes to pick from | done |
 | 45 | Import data also takes departments, doctors with their fee, their weekly hours, lab tests and scans | done |
 | 46 | One clinic can be the central store: what the others need (one transfer each), what to buy for them (one draft order for each supplier), and how well it supplied them in 30 days. Each clinic can have its own reorder level (port step 7h, `docs/mockups/central-store.html`) | done |
-| 47 | Port of the rest of today's app (below) | after |
+| 47 | The prescription as an A5 PDF, made without any outside library: opened by staff, opened by the patient in the portal, and sent on WhatsApp with one press (template `cf_prescription`: a document header, then name, date and clinic) | done |
+| 48 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -132,7 +133,6 @@ The "Not yet" notes in the table were true when each row was written; several ha
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying online (needs the payment provider).
 - **Reports and import:** reports by email.
-- **Documents:** the prescription as a PDF for WhatsApp.
 - **Screens:** live push instead of asking every few seconds.
 - **Needs a decision:** referral commission.
 
