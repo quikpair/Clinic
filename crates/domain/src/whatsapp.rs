@@ -121,6 +121,76 @@ impl Event {
     }
 }
 
+/// `X-QuikPair-Signature: t=<unix>,v1=<hex>`, where v1 is HMAC-SHA256 of "<t>.<body>"; at most five minutes old.
+pub fn verify_quikpair(secret: &str, body: &[u8], header: &str, now_secs: i64) -> bool {
+    let part = |k: &str| header.split(',').find_map(|p| p.trim().strip_prefix(k));
+    let (Some(t), Some(v1)) = (part("t="), part("v1=")) else { return false };
+    if secret.is_empty() || t.parse::<i64>().map_or(true, |t| (now_secs - t).abs() > 300) {
+        return false;
+    }
+    let (Ok(expected), Ok(mut mac)) = (hex::decode(v1), Hmac::<Sha256>::new_from_slice(secret.as_bytes())) else { return false };
+    mac.update(t.as_bytes());
+    mac.update(b".");
+    mac.update(body);
+    mac.verify_slice(&expected).is_ok()
+}
+
+/// The header Quikpair would send (tests).
+pub fn sign_quikpair(secret: &str, body: &[u8], now_secs: i64) -> String {
+    let signed = [now_secs.to_string().as_bytes(), b".", body].concat();
+    format!("t={now_secs},v1={}", sign(secret, &signed).trim_start_matches("sha256="))
+}
+
+/// News from Quikpair (`{id, event, created_at, data}`) about the number `pn`. It sends a company's news to all its
+/// endpoints, whichever number it is about, so news naming another number is dropped. `secs`: reads a written time.
+pub fn parse_quikpair(v: &Value, pn: &str, secs: impl Fn(&str) -> Option<i64>) -> Option<Event> {
+    let m = &v["data"]["message"];
+    let text = |k: &str| m[k].as_str().map(str::to_owned).or_else(|| m[k].as_i64().map(|n| n.to_string())).filter(|s| !s.is_empty());
+    if v["data"]["test"] == true || text("phone_number_id").is_some_and(|n| n != pn) {
+        return None;
+    }
+    let when = |x: &Value| x.as_str().and_then(&secs);
+    let digits = |k: &str| text(k).map(|s| s.chars().filter(char::is_ascii_digit).collect::<String>()).filter(|s| !s.is_empty());
+    let at = when(&m["sent_at"]).or_else(|| when(&m["created_at"])).or_else(|| when(&v["created_at"])).unwrap_or(0);
+    // The message as Meta writes it, so the rest of ClinicFlow reads one shape.
+    let as_meta = |id: &str, from: Option<&str>| {
+        let kind = m["type"].as_str().unwrap_or("unknown");
+        let mut raw = serde_json::json!({"id": id, "timestamp": at.to_string(), "type": kind});
+        raw[kind] = m[kind].clone();
+        if m["context"].is_object() {
+            raw["context"] = m["context"].clone();
+        }
+        if let Some(f) = from {
+            raw["from"] = f.into();
+        }
+        raw
+    };
+    match v["event"].as_str()? {
+        "message.received" => {
+            let (wamid, from) = (text("wamid")?, digits("from")?);
+            let raw = as_meta(&wamid, Some(&from));
+            Some(Event::Message { phone_number_id: pn.into(), wamid, from, profile_name: text("name"), ts: at * 1000, content: Content::of(&raw), raw })
+        }
+        "message.echo" => {
+            let (wamid, to) = (text("wamid")?, digits("to")?);
+            let raw = as_meta(&wamid, None);
+            Some(Event::Echo { phone_number_id: pn.into(), wamid, to, ts: at * 1000, content: Content::of(&raw), raw })
+        }
+        "message.status" => {
+            let said = text("status").filter(|s| ["sent", "delivered", "read", "failed", "skipped"].contains(&s.as_str()))?;
+            // Skipped: Quikpair did not send it (the patient opted out, a budget), so for us it failed.
+            let skipped = said == "skipped";
+            let error = m["error"]["message"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| skipped.then(|| text("skip_reason").unwrap_or_else(|| "Quikpair did not send it".into())));
+            let status = if skipped { "failed".into() } else { said };
+            Some(Event::Status { phone_number_id: pn.into(), wamid: text("id")?, status, ts: at * 1000, error })
+        }
+        _ => None,
+    }
+}
+
 fn digest(number: &str, v: &Value) -> String {
     let mut h = Sha256::new();
     h.update(number.as_bytes());

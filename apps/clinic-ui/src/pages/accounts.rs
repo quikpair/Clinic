@@ -106,9 +106,9 @@ pub(crate) fn Accounts() -> impl IntoView {
                     let ways = a.ways.iter().filter_map(|w| WAYS.iter().find(|x| x.0 == w)).map(|x| x.1).collect::<Vec<_>>().join(", ");
                     view! {
                         <div class="li" class:picked=move || shown.get() == id>
-                            <button class="who grow" on:click=move |_| shown.set(id2.clone())>
-                                <b>{a.name.clone()}</b>
-                                <span class="sub">{if a.is_active == 0 { "Not in use".into() } else { ways }}</span>
+                            <button class="plink grow" on:click=move |_| shown.set(id2.clone())>
+                                <strong>{a.name.clone()}</strong>
+                                <div class="sub">{if a.is_active == 0 { "Not in use".into() } else { ways }}</div>
                             </button>
                             <b class="mono" class:neg=a.balance < 0>{rs(a.balance)}</b>
                             {admin.then(|| view! { <button class="btn small" on:click=move |_| open.set(Open::Edit(Some(edit.clone())))>"Edit"</button> })}

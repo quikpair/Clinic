@@ -65,11 +65,34 @@ pub struct Complete {
     pub coexistence: bool,
 }
 
+/// What someone typed or tapped in the test chat.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Typed {
+    pub number_id: String,
+    /// The pretend patient's phone, digits with the country code.
+    pub from: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub text: String,
+    /// A tapped button or list line instead of typed words.
+    #[serde(default)]
+    pub reply_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Choice {
+    pub id: String,
+    pub title: String,
+}
+
 #[derive(Clone)]
 pub struct WhatsApp {
     pub cfg: Config,
     pub graph: Arc<dyn Graph>,
     pub tenants: Tenants,
+    /// Numbers connected through Quikpair (port step 15).
+    pub(crate) quikpair: Arc<crate::quikpair::Quikpair>,
     /// Reaches the browsers' push services (port step 9e).
     push: Arc<dyn Post>,
     /// For patients WhatsApp does not reach; None when the server has no account for it (port step 8e).
@@ -94,7 +117,19 @@ const STAFF_WORDS: [&str; 5] = ["staff", "agent", "help", "human", "call me"];
 
 impl WhatsApp {
     pub fn new(cfg: Config, graph: Arc<dyn Graph>, tenants: Tenants) -> WhatsApp {
-        WhatsApp { cfg, graph, tenants, push: Arc::new(push::Http::default()), sms: None, mail: None, public_url: None, payments: None, swept: Arc::default() }
+        let quikpair = Arc::new(crate::quikpair::Quikpair::new(cfg.quikpair_url.as_deref()));
+        WhatsApp {
+            cfg,
+            graph,
+            tenants,
+            quikpair,
+            push: Arc::new(push::Http::default()),
+            sms: None,
+            mail: None,
+            public_url: None,
+            payments: None,
+            swept: Arc::default(),
+        }
     }
 
     pub fn with_push(self, push: Arc<dyn Post>) -> WhatsApp {
@@ -179,6 +214,9 @@ impl WhatsApp {
             self.graph.register_number(&token, &pn, &pin).await?;
         }
         let details = self.graph.phone_number(&token, &pn).await?;
+        if let Some(old) = wa::number_by_pn(&db, &pn).await? {
+            self.leave_quikpair(&db, &old).await?;
+        }
         let clinics: Vec<String> = sqlx_clinics(&db).await?;
         let mut tx = db.begin().await?;
         let number_id = wa::save_connection(
@@ -187,6 +225,7 @@ impl WhatsApp {
                 waba_id: &c.waba_id,
                 business_id: c.business_id.as_deref(),
                 token_sealed: self.tenants.sealer().seal(&token)?,
+                provider: "meta",
                 via: "embedded",
                 phone_number_id: &pn,
                 display_phone_number: &details.display_phone_number,
@@ -221,12 +260,54 @@ impl WhatsApp {
     pub async fn disconnect(&self, tenant: &Tenant, number_id: &str) -> Result<()> {
         let db = self.tenants.db(tenant).await?;
         let n = wa::number_by_id(&db, number_id).await?;
+        self.leave_quikpair(&db, &n).await?;
         wa::disconnect(&db, number_id).await?;
         self.tenants.wa_unregister(&n.phone_number_id).await?;
         Ok(())
     }
 
     // ------------------------------------------------------------------ webhooks
+
+    /// The test chat: take a message as if this patient sent it and answer at once. Returns the conversation.
+    pub async fn simulate(&self, db: &Db, t: &Typed) -> Result<String> {
+        if self.cfg.driver != crate::Driver::Fake {
+            return Err(WaError::Forbidden("The test chat works only on a server in test mode".into()));
+        }
+        let n = wa::number_by_id(db, &t.number_id).await?;
+        let text = t.text.trim();
+        if n.is_active == 0 || !(8..=15).contains(&t.from.len()) || !t.from.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(WaError::Invalid("Give the patient's phone with the country code, digits only".into()));
+        }
+        if text.is_empty() || text.chars().count() > 1000 {
+            return Err(WaError::Invalid("Type a message".into()));
+        }
+        let wamid = format!("wamid.test.{}", clinicflow_domain::new_id());
+        let mut raw = json!({"id": wamid, "from": t.from, "timestamp": (now_ms() / 1000).to_string()});
+        match &t.reply_id {
+            Some(id) => {
+                raw["type"] = json!("interactive");
+                raw["interactive"] = json!({"type": "button_reply", "button_reply": {"id": id, "title": text}});
+            }
+            None => {
+                raw["type"] = json!("text");
+                raw["text"] = json!({"body": text});
+            }
+        }
+        let name = t.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        self.on_message(db, &n, &wamid, &t.from, name, now_ms(), &Content::of(&raw), &raw).await?;
+        self.run_outbox(db).await?;
+        Ok(wa::conversation(db, &n.id, &t.from, "bot").await?.id)
+    }
+
+    /// What the patient can tap in the last message of a chat.
+    pub async fn choices(&self, db: &Db, conv: &str) -> Result<Vec<Choice>> {
+        let Some((_, payload)) = wa::last_sent(db, conv, 1).await?.into_iter().next() else { return Ok(vec![]) };
+        let v: Value = serde_json::from_str(&payload).unwrap_or_default();
+        let act = &v["interactive"]["action"];
+        let buttons = act["buttons"].as_array().into_iter().flatten().map(|b| &b["reply"]);
+        let lines = act["sections"].as_array().into_iter().flatten().flat_map(|s| s["rows"].as_array().into_iter().flatten());
+        Ok(buttons.chain(lines).filter_map(|c| Some(Choice { id: c["id"].as_str()?.into(), title: c["title"].as_str()?.into() })).collect())
+    }
 
     /// `GET /webhooks/whatsapp`
     pub fn verify_subscription(&self, mode: Option<&str>, token: Option<&str>, challenge: Option<&str>) -> Option<String> {
@@ -456,11 +537,12 @@ impl WhatsApp {
             tx.commit().await?;
             return Ok(());
         }
+        let hello = format!("Hello! Welcome to {name}. How can we help you today?");
         let body = json!({
             "type": "interactive",
             "interactive": {
                 "type": "button",
-                "body": {"text": format!("Hello! Welcome to {name}. How can we help you today?")},
+                "body": {"text": hello},
                 "action": {"buttons": [
                     {"type": "reply", "reply": {"id": "menu:book", "title": "Book appointment"}},
                     {"type": "reply", "reply": {"id": "menu:main", "title": "Main menu"}},
@@ -468,7 +550,7 @@ impl WhatsApp {
                 ]}
             }
         });
-        self.queue(db, number, conv_id, to, "interactive", Some("Welcome menu"), &body, "bot", None).await
+        self.queue(db, number, conv_id, to, "interactive", Some(&hello), &body, "bot", None).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -701,7 +783,7 @@ impl WhatsApp {
             return Err(WaError::Conflict("number disconnected".into()));
         }
         let token = self.token(db, &number).await?;
-        let wamid = self.graph.send(&token, &number.phone_number_id, to, &p["body"]).await?;
+        let wamid = self.at(&token).send(&token, &number.phone_number_id, to, &p["body"]).await?;
         wa::mark_sent(db, mid, Some(&wamid), "sent", None).await?;
         Ok(())
     }
@@ -857,7 +939,7 @@ impl WhatsApp {
         if paper {
             let visit = p["key"].as_str().unwrap_or_default().split(':').next().unwrap_or_default();
             let f = prescription::pdf(db, visit).await?;
-            let media = self.graph.upload(&token, &number.phone_number_id, &f.name, "application/pdf", f.bytes).await?;
+            let media = self.at(&token).upload(&token, &number.phone_number_id, &f.name, "application/pdf", f.bytes).await?;
             let file = json!([{"type": "document", "document": {"id": media, "filename": f.name}}]);
             components.insert(0, json!({"type": "header", "parameters": file}));
         }
@@ -872,7 +954,7 @@ impl WhatsApp {
         }
         let body = json!({"type": "template", "template": {"name": name, "language": {"code": "en"}, "components": components}});
         let conv = wa::conversation(db, &number.id, to, "closed").await?;
-        let wamid = self.graph.send(&token, &number.phone_number_id, to, &body).await?;
+        let wamid = self.at(&token).send(&token, &number.phone_number_id, to, &body).await?;
         let mut tx = db.begin().await?;
         let preview = format!("Template: {name}");
         wa::insert_message(
@@ -930,7 +1012,7 @@ impl WhatsApp {
             {"type": "body", "parameters": param}, {"type": "button", "sub_type": "url", "index": "0", "parameters": param},
         ]}});
         let token = self.token(db, &number).await?;
-        self.graph.send(&token, &number.phone_number_id, phone.trim_start_matches('+'), &body).await?;
+        self.at(&token).send(&token, &number.phone_number_id, phone.trim_start_matches('+'), &body).await?;
         Ok(())
     }
 
@@ -948,7 +1030,7 @@ impl WhatsApp {
             return Ok(());
         }
         let token = self.token(db, &number).await?;
-        match self.graph.request_sync(&token, &number.phone_number_id, kind).await {
+        match self.at(&token).request_sync(&token, &number.phone_number_id, kind).await {
             Ok(()) => {}
             Err(e) if e.permanent => {
                 wa::set_text(db, &number.id, NumberField::SyncError, Some(&e.message)).await?;
@@ -958,6 +1040,13 @@ impl WhatsApp {
         }
         wa::stamp_number(db, &number.id, column).await?;
         Ok(())
+    }
+
+    /// Do this at the next turn, whenever it was last done.
+    pub(crate) fn look_again(&self, what: &str) {
+        if let Ok(mut m) = self.swept.lock() {
+            m.remove(what);
+        }
     }
 
     fn due(&self, what: &str, every_ms: i64) -> bool {
@@ -1023,6 +1112,6 @@ async fn reached(db: &Db, p: &Value, way: &str, sent: std::result::Result<(), cr
     }
 }
 
-async fn sqlx_clinics(db: &Db) -> Result<Vec<String>> {
+pub(crate) async fn sqlx_clinics(db: &Db) -> Result<Vec<String>> {
     Ok(clinicflow_store::repo::encounters::clinic_ids(db).await?)
 }

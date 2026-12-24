@@ -52,6 +52,7 @@ pub fn routes() -> Router<AppState> {
         .route("/patients/{id}/not-duplicate", post(not_duplicate))
         .route("/patients/{id}/contacts", post(add_contact))
         .route("/patients/{id}/contacts/{cid}/remove", post(remove_contact))
+        .route("/patients/{id}/family-name", post(family_name))
         .route("/patients/{id}/family", post(add_family))
         .route("/patients/{id}/family/{rid}/remove", post(remove_family))
         .route("/patients/{id}/documents", get(documents).post(upload).layer(DefaultBodyLimit::max(MAX_FILE + 1024)))
@@ -219,6 +220,18 @@ struct Archive {
 async fn archive(a: Auth, Path(id): Path<String>, Json(b): Json<Archive>) -> ApiResult<Json<Value>> {
     a.require(Permission::PatientsEdit)?;
     rec::set_archived(&a.db, &id, b.archived, Some(&a.user.id)).await?;
+    ok(json!({"ok": true}))
+}
+
+#[derive(Deserialize)]
+struct Named {
+    #[serde(default)]
+    name: String,
+}
+
+async fn family_name(a: Auth, Path(id): Path<String>, Json(b): Json<Named>) -> ApiResult<Json<Value>> {
+    a.require(Permission::PatientsEdit)?;
+    rec::name_phone(&a.db, &id, &b.name, Some(&a.user.id)).await?;
     ok(json!({"ok": true}))
 }
 

@@ -97,7 +97,8 @@ Nothing here is used by a clinic yet.
 | 56 | Doctor tools and scan images | Done 2026-12-24. A doctor saves and reuses favourite prescriptions; order sets and extra note forms (three of each to start) are edited in Settings › Doctor's templates; a filled form is kept in the note with its questions. Patients' consents (visit messages, offers, sharing the record), and no messages to one who said no. A doctor or nurse from another clinic opens a record with a written reason, for 60 minutes, and the administrators are told. Images on a scan: JPG, PNG, WebP, PDF, DICOM, 20 MB each (200 MB in today's app). Mock-up doctor-tools.html. |
 | 57 | Booking steps with payment in advance | Done 2026-12-24. Settings › Booking steps: which steps patients go through and in what order, own questions, consent, first free times or a request instead of a time, for the company or one clinic; draft and publish. The same steps on the booking page, in the WhatsApp chat, and as a form inside WhatsApp (Meta Flows, encrypted endpoint `/webhooks/whatsapp/flows`; needs `PUBLIC_URL`). A payment step keeps the time for 15 to 120 minutes; unpaid times are given back, money that comes too late is flagged for refund, staff may confirm without payment. Answers show at the desk and to the doctor. Tried with stand-ins for Razorpay and Meta only. Mock-up booking-steps.html. |
 | 58 | Cash and bank accounts, pay first (mock-ups `accounts.html`, `pay-first.html`) | Done 2026-12-24. Drawer › Accounts: which account each way of paying goes to, balances, a statement for any dates, moving money between accounts or in and out. Settings › Pay first: before the doctor, a lab sample or report, a scan or its report, for the company or one clinic; the visit joins the line when its bill is paid, by any route; an administrator or accountant can let one go ahead with a reason. Bills › Take payment takes the rest of a bill at the desk |
-| 59 | Port of the rest of today's app (below) | after |
+| 59 | WhatsApp through Quikpair, test chat, family names (mock-up `whatsapp-more.html`) | Done 2026-12-24. WhatsApp › Number: a number already connected in Quikpair works here with its API key (messages, templates, the booking form; files cannot go this way yet, so SMS or email is used); tried against a stand-in for Quikpair, not the real service. Test chat: write as a patient and see the bot's answers, only while the server uses the stand-in for Meta. Patient › Family: a name for everyone on one phone (today's contact groups) |
+| 60 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -141,7 +142,7 @@ Order of the port, each with its screens from the agreed mock-ups:
 The "Not yet" notes in the table were true when each row was written; several have been done since. This list counts.
 
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
-- **WhatsApp:** a simulator, contact groups, the Quikpair provider.
+- **WhatsApp:** sending files (PDF prescriptions) through Quikpair.
 - **Other:** AI connectors (MCP), choosing one's own notifications, FHIR bulk export and the types not served yet.
 - **Left out for good (decided 2026-12-24):** commission to outside referring doctors; medical ethics rules in India forbid doctors taking it.
 

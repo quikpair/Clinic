@@ -41,6 +41,13 @@ pub fn public_pem(k: &RsaPrivateKey) -> Result<String, StoreError> {
     RsaPublicKey::from(k).to_public_key_pem(LineEnding::LF).map_err(|_| bad("not readable"))
 }
 
+/// A secret for one address, made from the key so that nothing more is kept.
+pub fn secret_for(k: &RsaPrivateKey, url: &str) -> Result<String, StoreError> {
+    let der = k.to_pkcs8_der().map_err(|_| bad("not readable"))?;
+    let mac = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, der.as_bytes()), format!("quikpair-flow:{url}").as_bytes());
+    Ok(format!("whsec_{}", mac.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
 /// The key and IV of one request, to answer it with.
 pub struct Session {
     key: Vec<u8>,

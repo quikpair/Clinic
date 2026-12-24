@@ -9,7 +9,7 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_notify::whatsapp::Complete;
+use clinicflow_notify::whatsapp::{Complete, Typed, WaError};
 use clinicflow_store::repo::whatsapp as wa;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,6 +18,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/whatsapp/session", get(session))
         .route("/whatsapp/onboarding/complete", post(complete))
+        .route("/whatsapp/quikpair", post(quikpair))
+        .route("/whatsapp/simulator", post(simulate))
         .route("/whatsapp/numbers", get(numbers))
         .route("/whatsapp/numbers/{id}", delete(disconnect))
         .route("/whatsapp/templates", get(templates).post(submit_templates))
@@ -29,7 +31,11 @@ pub fn routes() -> Router<AppState> {
 }
 
 pub fn webhook_routes() -> Router<AppState> {
-    Router::new().route("/webhooks/whatsapp", get(verify).post(receive)).route("/webhooks/whatsapp/flows", post(flow))
+    Router::new()
+        .route("/webhooks/whatsapp", get(verify).post(receive))
+        .route("/webhooks/whatsapp/flows", post(flow))
+        .route("/webhooks/quikpair/{number}", post(quikpair_news))
+        .route("/webhooks/quikpair/{number}/flows", post(quikpair_form))
 }
 
 async fn session(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
@@ -42,6 +48,26 @@ async fn complete(State(s): State<AppState>, a: Auth, Json(c): Json<Complete>) -
     a.require(Permission::WhatsAppManage)?;
     let n = s.whatsapp.complete(&a.tenant, &c).await?;
     Ok(Json(json!({"data": n})))
+}
+
+#[derive(Deserialize)]
+struct Key {
+    key: String,
+}
+
+/// Connect the number behind a Quikpair API key.
+async fn quikpair(State(s): State<AppState>, a: Auth, Json(k): Json<Key>) -> ApiResult<Json<Value>> {
+    a.module("whatsapp")?;
+    a.require(Permission::WhatsAppManage)?;
+    Ok(Json(json!({"data": s.whatsapp.connect_quikpair(&a.tenant, &k.key).await?})))
+}
+
+/// The test chat: a message as if a patient sent it, answered at once. Only where nothing reaches Meta.
+async fn simulate(State(s): State<AppState>, a: Auth, Json(t): Json<Typed>) -> ApiResult<Json<Value>> {
+    a.module("whatsapp")?;
+    a.require(Permission::WhatsAppManage)?;
+    let conv = s.whatsapp.simulate(&a.db, &t).await?;
+    Ok(Json(json!({"data": {"messages": wa::messages(&a.db, &conv, 60).await?, "choices": s.whatsapp.choices(&a.db, &conv).await?}})))
 }
 
 async fn numbers(a: Auth) -> ApiResult<Json<Value>> {
@@ -153,4 +179,26 @@ async fn receive(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> 
     let sig = headers.get("x-hub-signature-256").and_then(|v| v.to_str().ok());
     let stored = s.whatsapp.receive(&body, sig).await?;
     Ok(Json(json!({"stored": stored})))
+}
+
+fn quikpair_sign(headers: &HeaderMap) -> &str {
+    headers.get("x-quikpair-signature").and_then(|v| v.to_str().ok()).unwrap_or_default()
+}
+
+/// News from Quikpair about one number: the same as Meta's webhook, with its own signature.
+async fn quikpair_news(State(s): State<AppState>, Path(number): Path<String>, headers: HeaderMap, body: Bytes) -> Result<axum::response::Response, ApiError> {
+    match s.whatsapp.receive_quikpair(&number, &body, quikpair_sign(&headers)).await {
+        Ok(stored) => Ok(Json(json!({"stored": stored})).into_response()),
+        Err(WaError::BadSignature) => Ok((StatusCode::UNAUTHORIZED, Json(json!({"ok": false}))).into_response()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The booking form of a number in Quikpair asks for its next screen.
+async fn quikpair_form(State(s): State<AppState>, Path(number): Path<String>, headers: HeaderMap, body: Bytes) -> Result<impl IntoResponse, ApiError> {
+    Ok(match s.whatsapp.quikpair_form(&number, &body, quikpair_sign(&headers)).await? {
+        None => (StatusCode::UNAUTHORIZED, Json(json!({"ok": false}))),
+        Some(Value::Null) => (StatusCode::GONE, Json(json!({"ok": false, "error": "form_closed"}))),
+        Some(v) => (StatusCode::OK, Json(v)),
+    })
 }

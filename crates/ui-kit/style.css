@@ -752,3 +752,8 @@ tr.muted td{color:var(--muted)}
 .li.picked{box-shadow:inset 4px 0 0 var(--accent)}
 .qrow .let-in{justify-self:start;padding-inline:0}
 @container app (max-width:699px){.qrow .let-in{grid-area:badge;justify-self:end}}
+
+.test-chat .composer{border-radius:0 0 var(--r) var(--r)}
+.li .sub.mono{white-space:normal;overflow-wrap:anywhere}
+.test-chat .msgs{max-height:420px;overflow-y:auto}
+.test-chat .taps{flex-wrap:wrap;gap:6px;justify-content:flex-end}

@@ -143,6 +143,7 @@ fn Settings() -> impl IntoView {
                                 <div class="row">
                                     <strong>{n.display_phone_number.clone()}</strong>
                                     {n.verified_name.clone().map(|v| view! { <span class="muted">{v}</span> })}
+                                    {(n.provider == "quikpair").then(|| view! { <Badge tone="info">"Through Quikpair"</Badge> })}
                                     {if coexist { view! { <Badge tone="wa">"Also on the phone app"</Badge> }.into_any() } else { view! { <Badge tone="info">"ClinicFlow only"</Badge> }.into_any() }}
                                     {n.quality_rating.clone().map(|q| view! { <Badge tone=if q == "GREEN" { "ok" } else { "warn" }>{format!("Quality {}", q.to_lowercase())}</Badge> })}
                                 </div>
@@ -184,7 +185,109 @@ fn Settings() -> impl IntoView {
                 <p class="muted">"For a number that is not on any WhatsApp app. It will be used only through ClinicFlow."</p>
             </div>
         </div>
+        <QuikpairKey done=Callback::new(move |shown: String| { error.set(None); ok.set(Some(format!("Connected {shown}"))); load(); })/>
+        {move || session.get().filter(|s| s.driver != "meta").and_then(|_| numbers.get().into_iter().find(|n| n.is_active == 1)).map(|n| view! { <TestChat number=n.id/> })}
         {move || numbers.get().iter().any(|n| n.is_active == 1).then(|| view! { <Templates/> })}
+        </div>
+    }
+}
+
+/// A number that is already connected in Quikpair: the clinic pastes an API key from there.
+#[component]
+fn QuikpairKey(done: Callback<String>) -> impl IntoView {
+    let form = RwSignal::new(json!({"key": ""}));
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let go = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        super::settings::save("/whatsapp/quikpair".into(), form.get_untracked(), busy, error, move |v| {
+            form.set(json!({"key": ""}));
+            done.run(v["display_phone_number"].as_str().unwrap_or_default().to_owned());
+        });
+    };
+    view! {
+        <form class="panel" on:submit=go>
+            <div class="section">
+                <h2>"Connect through Quikpair"</h2>
+                <p class="muted">"For a number that is already connected in Quikpair. Make an API key there and paste it here."</p>
+                {super::settings::text_with("Quikpair API key", form, "key", "password", "", Signal::derive(move || busy.get()))}
+                <ErrorNote error=error/>
+                <div class="row-end"><button class="btn" disabled=move || busy.get() || form.with(|f| f["key"].as_str().is_none_or(|k| k.trim().is_empty()))>"Connect with Quikpair"</button></div>
+            </div>
+        </form>
+    }
+}
+
+// ---------------------------------------------------------------- test chat
+
+#[derive(Clone, Deserialize)]
+struct Choice {
+    id: String,
+    title: String,
+}
+
+#[derive(Clone, Deserialize)]
+struct Tested {
+    messages: Vec<Message>,
+    choices: Vec<Choice>,
+}
+
+/// Write as a patient and see what the bot answers. Only on a server in test mode.
+#[component]
+fn TestChat(number: String) -> impl IntoView {
+    let number = StoredValue::new(number);
+    let form = RwSignal::new(json!({"from": "919800000001", "name": ""}));
+    let text = RwSignal::new(String::new());
+    let chat = RwSignal::new(None::<Tested>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let say = move |words: String, tapped: Option<String>| {
+        if busy.get_untracked() || words.trim().is_empty() {
+            return;
+        }
+        let mut body = form.get_untracked();
+        body["number_id"] = json!(number.get_value());
+        body["text"] = json!(words);
+        body["reply_id"] = json!(tapped);
+        super::settings::save("/whatsapp/simulator".into(), body, busy, error, move |v| {
+            text.set(String::new());
+            chat.set(serde_json::from_value(v).ok());
+        });
+    };
+    view! {
+        <div class="panel test-chat">
+            <div class="section">
+                <h2>"Test chat"</h2>
+                <p class="muted">"Write as a patient and see what the bot answers. Nothing is sent to a real phone."</p>
+                <div class="fields">
+                    {super::settings::text_with("Patient's phone", form, "from", "tel", "With the country code, digits only", Signal::derive(|| false))}
+                    {super::settings::text("Name on WhatsApp", form, "name")}
+                </div>
+            </div>
+            {move || chat.get().map(|c| view! {
+                <div class="msgs">
+                    {c.messages.iter().rev().take(12).rev().map(|m| view! {
+                        <div class="bubble" class:out=m.direction == "out">
+                            <div>{m.body.clone().unwrap_or_else(|| format!("[{}]", m.kind))}</div>
+                            <div class="meta">{format!("{} {}", if m.direction == "out" { "Clinic" } else { "Patient" }, clock(m.created_at))}</div>
+                        </div>
+                    }).collect_view()}
+                    {(!c.choices.is_empty()).then(|| view! {
+                        <div class="row taps">
+                            {c.choices.iter().map(|x| {
+                                let x = x.clone();
+                                let title = x.title.clone();
+                                view! { <button type="button" class="btn small" disabled=move || busy.get() on:click=move |_| say(x.title.clone(), Some(x.id.clone()))>{title}</button> }
+                            }).collect_view()}
+                        </div>
+                    })}
+                </div>
+            })}
+            <ErrorNote error=error/>
+            <form class="composer" on:submit=move |ev| { ev.prevent_default(); say(text.get_untracked(), None); }>
+                <input class="input grow" placeholder="Write as the patient" aria-label="Message as the patient" prop:value=move || text.get() on:input=move |ev| text.set(event_target_value(&ev))/>
+                <button class="btn wa" type="submit" disabled=move || busy.get()><Icon name="send"/>"Send"</button>
+            </form>
         </div>
     }
 }

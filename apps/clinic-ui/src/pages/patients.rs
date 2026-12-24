@@ -27,6 +27,8 @@ pub struct Card {
     pub last_visit_at: Option<i64>,
     #[serde(default)]
     pub relation: Option<String>,
+    #[serde(default)]
+    pub phone_label: Option<String>,
 }
 
 impl Card {
@@ -157,7 +159,10 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
         if t.trim().is_empty() {
             "Recently registered".to_owned()
         } else if by.get() == By::Phone {
-            format!("Patients on this number ({n})")
+            match found.get().and_then(|f| f.iter().find_map(|c| c.phone_label.clone())) {
+                Some(name) => format!("{name} ({n})"),
+                None => format!("Patients on this number ({n})"),
+            }
         } else {
             format!("Found ({n})")
         }
@@ -442,6 +447,8 @@ struct Rec {
     clinics: Vec<ClinicVisit>,
     family: Vec<Member>,
     same_phone: Vec<Card>,
+    #[serde(default)]
+    phone_label: Option<String>,
     duplicates: Vec<Match>,
     money: Money,
     merged_from: Option<String>,
@@ -1044,6 +1051,11 @@ fn Consents(id: String, can_edit: bool) -> impl IntoView {
 fn Family(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, error: RwSignal<Option<String>>, open: RwSignal<Option<String>>) -> impl IntoView {
     let pid = r.patient.id.clone();
     let same = r.same_phone.clone();
+    let shared = !same.is_empty() || r.family.iter().any(|m| m.shares_phone);
+    let label = r.phone_label.clone();
+    let naming = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let who = StoredValue::new(pid.clone());
     view! {
         <div class="panel">
             <div class="section spread">
@@ -1083,6 +1095,25 @@ fn Family(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, error
             {(!same.is_empty()).then(|| view! {
                 <p class="section note">{format!("Also registered on {}: {}.", r.patient.phone_e164.clone().unwrap_or_default(), same.iter().map(|c| c.name.clone()).collect::<Vec<_>>().join(", "))}</p>
             })}
+            {(shared || label.is_some()).then(|| {
+                let (label, now) = (label.clone(), label.clone().unwrap_or_default());
+                view! {
+                    <div class="section spread">
+                        <span>{label.map_or_else(|| "This phone is shared. Give the family a name to find them by.".to_owned(), |l| format!("Everyone on this phone: {l}"))}</span>
+                        {o.can_edit.then(|| view! { <button class="btn small" on:click=move |_| naming.set(Some(now.clone()))>{if now.is_empty() { "Name the family" } else { "Rename" }}</button> })}
+                    </div>
+                }
+            })}
+            <Show when=move || naming.with(Option::is_some)>
+                <form class="section row" on:submit=move |ev| {
+                    ev.prevent_default();
+                    save(format!("/patients/{}/family-name", who.get_value()), json!({"name": naming.get_untracked()}), busy, error, move |_| { naming.set(None); reload.run(()); });
+                }>
+                    <input class="input grow" maxlength="120" aria-label="Family name" placeholder="Khan family" prop:value=move || naming.get().unwrap_or_default() on:input=move |ev| naming.set(Some(event_target_value(&ev)))/>
+                    <button class="btn primary" disabled=move || busy.get()>"Save"</button>
+                    <button type="button" class="btn" on:click=move |_| naming.set(None)>"Cancel"</button>
+                </form>
+            </Show>
         </div>
     }
 }

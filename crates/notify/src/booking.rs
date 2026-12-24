@@ -339,7 +339,7 @@ impl WhatsApp {
     // ------------------------------------------------------------------ the form inside WhatsApp
 
     /// Where Meta sends the form's data. None: this server cannot be reached from outside.
-    fn flow_endpoint(&self) -> Option<String> {
+    pub(crate) fn flow_endpoint(&self) -> Option<String> {
         let base = self.public_url().or_else(|| (self.cfg.driver == crate::Driver::Fake).then_some("https://clinic.example"))?;
         Some(format!("{base}/webhooks/whatsapp/flows"))
     }
@@ -378,19 +378,24 @@ impl WhatsApp {
         let key = crypto::key(&self.tenants).await?;
         let sent: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         let Some((ask, session)) = crypto::open(&key, &sent) else { return Ok((421, String::new())) };
-        let answer = if ask["action"] == "ping" {
-            json!({"data": {"status": "active"}})
-        } else if !ask["data"]["error"].is_null() {
-            tracing::warn!(error = %ask["data"]["error"], "a phone could not show the booking form");
-            json!({"data": {"acknowledged": true}})
-        } else {
-            let Some((t, db, g)) = self.token_owner(ask["flow_token"].as_str().unwrap_or_default()).await? else { return Ok((427, String::new())) };
-            if g.status != "done" && !g.live() {
-                return Ok((427, String::new()));
-            }
-            self.form_step(&t, &db, &g, &ask).await?
-        };
+        let Some(answer) = self.form_answer(&ask, None).await? else { return Ok((427, String::new())) };
         session.seal(&answer).map(|s| (200, s)).ok_or_else(|| WaError::Invalid("The form's answer could not be sealed".into()))
+    }
+
+    /// What a form's question is answered with; None when the form is closed. `only`: the company it must belong to.
+    pub(crate) async fn form_answer(&self, ask: &Value, only: Option<&str>) -> Result<Option<Value>> {
+        if ask["action"] == "ping" {
+            return Ok(Some(json!({"data": {"status": "active"}})));
+        }
+        if !ask["data"]["error"].is_null() {
+            tracing::warn!(error = %ask["data"]["error"], "a phone could not show the booking form");
+            return Ok(Some(json!({"data": {"acknowledged": true}})));
+        }
+        let Some((t, db, g)) = self.token_owner(ask["flow_token"].as_str().unwrap_or_default()).await? else { return Ok(None) };
+        if (g.status != "done" && !g.live()) || only.is_some_and(|o| o != t.id) {
+            return Ok(None);
+        }
+        self.form_step(&t, &db, &g, ask).await.map(Some)
     }
 
     async fn form_step(&self, t: &Tenant, db: &Db, g: &Going, ask: &Value) -> Result<Value> {
@@ -476,14 +481,14 @@ impl WhatsApp {
         if number.is_active == 0 || steps::clinics_of(db, version).await?.is_empty() {
             return Ok(steps::set_flow(db, nid, version, "old", None, None).await?);
         }
-        let Some(endpoint) = self.flow_endpoint() else { return Ok(()) };
         let token = self.token(db, &number).await?;
+        let Some((endpoint, secret)) = self.form_address(&token, &number).await? else { return Ok(()) };
         let live = steps::version(db, version).await?;
         let made = async {
-            self.graph.upload_flow_key(&token, &number.phone_number_id, &crypto::public_pem(&crypto::key(&self.tenants).await?)?).await?;
+            self.at(&token).upload_flow_key(&token, &number.phone_number_id, &crypto::public_pem(&crypto::key(&self.tenants).await?)?).await?;
             // Meta wants every name to be new.
             let name = format!("Booking {} {}", &number.phone_number_id[number.phone_number_id.len().saturating_sub(4)..], &version[version.len() - 8..]);
-            Ok::<_, WaError>(self.graph.create_flow(&token, &number.waba_id, &name, &rules::flow_json(&live.steps.blocks), &endpoint).await?)
+            Ok::<_, WaError>(self.at(&token).create_flow(&token, &number.waba_id, &name, &rules::flow_json(&live.steps.blocks), &endpoint, &secret).await?)
         };
         match made.await {
             Ok((id, wrong)) if wrong.is_empty() && !id.is_empty() => steps::set_flow(db, nid, version, "published", Some(&id), None).await?,
@@ -499,7 +504,7 @@ impl WhatsApp {
                 continue;
             }
             if let Some(id) = &old.meta_flow_id
-                && let Err(e) = self.graph.deprecate_flow(&token, id).await
+                && let Err(e) = self.at(&token).deprecate_flow(&token, id).await
             {
                 tracing::warn!(error = %e.message, "old booking form not closed");
             }

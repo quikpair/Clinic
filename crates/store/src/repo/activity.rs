@@ -53,7 +53,16 @@ pub const KINDS: [(&str, &str, &[&str]); 7] = [
     (
         "patients",
         "Patients",
-        &["patients", "patient_contacts", "patient_relationships", "patient_documents", "patient_merges", "patient_consents", "record_access_grants"],
+        &[
+            "patients",
+            "patient_contacts",
+            "contact_groups",
+            "patient_relationships",
+            "patient_documents",
+            "patient_merges",
+            "patient_consents",
+            "record_access_grants",
+        ],
     ),
     (
         "visits",
@@ -130,6 +139,7 @@ fn thing(table: &str) -> String {
         "payment_accounts" => "bank or cash account",
         "account_moves" => "money moved",
         "pay_first_waivers" => "go-ahead without payment",
+        "contact_groups" => "family name",
         "encounters" => "visit",
         "queue_tokens" => "token",
         "appointments" => "booking",

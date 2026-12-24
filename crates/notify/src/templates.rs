@@ -253,7 +253,7 @@ impl WhatsApp {
         let db = self.tenants.db(tenant).await?;
         let (n, token) = self.connected(&db).await?;
         let found: Vec<Template> = self
-            .graph
+            .at(&token)
             .templates(&token, &n.waba_id)
             .await?
             .into_iter()
@@ -318,15 +318,15 @@ impl WhatsApp {
 
     async fn submit(&self, n: &Number, token: &str, w: &Wanted, portal: Option<&str>, old: Option<&Template>) -> std::result::Result<(), GraphError> {
         let file = match w.kind {
-            Kind::Document => Some(self.graph.sample_file(token, "prescription.pdf", "application/pdf", sample_pdf()).await?),
+            Kind::Document => Some(self.at(token).sample_file(token, "prescription.pdf", "application/pdf", sample_pdf()).await?),
             _ => None,
         };
         let components = w.components(portal, file.as_deref());
         match old {
-            Some(t) => self.graph.edit_template(token, &t.meta_id, &json!({"components": components})).await,
+            Some(t) => self.at(token).edit_template(token, &t.meta_id, &json!({"components": components})).await,
             None => {
                 let body = json!({"name": w.name, "language": "en", "category": w.category(), "components": components});
-                self.graph.create_template(token, &n.waba_id, &body).await
+                self.at(token).create_template(token, &n.waba_id, &body).await
             }
         }
     }

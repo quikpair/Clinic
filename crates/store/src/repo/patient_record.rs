@@ -3,6 +3,7 @@
 //! Tables follow today's ClinicFlow: patient_contacts, patient_relationships, documents, patient_documents,
 //! patient_merges; plus patient_access_log for the "Who opened" tab.
 
+use super::lab::{V, insert, update as change};
 use super::patients::{self, NewPatient, Patient, address_json, age_on, normalize_phone, shown_name};
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use serde::{Deserialize, Serialize};
@@ -110,6 +111,8 @@ pub struct Card {
     pub last_visit_at: Option<i64>,
     /// "Spouse of Ahmed K", when the other person is in the same list.
     pub relation: Option<String>,
+    /// The name given to everyone on this phone ("Khan family").
+    pub phone_label: Option<String>,
 }
 
 pub async fn cards(db: &Db, list: Vec<Patient>) -> Result<Vec<Card>> {
@@ -135,10 +138,43 @@ pub async fn cards(db: &Db, list: Vec<Patient>) -> Result<Vec<Card>> {
             last_visit_at: visits.iter().filter_map(|v| v.1).max(),
             clinics: visits.into_iter().map(|v| v.0).collect(),
             relation,
+            phone_label: phone_label(db, p.phone.as_deref()).await?,
             patient: p.clone(),
         });
     }
     Ok(out)
+}
+
+/// The name given to a phone that a family shares.
+pub async fn phone_label(db: &Db, phone: Option<&str>) -> Result<Option<String>> {
+    let Some(phone) = phone else { return Ok(None) };
+    let q = "SELECT label FROM contact_groups WHERE phone_e164 = ? AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1";
+    Ok(sqlx::query_scalar(&db.sql(q)).bind(phone).fetch_optional(db.pool()).await?)
+}
+
+/// Name the phone this patient uses, or take the name away with an empty one.
+pub async fn name_phone(db: &Db, patient_id: &str, label: &str, user: Option<&str>) -> Result<()> {
+    let d = details(db, patient_id).await?;
+    let phone = d.phone_e164.ok_or_else(|| StoreError::Invalid("This patient has no phone number".into()))?;
+    let label = label.trim();
+    if label.chars().count() > 120 {
+        return Err(StoreError::Invalid("Keep the name under 120 letters".into()));
+    }
+    let mut tx = db.begin().await?;
+    // Two computers may each have named it while offline: all of them take the new name.
+    let had: Vec<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM contact_groups WHERE phone_e164 = ?")).bind(&phone).fetch_all(&mut *tx.tx).await?;
+    if had.is_empty() && !label.is_empty() {
+        insert(&mut tx, "contact_groups", &clinicflow_domain::new_id(), &[("phone_e164", V::T(Some(&phone))), ("label", V::T(Some(label)))]).await?;
+    }
+    for id in &had {
+        if label.is_empty() {
+            change(&mut tx, "contact_groups", id, &[("deleted_at", V::N(Some(now_ms())))]).await?;
+        } else {
+            change(&mut tx, "contact_groups", id, &[("label", V::T(Some(label))), ("deleted_at", V::N(None))]).await?;
+        }
+    }
+    log_in(&mut tx, patient_id, user, "change", Some("Family name on this phone")).await?;
+    tx.commit().await
 }
 
 // ---------------------------------------------------------------- possible duplicates
@@ -313,6 +349,8 @@ pub struct Record {
     pub family: Vec<FamilyMember>,
     /// Others on the same phone who are not linked as family.
     pub same_phone: Vec<Patient>,
+    /// The name given to everyone on this phone.
+    pub phone_label: Option<String>,
     /// Possible duplicates (Compare / Merge / Not the same).
     pub duplicates: Vec<Match>,
     pub money: Money,
@@ -420,6 +458,7 @@ pub async fn record(db: &Db, id: &str) -> Result<Record> {
         clinics,
         family,
         same_phone,
+        phone_label: phone_label(db, d.phone_e164.as_deref()).await?,
         duplicates,
         money: Money { billed: money.0.unwrap_or(0), paid: money.1.unwrap_or(0), due: money.2.unwrap_or(0) },
         merged_from,

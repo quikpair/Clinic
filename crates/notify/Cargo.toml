@@ -19,6 +19,7 @@ tracing.workspace = true
 rand.workspace = true
 base64.workspace = true
 sqlx.workspace = true
+time.workspace = true
 # Already in the tree through rustls; signs and seals web push.
 ring = "0.17"
 # Booking forms inside WhatsApp: Meta wraps the key with RSA-OAEP and uses a 16-byte AES-GCM nonce, which ring has not.

@@ -206,6 +206,8 @@ pub struct WaNumber {
     pub last_app_echo_at: Option<i64>,
     pub sync_error: Option<String>,
     pub connected_at: i64,
+    #[serde(default)]
+    pub provider: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

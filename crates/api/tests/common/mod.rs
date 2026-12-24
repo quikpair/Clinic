@@ -25,6 +25,11 @@ pub struct Web {
 
 impl Web {
     pub async fn start(name: &str, modules: &str) -> Web {
+        Web::start_with(name, modules, None).await
+    }
+
+    /// With a stand-in for Quikpair at this address.
+    pub async fn start_with(name: &str, modules: &str, quikpair: Option<String>) -> Web {
         let dir = std::env::temp_dir().join(format!("cf-{name}-{}", clinicflow_domain::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let control = Db::connect(&clinicflow_store::testing::database_url(&dir, "control").await.unwrap(), "test").await.unwrap();
@@ -36,7 +41,9 @@ impl Web {
         demo::seed(&db).await.unwrap();
         let graph = Arc::new(FakeGraph::default());
         let payments = Payments::new(Arc::new(FakeGateway::default()), tenants.clone(), None);
-        let whatsapp = WhatsApp::new(Config::fake(), graph.clone(), tenants.clone()).with_payments(payments.clone());
+        let public = quikpair.as_ref().map(|_| "https://clinic.example".to_owned());
+        let cfg = Config { quikpair_url: quikpair, ..Config::fake() };
+        let whatsapp = WhatsApp::new(cfg, graph.clone(), tenants.clone()).with_payments(payments.clone()).with_reach(None, None, public);
         let app = router(AppState {
             tenants: tenants.clone(),
             whatsapp: whatsapp.clone(),

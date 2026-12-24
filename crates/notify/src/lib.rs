@@ -7,6 +7,7 @@ pub mod flow_crypto;
 pub mod graph;
 pub mod pay;
 pub mod push;
+pub mod quikpair;
 pub mod reach;
 pub mod templates;
 pub mod whatsapp;
