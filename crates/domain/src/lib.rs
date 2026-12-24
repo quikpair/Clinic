@@ -6,6 +6,7 @@
 pub mod barcode;
 pub mod billing;
 pub mod booking;
+pub mod diagnosis;
 pub mod encounter;
 pub mod fhir;
 pub mod hlc;

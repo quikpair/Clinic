@@ -224,7 +224,25 @@ pub async fn void(tx: &mut Tx, id: &str, reason: &str) -> Result<()> {
         id,
         &[("status", V::T(Some("void"))), ("balance", V::N(Some(0))), ("voided_at", V::N(Some(now))), ("void_reason", V::T(Some(reason)))],
     )
-    .await
+    .await?;
+    // Tests and scans on it that nobody has begun are not waited for any more.
+    let labs: Vec<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM lab_orders WHERE invoice_id = ? AND status = 'registered' AND deleted_at IS NULL"))
+        .bind(id)
+        .fetch_all(&mut *tx.tx)
+        .await?;
+    for l in labs {
+        super::lab::cancel_in(tx, &l, reason).await?;
+    }
+    let scans: Vec<String> = sqlx::query_scalar(&tx.sql(
+        "SELECT e.id FROM scan_exams e JOIN scan_orders o ON o.id = e.scan_order_id WHERE o.invoice_id = ? AND e.status IN ('to_book', 'booked') AND e.deleted_at IS NULL",
+    ))
+    .bind(id)
+    .fetch_all(&mut *tx.tx)
+    .await?;
+    for s in scans {
+        super::radiology::cancel_in(tx, &s, reason).await?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -316,7 +334,7 @@ pub(crate) async fn refund_bill(tx: &mut Tx, id: &str, r: &RefundIn, user_id: &s
     };
     update(tx, "invoices", id, &[("amount_refunded", V::N(Some(refunded + r.amount))), ("status", V::T(Some(status)))]).await?;
     let refund_id = new_id();
-    let drawer = if r.method == Method::Cash { super::cash::open_shift(tx, user_id).await? } else { None };
+    let drawer = if r.method == Method::Cash { super::cash::drawer_for(tx, user_id, &clinic_id).await? } else { None };
     insert(
         tx,
         "refunds",

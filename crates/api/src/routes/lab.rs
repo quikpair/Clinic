@@ -19,6 +19,7 @@ pub fn routes() -> Router<AppState> {
         .route("/lab/referring-doctors", get(referring))
         .route("/lab/orders", post(register))
         .route("/lab/orders/{id}", get(order))
+        .route("/lab/orders/{id}/cancel", post(cancel))
         .route("/lab/orders/{id}/collect", post(collect))
         .route("/lab/orders/{id}/results", post(results))
         .route("/lab/orders/{id}/verify", post(verify))
@@ -182,6 +183,17 @@ struct Amend {
 async fn amend(a: Auth, Path(id): Path<String>, Json(m): Json<Amend>) -> ApiResult<Json<Value>> {
     verifier(&a)?;
     ok(lab::amend(&a.db, &id, &m.values, &m.reason, &a.user.id).await?)
+}
+
+#[derive(Deserialize)]
+struct Why {
+    reason: String,
+}
+
+async fn cancel(a: Auth, Path(id): Path<String>, Json(w): Json<Why>) -> ApiResult<Json<Value>> {
+    bench(&a)?;
+    lab::cancel(&a.db, &id, &w.reason).await?;
+    ok(json!({}))
 }
 
 /// A given report as it was printed.

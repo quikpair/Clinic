@@ -504,20 +504,51 @@ pub(crate) async fn order_from_visit(tx: &mut Tx, encounter_id: &str, scan_ids: 
         .fetch_optional(&mut *tx.tx)
         .await?;
     update(tx, "scan_orders", &id, &[("invoice_id", V::T(draft.as_deref()))]).await?;
+    tell_desk(tx, &clinic_id, &scans, urgent).await?;
+    Ok(Some(id))
+}
+
+async fn tell_desk(tx: &mut Tx, clinic_id: &str, scans: &[Scan], urgent: bool) -> Result<()> {
     notifications::notify(
         tx,
         New {
             to: To::Role(Role::RadiologyTechnician),
-            clinic_id: Some(&clinic_id),
+            clinic_id: Some(clinic_id),
             kind: "radiology.order",
             title: "New scan to book".into(),
-            body: scans.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "),
+            body: scans.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "),
             action_url: Some("/scans".into()),
             urgent,
         },
     )
     .await?;
-    Ok(Some(id))
+    Ok(())
+}
+
+/// The scans of a health package, when it is billed: one order on that bill. `service_ids` are the package's services;
+/// those that are not scans are left out.
+pub(crate) async fn order_from_package(tx: &mut Tx, service_ids: &[String], clinic_id: &str, on: &super::packages::Billed<'_>) -> Result<()> {
+    let mut ids: Vec<String> = Vec::new();
+    for s in service_ids {
+        let found: Option<String> = sqlx::query_scalar(&tx.sql("SELECT id FROM radiology_services WHERE service_id = ? AND deleted_at IS NULL"))
+            .bind(s)
+            .fetch_optional(&mut *tx.tx)
+            .await?;
+        ids.extend(found);
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let scans = orderable(tx, &ids).await?;
+    let doctor: Option<String> = match on.encounter_id {
+        Some(e) => sqlx::query_scalar(&tx.sql("SELECT practitioner_id FROM encounters WHERE id = ?")).bind(e).fetch_one(&mut *tx.tx).await?,
+        None => None,
+    };
+    let (id, _, _) =
+        new_order(tx, clinic_id, on.patient_id, on.encounter_id, "package", doctor.as_deref(), (None, None), false, Some(on.name), &scans, Some(on.user_id))
+            .await?;
+    update(tx, "scan_orders", &id, &[("invoice_id", V::T(Some(on.invoice_id)))]).await?;
+    tell_desk(tx, clinic_id, &scans, false).await
 }
 
 // ---------------------------------------------------------------- work queue (one card per scan)
@@ -812,15 +843,19 @@ pub async fn cancel(db: &Db, exam_id: &str, reason: &str) -> Result<Exam> {
         return Err(StoreError::Invalid("Say why the scan is cancelled".into()));
     }
     let mut tx = db.begin().await?;
-    let (status, order_id, _) = status_of(&mut tx, exam_id).await?;
-    if status != "to_book" && status != "booked" {
-        return Err(StoreError::Conflict("A scan that has started cannot be cancelled".into()));
-    }
-    update(&mut tx, "scan_exams", exam_id, &[("status", V::T(Some("cancelled"))), ("cancel_reason", V::T(Some(reason)))]).await?;
-    close_order_if_done(&mut tx, &order_id).await?;
+    cancel_in(&mut tx, exam_id, reason).await?;
     let e = exam_in(&mut tx, exam_id).await?;
     tx.commit().await?;
     Ok(e)
+}
+
+pub(crate) async fn cancel_in(tx: &mut Tx, exam_id: &str, reason: &str) -> Result<()> {
+    let (status, order_id, _) = status_of(tx, exam_id).await?;
+    if status != "to_book" && status != "booked" {
+        return Err(StoreError::Conflict("A scan that has started cannot be cancelled".into()));
+    }
+    update(tx, "scan_exams", exam_id, &[("status", V::T(Some("cancelled"))), ("cancel_reason", V::T(Some(reason)))]).await?;
+    close_order_if_done(tx, &order_id).await
 }
 
 async fn close_order_if_done(tx: &mut Tx, order_id: &str) -> Result<()> {

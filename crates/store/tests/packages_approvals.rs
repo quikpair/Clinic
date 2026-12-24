@@ -7,7 +7,7 @@ use clinicflow_store::Db;
 use clinicflow_store::repo::approvals;
 use clinicflow_store::repo::bills::{self, RefundIn};
 use clinicflow_store::repo::packages::{self, ItemIn, PackageIn};
-use clinicflow_store::repo::{billing, demo};
+use clinicflow_store::repo::{billing, demo, lab, radiology};
 
 #[tokio::test]
 async fn package_bill_and_refund_approval() {
@@ -24,10 +24,14 @@ async fn package_bill_and_refund_approval() {
     };
     let desk = one("SELECT id FROM users WHERE email = 'reception@demo'".into()).await;
     let accounts = one("SELECT id FROM users WHERE email = 'accounts@demo'".into()).await;
-    let cbc = one("SELECT id FROM services WHERE name = 'CBC'".into()).await;
-    let lipid = one("SELECT id FROM services WHERE name = 'Lipid profile'".into()).await;
+    lab::provision(&db).await.unwrap();
+    radiology::catalog(&db).await.unwrap();
+    let waiting = lab::worklist(&db, "collect", None).await.unwrap().1.len();
+    let to_book = radiology::worklist(&db, "book", None).await.unwrap().1.len();
+    let cbc = one("SELECT id FROM services WHERE code = 'LAB-CBC'".into()).await;
+    let lipid = one("SELECT id FROM services WHERE code = 'LAB-LIPID'".into()).await;
 
-    // A package of CBC (₹300) and lipid profile (₹600) at ₹750.
+    // A package of CBC (₹300) and lipid profile (₹500) at ₹750.
     let pkg = |name: &str, price| PackageIn {
         name: name.into(),
         price,
@@ -40,7 +44,7 @@ async fn package_bill_and_refund_approval() {
     assert!(packages::save(&mut tx, None, &pkg("lipid CHECK", 70_000), &desk).await.is_err(), "same name");
     tx.commit().await.unwrap();
     let list = packages::list(&db, true).await.unwrap();
-    assert_eq!((list[0].price, list[0].list_total, list[0].items.len()), (75_000, 90_000, 2));
+    assert_eq!((list[0].price, list[0].list_total, list[0].items.len()), (75_000, 80_000, 2));
 
     // Joseph is billed the package with his visit, in cash.
     let ready = billing::ready_to_bill(&db).await.unwrap();
@@ -68,6 +72,13 @@ async fn package_bill_and_refund_approval() {
     .await
     .unwrap();
     tx.commit().await.unwrap();
+    // The package's tests are on the lab's list, on this bill and not charged again; the scan desk has nothing.
+    let cards = lab::worklist(&db, "collect", None).await.unwrap().1;
+    assert_eq!(cards.len(), waiting + 1);
+    let card = cards.iter().find(|c| c.tests.as_deref().is_some_and(|t| t.contains("Lipid profile"))).unwrap();
+    let o = lab::order(&db, &card.id).await.unwrap();
+    assert_eq!((o.items.len(), o.source.as_str(), o.bill_total, o.clinical_notes.as_deref()), (2, "package", Some(out.total), Some("Lipid check")));
+    assert_eq!(radiology::worklist(&db, "book", None).await.unwrap().1.len(), to_book);
     let parts: Vec<(i64, i64)> =
         sqlx::query_as(&db.sql("SELECT unit_price, quantity FROM invoice_items WHERE invoice_id = ? AND health_package_id = ? ORDER BY sort"))
             .bind(&out.invoice_id)
@@ -75,7 +86,7 @@ async fn package_bill_and_refund_approval() {
             .fetch_all(db.pool())
             .await
             .unwrap();
-    assert_eq!(parts, vec![(25_000, 1), (50_000, 1)], "₹750 shared 1 : 2 by list price");
+    assert_eq!(parts, vec![(28_125, 1), (46_875, 1)], "₹750 shared 3 : 5 by list price");
 
     // A stopped package cannot be billed.
     let mut tx = db.begin().await.unwrap();
@@ -116,6 +127,34 @@ async fn package_bill_and_refund_approval() {
     assert_eq!(all.len(), 2);
     assert!(all.iter().all(|a| a.status != "pending"));
 
+    // A bill nobody paid is made void: the tests waiting on it are cancelled too. The lab can also cancel its own.
+    let sell = billing::CounterBill {
+        patient_id: joseph.patient_id.clone(),
+        encounter_id: None,
+        invoice_id: None,
+        charges: vec![],
+        extra: vec![],
+        packages: vec![billing::PackageLine { package_id: id.clone(), practitioner_id: None }],
+        discount_pct: 0,
+        credit_account_id: None,
+        payment: None,
+        collect_dues: false,
+    };
+    let mut tx = db.begin().await.unwrap();
+    packages::save(&mut tx, Some(&id), &pkg("Lipid check", 75_000), &desk).await.unwrap();
+    let a = billing::counter_bill(&mut tx, &sell, &desk, None, false, 20).await.unwrap();
+    billing::counter_bill(&mut tx, &sell, &desk, None, false, 20).await.unwrap();
+    tx.commit().await.unwrap();
+    let before = lab::worklist(&db, "collect", None).await.unwrap().1;
+    let mut tx = db.begin().await.unwrap();
+    bills::void(&mut tx, &a.invoice_id, "Changed their mind").await.unwrap();
+    tx.commit().await.unwrap();
+    let after = lab::worklist(&db, "collect", None).await.unwrap().1;
+    assert_eq!(after.len(), before.len() - 1);
+    assert!(lab::cancel(&db, &after[0].id, " ").await.is_err());
+    lab::cancel(&db, &after[0].id, "Patient declined").await.unwrap();
+    assert!(lab::cancel(&db, &after[0].id, "Again").await.is_err());
+    assert_eq!(lab::worklist(&db, "collect", None).await.unwrap().1.len(), after.len() - 1);
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }

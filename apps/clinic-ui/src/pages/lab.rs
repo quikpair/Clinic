@@ -115,6 +115,8 @@ struct Order {
     bill_balance: Option<i64>,
     #[serde(default)]
     bill_status: Option<String>,
+    #[serde(default)]
+    cancel_reason: Option<String>,
 }
 
 fn who(c: &Card) -> String {
@@ -286,6 +288,7 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
     let amending = RwSignal::new(false);
     let reason = RwSignal::new(String::new());
     let rejecting = RwSignal::new(None::<String>);
+    let cancelling = RwSignal::new(false);
     let reject_reason = RwSignal::new(String::new());
     let printing = RwSignal::new(None::<Paper>);
     let set_order = move |o: Order| {
@@ -344,6 +347,7 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                 let step_now = STEPS.iter().position(|(_, s)| s.contains(&status.as_str())).unwrap_or(0);
                 let reported = status == "reported";
                 let bill = match (o.bill_status.as_deref(), o.bill_balance, o.bill_total) {
+                    (Some("void"), ..) => "Bill made void".to_owned(),
                     (Some("draft"), _, Some(t)) => format!("On the visit bill · {}", rs(t)),
                     (_, Some(0), Some(t)) => format!("Paid {}", rs(t)),
                     (_, Some(b), Some(_)) => format!("{} due", rs(b)),
@@ -361,12 +365,12 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                                     if bill.is_empty() { String::new() } else { format!(" · {bill}") })}</p>
                                 {o.clinical_notes.clone().map(|n| view! { <p class="small">{n}</p> })}
                             </div>
-                            <ol class="steps" aria-label="Progress">
+                            {(status != "cancelled").then(|| view! { <ol class="steps" aria-label="Progress">
                                 {STEPS.iter().enumerate().map(|(i, (label, _))| {
                                     let cls = if reported || i < step_now { "st-done" } else if i == step_now { "st-now" } else { "" };
                                     view! { <li class=cls>{*label}</li> }
                                 }).collect_view()}
-                            </ol>
+                            </ol> })}
                         </div>
                     </div>
                     // Samples
@@ -401,14 +405,34 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                             </ul>
                         </div>
                     })}
-                    {if s1 == "registered" {
+                    {if s1 == "cancelled" {
+                        let paid = matches!(o.bill_status.as_deref(), Some("paid" | "partially_paid"));
+                        view! {
+                            <div class="section">
+                                <p class="note warn">{format!("Cancelled: {}", o.cancel_reason.clone().unwrap_or_default())}</p>
+                                <p>{o.items.iter().map(|i| i.display.clone()).collect::<Vec<_>>().join(", ")}</p>
+                                {match o.bill_status.as_deref() {
+                                    _ if paid => Some("The patient has paid. Give the money back from Billing."),
+                                    Some("issued") => Some("The bill still stands. Make it void in Billing if nothing else is on it."),
+                                    _ => None,
+                                }.map(|t| view! { <p class="muted small">{t}</p> })}
+                            </div>
+                        }.into_any()
+                    } else if s1 == "registered" {
                         view! {
                             <div class="section">
                                 <h3 class="label">"Tests"</h3>
                                 <p>{o.items.iter().filter(|i| i.status == "pending").map(|i| i.display.clone()).collect::<Vec<_>>().join(", ")}</p>
                                 <p class="muted small">"Collecting makes one numbered sample (the barcode) for each tube type."</p>
                             </div>
-                            <div class="section lab-foot"><span></span>
+                            <Show when=move || cancelling.get()>
+                                <div class="section inline-form">
+                                    <input class="input" placeholder="Why? e.g. Patient declined" aria-label="Why are the tests cancelled" prop:value=move || reason.get() on:input=move |ev| reason.set(event_target_value(&ev))/>
+                                    <button class="btn danger" disabled=move || busy.get() || reason.get().trim().is_empty()
+                                        on:click=move |_| { act(format!("/lab/orders/{}/cancel", id.get_value()), json!({"reason": reason.get_untracked()})); cancelling.set(false); }>"Cancel tests"</button>
+                                </div>
+                            </Show>
+                            <div class="section lab-foot"><button class="btn ghost" on:click=move |_| cancelling.update(|c| *c = !*c)>"Cancel…"</button>
                                 <button class="btn primary" disabled=move || busy.get() on:click=move |_| act(format!("/lab/orders/{}/collect", id.get_value()), json!({}))>"Collect sample"</button>
                             </div>
                         }.into_any()

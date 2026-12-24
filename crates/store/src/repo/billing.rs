@@ -371,7 +371,7 @@ pub(crate) async fn pay(
     let receipt_no = tx.issue_number(numbering::RECEIPT, clinic_id).await?;
     let pay_id = clinicflow_domain::new_id();
     // Cash goes into the collector's open drawer.
-    let drawer = if p.method == Method::Cash { super::cash::open_shift(tx, user_id).await? } else { None };
+    let drawer = if p.method == Method::Cash { super::cash::drawer_for(tx, user_id, clinic_id).await? } else { None };
     let q = tx.sql(
         "INSERT INTO payments (id, receipt_no, clinic_id, patient_id, method_code, amount, amount_refunded, charge_amount, tendered, reference, status, source_module, collected_by_user_id, cash_shift_id, paid_at, version, updated_at, updated_by_device) \
          VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'completed', ?, ?, ?, ?, 1, ?, ?)",
@@ -569,6 +569,10 @@ pub(crate) async fn bill_for(
         if *limit > 0 && open > *limit && !is_admin {
             return Err(StoreError::Conflict(format!("{name} is over its credit limit ({}).", Paise(*limit))));
         }
+    }
+    for p in &b.packages {
+        let on = super::packages::Billed { name: "", patient_id: &b.patient_id, encounter_id: b.encounter_id.as_deref(), invoice_id: &invoice_id, user_id };
+        super::packages::order_work(tx, &p.package_id, &clinic, on).await?;
     }
     let mut out = InvoiceOut {
         invoice_id: invoice_id.clone(),

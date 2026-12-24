@@ -149,6 +149,28 @@ pub async fn save(tx: &mut Tx, id: Option<&str>, p: &PackageIn, user_id: &str) -
     Ok(id)
 }
 
+/// The bill a package was sold on.
+pub(crate) struct Billed<'a> {
+    pub name: &'a str,
+    pub patient_id: &'a str,
+    pub encounter_id: Option<&'a str>,
+    pub invoice_id: &'a str,
+    pub user_id: &'a str,
+}
+
+/// Send a billed package's lab tests and scans to their desks, already on this bill.
+pub(crate) async fn order_work(tx: &mut Tx, package_id: &str, clinic_id: &str, b: Billed<'_>) -> Result<()> {
+    let name: String = sqlx::query_scalar(&tx.sql("SELECT name FROM health_packages WHERE id = ?")).bind(package_id).fetch_one(&mut *tx.tx).await?;
+    let services: Vec<String> =
+        sqlx::query_scalar(&tx.sql("SELECT service_id FROM health_package_items WHERE package_id = ? AND deleted_at IS NULL ORDER BY sort"))
+            .bind(package_id)
+            .fetch_all(&mut *tx.tx)
+            .await?;
+    let b = Billed { name: &name, ..b };
+    super::lab::order_from_package(tx, &services, clinic_id, &b).await?;
+    super::radiology::order_from_package(tx, &services, clinic_id, &b).await
+}
+
 /// The bill lines for one package: one per service, the price shared by list price.
 pub(crate) async fn lines(tx: &mut Tx, package_id: &str, practitioner_id: Option<&str>) -> Result<Vec<LineIn>> {
     let (name, price): (String, i64) = sqlx::query_as(&tx.sql("SELECT name, price FROM health_packages WHERE id = ? AND is_active = 1 AND deleted_at IS NULL"))

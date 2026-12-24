@@ -91,6 +91,39 @@ pub(crate) async fn open_shift(tx: &mut Tx, user_id: &str) -> Result<Option<Stri
         .await?)
 }
 
+const NEEDS: &str = "billing.cash_needs_drawer";
+
+/// Whether cash is refused from people without an open drawer (off until an administrator turns it on).
+pub async fn needs_drawer(db: &Db) -> Result<bool> {
+    let q = db.sql("SELECT value FROM organization_settings WHERE key = ? AND deleted_at IS NULL");
+    let v: Option<String> = sqlx::query_scalar(&q).bind(NEEDS).fetch_optional(db.pool()).await?;
+    Ok(v.is_some_and(|v| v.contains("yes")))
+}
+
+pub async fn set_needs_drawer(tx: &mut Tx, on: bool) -> Result<()> {
+    tx.set_setting(NEEDS, if on { "yes" } else { "no" }).await
+}
+
+/// The drawer cash goes into or comes out of. With the rule on it must be open, and in the same clinic.
+pub(crate) async fn drawer_for(tx: &mut Tx, user_id: &str, clinic_id: &str) -> Result<Option<String>> {
+    let open: Option<(String, String)> =
+        sqlx::query_as(&tx.sql("SELECT id, clinic_id FROM cash_shifts WHERE user_id = ? AND status = 'open' AND deleted_at IS NULL"))
+            .bind(user_id)
+            .fetch_optional(&mut *tx.tx)
+            .await?;
+    if open.as_ref().is_none_or(|o| o.1 != clinic_id) {
+        let q = tx.sql("SELECT value FROM organization_settings WHERE key = ? AND deleted_at IS NULL");
+        let rule: Option<String> = sqlx::query_scalar(&q).bind(NEEDS).fetch_optional(&mut *tx.tx).await?;
+        if rule.is_some_and(|v| v.contains("yes")) {
+            return Err(StoreError::Conflict(match open {
+                None => "Open your cash drawer first, then take or give cash.".into(),
+                Some(_) => "Your cash drawer is open in another clinic. Close it, then open one here.".into(),
+            }));
+        }
+    }
+    Ok(open.map(|o| o.0))
+}
+
 async fn drawer(db: &Db, shift: Shift) -> Result<Drawer> {
     let mut c = db.pool().acquire().await?;
     let sums = sums(&mut c, |q| db.sql(q), &shift.id, shift.opening_float).await?;

@@ -8,6 +8,7 @@ use super::vitals::{Obs, VitalsSheet, unit_text};
 use crate::api::{self, Data};
 use crate::app::{Ctx, Nav};
 use crate::util::clock;
+use clinicflow_domain::diagnosis::{self, Diagnosis};
 use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -657,12 +658,12 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
         }
     });
 
-    let add_dx = move || {
-        let text = dx_text.get_untracked();
+    let add_dx = move |picked: Option<&'static Diagnosis>| {
+        let text = picked.map(|p| p.name.to_owned()).unwrap_or_else(|| dx_text.get_untracked());
         if text.trim().is_empty() {
             return;
         }
-        let body = json!({"text": text.trim(), "long_term": dx_long.get_untracked()});
+        let body = json!({"text": text.trim(), "code": diagnosis::code_for(&text), "long_term": dx_long.get_untracked()});
         spawn_local(async move {
             match api::post::<Value>(&format!("/consultations/{}/diagnoses", eid.get_value()), body).await {
                 Ok(_) => {
@@ -742,10 +743,20 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                 <div class="inline-form">
                     <input class="input" placeholder="Type a diagnosis, e.g. Viral fever" aria-label="New diagnosis" prop:value=move || dx_text.get()
                         on:input=move |ev| dx_text.set(event_target_value(&ev))
-                        on:keydown=move |ev| if ev.key() == "Enter" { add_dx(); }/>
+                        on:keydown=move |ev| if ev.key() == "Enter" { add_dx(None); }/>
                     <label class="check small"><input type="checkbox" prop:checked=move || dx_long.get() on:change=move |ev| dx_long.set(event_target_checked(&ev))/>"Long-term"</label>
-                    <button class="btn small" disabled=move || dx_text.get().trim().is_empty() on:click=move |_| add_dx()>"Add"</button>
+                    <button class="btn small" disabled=move || dx_text.get().trim().is_empty() on:click=move |_| add_dx(None)>"Add"</button>
                 </div>
+                {move || {
+                    let found = diagnosis::search(&dx_text.get(), 6);
+                    (!found.is_empty()).then(|| view! {
+                        <div class="list picks med-picks">
+                            {found.into_iter().map(|x| view! {
+                                <button class="li" on:click=move |_| add_dx(Some(x))><span class="grow">{x.name}</span><span class="sub">{x.code}</span></button>
+                            }).collect_view()}
+                        </div>
+                    })
+                }}
             </fieldset>
             <fieldset class="field">
                 <legend class="label">"Medicines"</legend>

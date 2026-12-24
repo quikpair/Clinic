@@ -683,11 +683,16 @@ pub(crate) async fn order_from_visit(tx: &mut Tx, encounter_id: &str, test_ids: 
         .fetch_optional(&mut *tx.tx)
         .await?;
     update(tx, "lab_orders", &id, &[("invoice_id", V::T(draft.as_deref()))]).await?;
+    tell_desk(tx, &clinic_id, &tests, urgent).await?;
+    Ok(Some(id))
+}
+
+async fn tell_desk(tx: &mut Tx, clinic_id: &str, tests: &[Test], urgent: bool) -> Result<()> {
     notifications::notify(
         tx,
         New {
             to: To::Role(Role::LabTechnician),
-            clinic_id: Some(&clinic_id),
+            clinic_id: Some(clinic_id),
             kind: "lab.order",
             title: "New lab order".into(),
             body: tests.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "),
@@ -696,7 +701,31 @@ pub(crate) async fn order_from_visit(tx: &mut Tx, encounter_id: &str, test_ids: 
         },
     )
     .await?;
-    Ok(Some(id))
+    Ok(())
+}
+
+/// The tests of a health package, when it is billed: one order on that bill. `service_ids` are the package's services;
+/// those that are not tests are left out.
+pub(crate) async fn order_from_package(tx: &mut Tx, service_ids: &[String], clinic_id: &str, on: &super::packages::Billed<'_>) -> Result<()> {
+    let mut ids: Vec<String> = Vec::new();
+    for s in service_ids {
+        let found: Option<String> =
+            sqlx::query_scalar(&tx.sql("SELECT id FROM lab_tests WHERE service_id = ? AND deleted_at IS NULL")).bind(s).fetch_optional(&mut *tx.tx).await?;
+        ids.extend(found);
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let tests = orderable(tx, &ids).await?;
+    let doctor: Option<String> = match on.encounter_id {
+        Some(e) => sqlx::query_scalar(&tx.sql("SELECT practitioner_id FROM encounters WHERE id = ?")).bind(e).fetch_one(&mut *tx.tx).await?,
+        None => None,
+    };
+    let (id, _) =
+        new_order(tx, clinic_id, on.patient_id, on.encounter_id, "package", doctor.as_deref(), (None, None), false, Some(on.name), &tests, Some(on.user_id))
+            .await?;
+    update(tx, "lab_orders", &id, &[("invoice_id", V::T(Some(on.invoice_id)))]).await?;
+    tell_desk(tx, clinic_id, &tests, false).await
 }
 
 // ---------------------------------------------------------------- work queue
@@ -870,6 +899,7 @@ pub struct Order {
     pub bill_total: Option<i64>,
     pub bill_balance: Option<i64>,
     pub bill_status: Option<String>,
+    pub cancel_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -1034,6 +1064,8 @@ async fn order_in(tx: &mut Tx, id: &str) -> Result<Order> {
         *b = (sum, sum, "draft".into());
     }
     let rows = rows(tx, id).await?;
+    let cancel_reason: Option<String> =
+        sqlx::query_scalar(&tx.sql("SELECT cancel_reason FROM lab_orders WHERE id = ?")).bind(id).fetch_one(&mut *tx.tx).await?;
     Ok(Order {
         card,
         source,
@@ -1046,6 +1078,7 @@ async fn order_in(tx: &mut Tx, id: &str) -> Result<Order> {
         bill_total: bill.as_ref().map(|b| b.0),
         bill_balance: bill.as_ref().map(|b| b.1),
         bill_status: bill.map(|b| b.2),
+        cancel_reason,
     })
 }
 
@@ -1058,6 +1091,31 @@ async fn status_of(tx: &mut Tx, id: &str) -> Result<String> {
 }
 
 // ---------------------------------------------------------------- sample
+
+/// Cancel the tests that wait for a sample (reason required). Their bill lines stay for billing to refund or void.
+pub async fn cancel(db: &Db, order_id: &str, reason: &str) -> Result<()> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(StoreError::Invalid("Say why the tests are cancelled".into()));
+    }
+    let mut tx = db.begin().await?;
+    cancel_in(&mut tx, order_id, reason).await?;
+    tx.commit().await
+}
+
+pub(crate) async fn cancel_in(tx: &mut Tx, order_id: &str, reason: &str) -> Result<()> {
+    if status_of(tx, order_id).await? != "registered" {
+        return Err(StoreError::Conflict("The sample is taken already. Reject the sample first.".into()));
+    }
+    let q = tx.sql("SELECT id, status FROM lab_order_items WHERE lab_order_id = ? AND status <> 'cancelled' AND deleted_at IS NULL");
+    let items: Vec<(String, String)> = sqlx::query_as(&q).bind(order_id).fetch_all(&mut *tx.tx).await?;
+    for (id, _) in items.iter().filter(|i| i.1 == "pending") {
+        update(tx, "lab_order_items", id, &[("status", V::T(Some("cancelled")))]).await?;
+    }
+    // After one rejected tube, the tests of the other tubes go on.
+    let status = if items.iter().all(|i| i.1 == "pending") { "cancelled" } else { "collected" };
+    update(tx, "lab_orders", order_id, &[("status", V::T(Some(status))), ("cancel_reason", V::T(Some(reason)))]).await
+}
 
 /// Collect samples for the pending tests: one specimen (with its accession number / barcode) per type + container.
 pub async fn collect(db: &Db, order_id: &str, user_id: Option<&str>) -> Result<Vec<Specimen>> {

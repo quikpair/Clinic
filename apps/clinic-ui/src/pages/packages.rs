@@ -166,7 +166,7 @@ fn Editor(package: Option<Package>, services: RwSignal<Option<Vec<Service>>>, cl
                 }.into_any()
             }}
             <div class="section">
-                <p class="muted small">"The price is shared by list price, so reports by service stay right. GST is added per service. A package bill does not order the tests: book them in Lab or Scans without billing them again."</p>
+                <p class="muted small">"The price is shared by list price, so reports by service stay right. GST is added per service. When the package is billed, its tests and scans go to Lab and Scans, already on the bill."</p>
                 <div class="row-end">
                     {move || id.get_value().is_some().then(|| if active.get() {
                         view! { <button class="btn" disabled=move || busy.get() on:click=move |_| go(true)>"Stop package"</button> }.into_any()

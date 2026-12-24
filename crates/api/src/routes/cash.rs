@@ -18,6 +18,7 @@ pub fn routes() -> Router<AppState> {
         .route("/cash/drawer/spend", post(spend))
         .route("/cash/drawer/close", post(close))
         .route("/cash/drawers", get(day))
+        .route("/cash/rule", get(rule).post(set_rule))
         .route("/cash/drawers/{id}", get(one))
 }
 
@@ -78,6 +79,27 @@ async fn day(a: Auth, Query(d): Query<Day>) -> ApiResult<Json<Value>> {
     a.require(Permission::CashViewAll)?;
     let day = d.day.filter(|d| d.len() == 10).unwrap_or_else(clinicflow_store::today);
     ok(cash::day(&a.db, &day).await?)
+}
+
+/// Whether cash needs an open drawer.
+async fn rule(a: Auth) -> ApiResult<Json<Value>> {
+    a.require(Permission::CashViewAll)?;
+    ok(json!({"needs_drawer": cash::needs_drawer(&a.db).await?}))
+}
+
+#[derive(Deserialize)]
+struct Rule {
+    needs_drawer: bool,
+}
+
+async fn set_rule(a: Auth, Json(r): Json<Rule>) -> ApiResult<Json<Value>> {
+    if !a.user.is_admin() {
+        return Err(ApiError::forbidden("Only an administrator can change this"));
+    }
+    let mut tx = a.db.begin().await?;
+    cash::set_needs_drawer(&mut tx, r.needs_drawer).await?;
+    tx.commit().await?;
+    ok(json!({"needs_drawer": r.needs_drawer}))
 }
 
 async fn one(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {

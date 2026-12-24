@@ -40,27 +40,29 @@ async fn drawer_shares_and_payouts() {
     // Abdul pays his bill in cash: it goes into the drawer and Anu earns her share.
     let ready = billing::ready_to_bill(&db).await.unwrap();
     let abdul = ready.iter().find(|r| r.patient_name == "Abdul Salam").unwrap();
-    let out = billing::counter_bill(
-        &mut tx,
-        &billing::CounterBill {
-            patient_id: abdul.patient_id.clone(),
-            encounter_id: Some(abdul.encounter_id.clone()),
-            invoice_id: Some(abdul.invoice_id.clone()),
-            charges: abdul.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), quantity: c.quantity }).collect(),
-            extra: vec![],
-            packages: vec![],
-            discount_pct: 0,
-            credit_account_id: None,
-            payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
-            collect_dues: false,
-        },
-        &user,
-        None,
-        false,
-        20,
-    )
-    .await
-    .unwrap();
+    // With the rule on, someone without an open drawer cannot take cash.
+    cash::set_needs_drawer(&mut tx, true).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(cash::needs_drawer(&db).await.unwrap());
+    let bill = billing::CounterBill {
+        patient_id: abdul.patient_id.clone(),
+        encounter_id: Some(abdul.encounter_id.clone()),
+        invoice_id: Some(abdul.invoice_id.clone()),
+        charges: abdul.items.iter().map(|c| billing::ChargeQty { id: c.id.clone(), quantity: c.quantity }).collect(),
+        extra: vec![],
+        packages: vec![],
+        discount_pct: 0,
+        credit_account_id: None,
+        payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
+        collect_dues: false,
+    };
+    let other = q1("SELECT id FROM users WHERE email = 'accounts@demo'").await;
+    let mut tx = db.begin().await.unwrap();
+    let e = billing::counter_bill(&mut tx, &bill, &other, None, false, 20).await.unwrap_err().to_string();
+    assert!(e.contains("Open your cash drawer"), "{e}");
+    drop(tx);
+    let mut tx = db.begin().await.unwrap();
+    let out = billing::counter_bill(&mut tx, &bill, &user, None, false, 20).await.unwrap();
     tx.commit().await.unwrap();
     let anu_base: i64 =
         sqlx::query_scalar(&db.sql("SELECT CAST(SUM(total - tax_amount) AS BIGINT) FROM invoice_items WHERE invoice_id = ? AND practitioner_id = ?"))

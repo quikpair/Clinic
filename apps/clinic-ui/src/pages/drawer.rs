@@ -234,11 +234,30 @@ fn AllDrawers() -> impl IntoView {
     let data = RwSignal::new(None::<Vec<Shift>>);
     let error = RwSignal::new(None::<String>);
     Effect::new(move |_| get(format!("/cash/drawers?day={}", day.get()), data, error));
+    let admin = role(&[]);
+    let rule = RwSignal::new(json!({}));
+    let busy = RwSignal::new(false);
+    if admin {
+        let got = RwSignal::new(None::<serde_json::Value>);
+        get("/cash/rule".into(), got, error);
+        Effect::new(move |_| {
+            if let Some(v) = got.get() {
+                rule.set(v);
+            }
+        });
+    }
     view! {
         <div class="bill-filters">
             <label class="inline-field">"Day"<input class="input" type="date" prop:value=move || day.get() on:change=move |ev| day.set(event_target_value(&ev))/></label>
             <span class="muted">{move || day_text(&day.get())}</span>
         </div>
+        {admin.then(|| view! {
+            <label class="check">
+                <input type="checkbox" prop:checked=move || rule.with(|r| r["needs_drawer"] == json!(true)) disabled=move || busy.get()
+                    on:change=move |ev| save("/cash/rule".into(), json!({"needs_drawer": event_target_checked(&ev)}), busy, error, move |v| rule.set(v))/>
+                "Staff must open their drawer before they take or give back cash"
+            </label>
+        })}
         <ErrorNote error=error/>
         {move || match data.get() {
             None => view! { <p class="muted">"Loading…"</p> }.into_any(),
