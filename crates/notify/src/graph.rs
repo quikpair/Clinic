@@ -223,6 +223,8 @@ pub struct FakeGraph {
     pub calls: Mutex<Vec<String>>,
     /// Make `request_sync` fail permanently (e.g. the 24-hour window passed).
     pub refuse_sync: bool,
+    /// Refuse every message, as for a number that is not on WhatsApp.
+    pub refuse_send: bool,
     /// Refuse a new template of this name.
     pub refuse_template: Option<String>,
     /// The account's templates.
@@ -284,6 +286,9 @@ impl Graph for FakeGraph {
     }
     async fn send(&self, _t: &str, pn: &str, to: &str, message: &Value) -> GResult<String> {
         self.rec(format!("send {pn} {to} {}", message["type"].as_str().unwrap_or("?")));
+        if self.refuse_send {
+            return Err(GraphError { status: 400, code: Some(131026), message: "This number is not on WhatsApp".into(), permanent: true });
+        }
         Ok(format!("wamid.fake.{}", clinicflow_domain::new_id()))
     }
     async fn mark_read(&self, _t: &str, _pn: &str, wamid: &str) -> GResult<()> {

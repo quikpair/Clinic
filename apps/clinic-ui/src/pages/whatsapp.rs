@@ -237,7 +237,7 @@ fn Templates() -> impl IntoView {
     let submit = move |_| {
         done.set(None);
         super::settings::save("/whatsapp/templates".into(), json!({"portal": api::portal_link()}), busy, error, move |v| {
-            done.set(serde_json::from_value(v["data"].clone()).ok());
+            done.set(serde_json::from_value(v).ok());
             super::stock::get("/whatsapp/templates".into(), list, error);
         });
     };

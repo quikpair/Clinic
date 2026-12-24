@@ -271,7 +271,7 @@ fn SignIn(on_in: Callback<Vec<Person>>) -> impl IntoView {
             {move || if sent.get() { view! {
                 <form class="portal-form" on:submit=check>
                     <h2>"Enter the code"</h2>
-                    <p class="muted">{format!("If {} is registered at the clinic, a 6-digit code is on its way by WhatsApp.", phone.get_untracked())}</p>
+                    <p class="muted">{format!("If {} is registered at the clinic, a 6-digit code is on its way to that phone.", phone.get_untracked())}</p>
                     {move || test_code.get().map(|c| view! { <p class="note warn">{format!("Demo clinic: the code is {c}")}</p> })}
                     <input class="input otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Code" prop:value=move || code.get() on:input=move |ev| code.set(event_target_value(&ev))/>
                     <div class="row-end">
@@ -289,6 +289,120 @@ fn SignIn(on_in: Callback<Vec<Person>>) -> impl IntoView {
                     <button type="submit" class="btn primary" disabled=move || busy.get() || phone.get().chars().filter(char::is_ascii_digit).count() < 10>"Send code"</button>
                 </form>
             }.into_any() }}
+        </section>
+    }
+}
+
+#[derive(Clone, Deserialize)]
+struct Choice {
+    key: String,
+    label: String,
+}
+
+#[derive(Clone, Default, Deserialize, serde::Serialize)]
+struct Chosen {
+    off: Vec<String>,
+    quiet_from: Option<String>,
+    quiet_to: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Choices {
+    kinds: Vec<Choice>,
+    ways: Vec<Choice>,
+    choices: Chosen,
+}
+
+/// Which messages this person wants, and when not to be disturbed.
+#[component]
+fn Choose() -> impl IntoView {
+    let data = RwSignal::new(None::<Choices>);
+    let open = RwSignal::new(false);
+    let c = RwSignal::new(Chosen::default());
+    let error = RwSignal::new(None::<String>);
+    let saved = RwSignal::new(false);
+    let busy = RwSignal::new(false);
+    let show = move |_| {
+        error.set(None);
+        saved.set(false);
+        open.update(|o| *o = !*o);
+        if open.get_untracked() {
+            spawn_local(async move {
+                match api::get::<Data<Choices>>(&path("/messages")).await {
+                    Ok(d) => {
+                        c.set(d.data.choices.clone());
+                        data.set(Some(d.data));
+                    }
+                    Err(e) => error.set(Some(e)),
+                }
+            });
+        }
+    };
+    let keep = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        busy.set(true);
+        error.set(None);
+        saved.set(false);
+        spawn_local(async move {
+            let r = api::post::<Value>(&path("/messages"), serde_json::to_value(c.get_untracked()).unwrap_or_default()).await;
+            busy.set(false);
+            match r {
+                Ok(_) => saved.set(true),
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+    let boxes = move |list: Vec<Choice>| {
+        list.into_iter()
+            .map(|k| {
+                let (a, b) = (k.key.clone(), k.key);
+                view! {
+                    <label class="check">
+                        <input type="checkbox" prop:checked=move || c.with(|c| !c.off.contains(&a))
+                            on:change=move |e| { let on = event_target_checked(&e); let b = b.clone(); saved.set(false); c.update(|c| { c.off.retain(|o| *o != b); if !on { c.off.push(b); } }) }/>
+                        {k.label}
+                    </label>
+                }
+            })
+            .collect_view()
+    };
+    let time = move |id: &'static str, label: &'static str, from: bool| {
+        view! {
+            <div class="field">
+                <label for=id>{label}</label>
+                <input id=id class="input" type="time" prop:value=move || c.with(|c| if from { c.quiet_from.clone() } else { c.quiet_to.clone() }).unwrap_or_default()
+                    on:input=move |e| { let v = Some(event_target_value(&e)).filter(|v| !v.is_empty()); saved.set(false); c.update(|c| if from { c.quiet_from = v } else { c.quiet_to = v }) }/>
+            </div>
+        }
+    };
+    let quiet = Memo::new(move |_| c.with(|c| c.quiet_from.is_some() || c.quiet_to.is_some()));
+    view! {
+        <section class="panel section">
+            <div class="spread">
+                <div><strong>"Messages from the clinic"</strong><div class="sub">"Choose which ones you get, and when not to be disturbed."</div></div>
+                <button type="button" class="btn small" aria-expanded=move || open.get().to_string() on:click=show>{move || if open.get() { "Close" } else { "Change" }}</button>
+            </div>
+            <ErrorNote error=error/>
+            {move || (open.get()).then(|| data.get()).flatten().map(|d| view! {
+                <form class="portal-form" on:submit=keep>
+                    <div class="switch-list">{boxes(d.kinds)}</div>
+                    <strong>"By"</strong>
+                    <div class="switch-list">{boxes(d.ways)}</div>
+                    <label class="check">
+                        <input type="checkbox" prop:checked=move || quiet.get()
+                            on:change=move |e| { let on = event_target_checked(&e); saved.set(false); c.update(|c| { c.quiet_from = on.then(|| "21:00".into()); c.quiet_to = on.then(|| "07:00".into()); }) }/>
+                        "Quiet hours"
+                    </label>
+                    {move || quiet.get().then(|| view! {
+                        <div class="quiet">{time("pp-from", "From", true)}{time("pp-to", "To", false)}</div>
+                        <p class="muted small">"Messages wait until your quiet hours are over. Your token and turn still come at once."</p>
+                    })}
+                    <div class="row-end">
+                        <Show when=move || saved.get()><span class="muted">"Saved"</span></Show>
+                        <button type="submit" class="btn primary" disabled=move || busy.get()>"Save"</button>
+                    </div>
+                </form>
+            })}
         </section>
     }
 }
@@ -460,6 +574,7 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                         {booking.then(|| view! { <a class="btn primary" href=link>"Book an appointment"</a> })}
                         {rate.map(|r| view! { <Rate r=r failed=Callback::new(failed)/> })}
                         <crate::portal_push::PushCard/>
+                        <Choose/>
                     }.into_any()
                 }
             }

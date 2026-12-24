@@ -4,6 +4,7 @@
 pub mod config;
 pub mod graph;
 pub mod push;
+pub mod reach;
 pub mod templates;
 pub mod whatsapp;
 

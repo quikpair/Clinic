@@ -141,6 +141,179 @@ pub async fn tell(tx: &mut Tx, t: Tell<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Kinds of messages a patient can switch off in the portal: (key, words).
+pub const KINDS: [(&str, &str); 5] = [
+    ("appointments", "Bookings and reminders"),
+    ("queue", "Your token and turn"),
+    ("reports", "Reports and visit summaries"),
+    ("billing", "Bills and payments"),
+    ("feedback", "Asking how the visit was"),
+];
+
+/// Ways a patient can switch off. Notifications on the phone have their own button.
+pub const WAYS: [(&str, &str); 3] = [("whatsapp", "WhatsApp"), ("sms", "SMS"), ("email", "Email")];
+
+pub fn kind_of(event: &str) -> &'static str {
+    match EVENTS.iter().find(|e| e.0 == event).map_or("", |e| e.2) {
+        "Queue" => "queue",
+        "Reports" => "reports",
+        "Bills" => "billing",
+        "After the visit" => "feedback",
+        _ => "appointments",
+    }
+}
+
+/// Events that may also go by SMS or email when WhatsApp does not reach the patient (today's defaults).
+pub fn goes_by(event: &str, way: &str) -> bool {
+    match way {
+        "sms" => matches!(
+            event,
+            "appointment.booked"
+                | "appointment.rescheduled"
+                | "appointment.cancelled"
+                | "appointment.reminder"
+                | "followup.reminder"
+                | "queue.approaching"
+                | "queue.token_called"
+                | "lab.report_released"
+                | "radiology.report_released"
+                | "payment.refunded"
+                | "billing.dues_reminder"
+        ),
+        "email" => matches!(event, "lab.report_released" | "radiology.report_released" | "payment.received"),
+        _ => true,
+    }
+}
+
+const WAYS_OFF: &str = "patient_messages.ways_off";
+
+/// Did the clinic leave this way (`sms`, `email`) on? Both are on until switched off.
+pub async fn way_on(db: &Db, way: &str) -> Result<bool> {
+    let v: Option<String> = sqlx::query_scalar(&db.sql("SELECT value FROM organization_settings WHERE key = ? AND deleted_at IS NULL"))
+        .bind(WAYS_OFF)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(!off_list(v.map(|v| serde_json::from_str::<String>(&v).unwrap_or(v))).await.iter().any(|w| w == way))
+}
+
+pub async fn set_way(tx: &mut Tx, way: &str, on: bool) -> Result<()> {
+    if !matches!(way, "sms" | "email") {
+        return Err(StoreError::Invalid("Unknown way to send".into()));
+    }
+    let mut off = off_list(tx.setting(WAYS_OFF).await?).await;
+    off.retain(|w| w != way);
+    if !on {
+        off.push(way.to_owned());
+    }
+    tx.set_setting(WAYS_OFF, &serde_json::to_string(&off).unwrap_or_else(|_| "[]".into())).await
+}
+
+/// What the person with a phone number chose in the portal. Nothing chosen: everything, at any hour.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
+pub struct Choices {
+    /// Kinds and ways switched off.
+    #[serde(default)]
+    pub off: Vec<String>,
+    /// `HH:MM`, clinic time; both or neither.
+    #[serde(default)]
+    pub quiet_from: Option<String>,
+    #[serde(default)]
+    pub quiet_to: Option<String>,
+}
+
+fn minute_of(t: &str) -> Option<i64> {
+    let (h, m) = t.split_once(':')?;
+    let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+    (t.len() == 5 && (0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 60 + m)
+}
+
+impl Choices {
+    pub fn allows(&self, what: &str) -> bool {
+        !self.off.iter().any(|o| o == what)
+    }
+
+    /// When the quiet hours that hold now are over (Unix ms).
+    pub fn quiet_until(&self, now: i64) -> Option<i64> {
+        let (from, to) = (minute_of(self.quiet_from.as_deref()?)?, minute_of(self.quiet_to.as_deref()?)?);
+        let at = minute_of(super::reminders::local(now).get(11..16)?)?;
+        let quiet = if from <= to { (from..to).contains(&at) } else { at >= from || at < to };
+        quiet.then(|| now - now.rem_euclid(60_000) + (to - at).rem_euclid(24 * 60) * 60_000)
+    }
+}
+
+pub async fn choices(db: &Db, phone: &str) -> Result<Choices> {
+    let q = db.sql("SELECT off, quiet_from, quiet_to FROM portal_preferences WHERE phone = ?");
+    let row: Option<(String, Option<String>, Option<String>)> =
+        sqlx::query_as(&q).bind(super::patients::normalize_phone(phone)).fetch_optional(db.pool()).await?;
+    Ok(row.map_or_else(Choices::default, |(off, quiet_from, quiet_to)| Choices { off: serde_json::from_str(&off).unwrap_or_default(), quiet_from, quiet_to }))
+}
+
+pub async fn set_choices(db: &Db, phone: &str, c: &Choices) -> Result<()> {
+    if c.off.iter().any(|o| !KINDS.iter().chain(WAYS.iter()).any(|k| k.0 == o)) {
+        return Err(StoreError::Invalid("Unknown kind of message".into()));
+    }
+    match (&c.quiet_from, &c.quiet_to) {
+        (None, None) => {}
+        (Some(a), Some(b)) if minute_of(a).is_some() && minute_of(b).is_some() && a != b => {}
+        _ => return Err(StoreError::Invalid("Give both times of your quiet hours, and not the same time twice".into())),
+    }
+    let mut off = c.off.clone();
+    off.sort();
+    off.dedup();
+    let q = db.sql(
+        "INSERT INTO portal_preferences (phone, off, quiet_from, quiet_to, updated_at) VALUES (?, ?, ?, ?, ?) \
+         ON CONFLICT (phone) DO UPDATE SET off = excluded.off, quiet_from = excluded.quiet_from, quiet_to = excluded.quiet_to, updated_at = excluded.updated_at",
+    );
+    sqlx::query(&q)
+        .bind(super::patients::normalize_phone(phone))
+        .bind(serde_json::to_string(&off).unwrap_or_else(|_| "[]".into()))
+        .bind(&c.quiet_from)
+        .bind(&c.quiet_to)
+        .bind(now_ms())
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
+
+/// What to do with a message now.
+#[derive(Debug, PartialEq)]
+pub enum Timing {
+    Now,
+    /// Quiet hours: at this time (Unix ms).
+    At(i64),
+    /// Not at all, and why.
+    Not(&'static str),
+}
+
+/// Quiet hours never hold back the queue, nor news of a booking that starts before they are over. A reminder that had
+/// to wait is dropped when the booking changed meanwhile.
+pub async fn timing(db: &Db, event: &str, key: &str, c: &Choices, now: i64) -> Result<Timing> {
+    if !c.allows(kind_of(event)) {
+        return Ok(Timing::Not("The patient does not want these messages"));
+    }
+    let booking: Option<(String, String)> = if event.starts_with("appointment.") {
+        let q = db.sql("SELECT status, starts_at FROM appointments WHERE id = ? AND deleted_at IS NULL");
+        sqlx::query_as(&q).bind(key.split(':').next().unwrap_or_default()).fetch_optional(db.pool()).await?
+    } else {
+        None
+    };
+    if let ("appointment.reminder", Some((status, starts))) = (event, &booking)
+        && (!matches!(status.as_str(), "booked" | "confirmed") || *starts <= super::reminders::local(now))
+    {
+        return Ok(Timing::Not("The booking changed"));
+    }
+    let Some(at) = c.quiet_until(now).filter(|_| kind_of(event) != "queue") else { return Ok(Timing::Now) };
+    let soon = booking.is_some_and(|(_, starts)| starts > super::reminders::local(now) && starts < super::reminders::local(at + 3_600_000));
+    Ok(if soon { Timing::Now } else { Timing::At(at) })
+}
+
+/// The email address of the patient a message is for.
+pub async fn email_of(db: &Db, message_id: &str) -> Result<Option<String>> {
+    let q = db.sql("SELECT p.email FROM patient_messages m JOIN patients p ON p.id = m.patient_id WHERE m.id = ?");
+    let v: Option<Option<String>> = sqlx::query_scalar(&q).bind(message_id).fetch_optional(db.pool()).await?;
+    Ok(v.flatten().map(|e| e.trim().to_owned()).filter(|e| e.contains('@')))
+}
+
 /// What a notification on the phone says: a title and one line. Like the templates, never test names or results,
 /// since it shows on a locked phone.
 pub fn push_text(event: &str, first_name: &str, detail: &str, clinic: &str) -> (String, String) {
@@ -166,10 +339,10 @@ pub fn push_text(event: &str, first_name: &str, detail: &str, clinic: &str) -> (
     (title.into(), format!("{first_name}: {detail}, {clinic}"))
 }
 
-/// Told on the patient's own phone by a notification instead of WhatsApp.
-pub async fn mark_push(db: &Db, id: &str) -> Result<()> {
+/// Told another way than WhatsApp: `push` (a notification on their phone), `sms` or `email`.
+pub async fn mark_by(db: &Db, id: &str, channel: &str) -> Result<()> {
     let mut tx = db.begin().await?;
-    let cols = [("status", V::T(Some("sent"))), ("channel", V::T(Some("push"))), ("error", V::T(None)), ("sent_at", V::N(Some(now_ms())))];
+    let cols = [("status", V::T(Some("sent"))), ("channel", V::T(Some(channel))), ("error", V::T(None)), ("sent_at", V::N(Some(now_ms())))];
     update(&mut tx, "patient_messages", id, &cols).await?;
     tx.commit().await
 }
@@ -228,6 +401,31 @@ pub fn when(starts_at: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_hours_over_midnight() {
+        let c = Choices { quiet_from: Some("21:30".into()), quiet_to: Some("07:00".into()), ..Default::default() };
+        // 24 Dec 2026, 23:00:20 IST.
+        let night = crate::db::day_ms("2026-12-24") + 23 * 3_600_000 + 20_000;
+        let end = c.quiet_until(night).unwrap();
+        assert_eq!(super::super::reminders::local(end), "2026-12-25T07:00");
+        assert_eq!(end % 60_000, 0);
+        assert!(c.quiet_until(end).is_none(), "over at 7");
+        assert!(c.quiet_until(night - 2 * 3_600_000).is_none(), "21:00 is not yet quiet");
+        assert!(c.quiet_until(end - 60_000).is_some());
+        let noon = Choices { quiet_from: Some("13:00".into()), quiet_to: Some("14:00".into()), ..Default::default() };
+        assert!(noon.quiet_until(night).is_none() && noon.quiet_until(night - 9 * 3_600_000 - 1_800_000).is_some());
+        assert!(Choices::default().quiet_until(night).is_none());
+        assert_eq!((minute_of("7:00"), minute_of("24:00"), minute_of("07:05")), (None, None, Some(425)));
+    }
+
+    #[test]
+    fn kinds_cover_every_event() {
+        assert!(EVENTS.iter().all(|e| KINDS.iter().any(|k| k.0 == kind_of(e.0))));
+        assert_eq!((kind_of("queue.token_called"), kind_of("visit.feedback_request")), ("queue", "feedback"));
+    }
+
     #[test]
     fn dates_read_plainly() {
         assert_eq!(super::when("2026-12-04T10:30"), "4 Dec 2026, 10:30");

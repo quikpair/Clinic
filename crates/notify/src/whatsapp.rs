@@ -5,10 +5,12 @@
 use crate::config::Config;
 use crate::graph::{Graph, GraphError};
 use crate::push::{self, Outcome, Post};
+use crate::reach::{Mail, Sms};
 use crate::templates::template_name;
 use clinicflow_domain::roles::Role;
 use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
 use clinicflow_store::repo::notifications::{self, New, To};
+use clinicflow_store::repo::patient_messages::{Choices, Timing};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
 use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, stock_alerts};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
@@ -70,6 +72,11 @@ pub struct WhatsApp {
     pub tenants: Tenants,
     /// Reaches the browsers' push services (port step 9e).
     push: Arc<dyn Post>,
+    /// For patients WhatsApp does not reach; None when the server has no account for it (port step 8e).
+    pub(crate) sms: Option<Arc<dyn Sms>>,
+    pub(crate) mail: Option<Arc<dyn Mail>>,
+    /// Where patients open this server, for links in SMS and email.
+    public_url: Option<String>,
     /// When each clinic account's reminders and templates were last looked at (Unix ms).
     swept: Arc<Mutex<HashMap<String, i64>>>,
 }
@@ -84,11 +91,20 @@ const STAFF_WORDS: [&str; 5] = ["staff", "agent", "help", "human", "call me"];
 
 impl WhatsApp {
     pub fn new(cfg: Config, graph: Arc<dyn Graph>, tenants: Tenants) -> WhatsApp {
-        WhatsApp { cfg, graph, tenants, push: Arc::new(push::Http::default()), swept: Arc::default() }
+        WhatsApp { cfg, graph, tenants, push: Arc::new(push::Http::default()), sms: None, mail: None, public_url: None, swept: Arc::default() }
     }
 
     pub fn with_push(self, push: Arc<dyn Post>) -> WhatsApp {
         WhatsApp { push, ..self }
+    }
+
+    pub fn with_reach(self, sms: Option<Arc<dyn Sms>>, mail: Option<Arc<dyn Mail>>, public_url: Option<String>) -> WhatsApp {
+        WhatsApp { sms, mail, public_url: public_url.map(|u| u.trim_end_matches('/').to_owned()), ..self }
+    }
+
+    /// Can this server send by SMS, by email?
+    pub fn reach(&self) -> (bool, bool) {
+        (self.sms.is_some(), self.mail.is_some())
     }
 
     pub fn session(&self) -> Session {
@@ -598,6 +614,12 @@ impl WhatsApp {
         let n = jobs.len();
         for job in jobs {
             let p = job.payload();
+            if job.kind == "whatsapp.template"
+                && let Some(at) = self.hold(db, &p).await?
+            {
+                outbox::later(db, &job, at).await?;
+                continue;
+            }
             let res = match job.kind.as_str() {
                 "whatsapp.send" => self.job_send(db, &p).await,
                 "whatsapp.template" => self.job_template(db, &p).await,
@@ -663,7 +685,7 @@ impl WhatsApp {
             }
         }
         if told {
-            patient_messages::mark_push(db, mid).await?;
+            patient_messages::mark_by(db, mid, "push").await?;
         }
         Ok(told)
     }
@@ -688,19 +710,95 @@ impl WhatsApp {
 
     /// Business messages (receipts, reminders) as approved templates: `{to, event, vars: [name, detail, clinic]}`.
     async fn job_template(&self, db: &Db, p: &Value) -> Result<()> {
+        let (Some(to), Some(event)) = (p["to"].as_str(), p["event"].as_str()) else { return Err(WaError::Invalid("bad template job".into())) };
+        let mid = p["message_id"].as_str().unwrap_or_default();
         // The prescription was sent on purpose to WhatsApp, as a file.
-        let paper = p["event"] == prescription::EVENT;
-        if !paper && self.job_push(db, p).await? {
+        if event == prescription::EVENT {
+            return if self.by_whatsapp(db, p, to, event).await? { Ok(()) } else { skip(db, mid, "WhatsApp is not connected").await };
+        }
+        let c = patient_messages::choices(db, to).await?;
+        if let Timing::Not(why) = patient_messages::timing(db, event, p["key"].as_str().unwrap_or_default(), &c, now_ms()).await? {
+            return skip(db, mid, why).await;
+        }
+        if self.job_push(db, p).await? {
             return Ok(());
         }
-        let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1) else {
-            // No WhatsApp connected: nothing to send.
-            if let Some(mid) = p["message_id"].as_str() {
-                patient_messages::mark(db, mid, "skipped", Some("WhatsApp is not connected")).await?;
+        let mut refused = None;
+        let mut why = "The patient does not want WhatsApp messages";
+        if c.allows("whatsapp") {
+            match self.by_whatsapp(db, p, to, event).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => why = "WhatsApp is not connected",
+                Err(WaError::Graph(g)) if g.permanent => refused = Some(WaError::Graph(g)),
+                Err(e) => return Err(e),
             }
+        }
+        if self.by_sms(db, p, to, event, &c).await? || self.by_email(db, p, event, &c).await? {
             return Ok(());
-        };
-        let (Some(to), Some(event)) = (p["to"].as_str(), p["event"].as_str()) else { return Err(WaError::Invalid("bad template job".into())) };
+        }
+        match refused {
+            Some(e) => Err(e),
+            None => skip(db, mid, why).await,
+        }
+    }
+
+    /// The patient's quiet hours: when to send instead.
+    async fn hold(&self, db: &Db, p: &Value) -> Result<Option<i64>> {
+        let (Some(to), Some(event)) = (p["to"].as_str(), p["event"].as_str()) else { return Ok(None) };
+        if event == prescription::EVENT {
+            return Ok(None);
+        }
+        let c = patient_messages::choices(db, to).await?;
+        Ok(match patient_messages::timing(db, event, p["key"].as_str().unwrap_or_default(), &c, now_ms()).await? {
+            Timing::At(at) => Some(at),
+            _ => None,
+        })
+    }
+
+    /// The patient portal of this clinic account, when the server knows its own address.
+    async fn portal_link(&self, db: &Db) -> Result<String> {
+        let Some(base) = &self.public_url else { return Ok(String::new()) };
+        for t in self.tenants.all_active().await? {
+            if t.has_module("patient_portal") && self.tenants.db(&t).await?.same(db) {
+                return Ok(format!("{base}/p/{}", t.slug));
+            }
+        }
+        Ok(String::new())
+    }
+
+    /// False: SMS is not for this message, this clinic or this patient, or it was refused.
+    async fn by_sms(&self, db: &Db, p: &Value, to: &str, event: &str, c: &Choices) -> Result<bool> {
+        let kind = patient_messages::kind_of(event);
+        let Some(sms) = self.sms.as_ref().filter(|s| patient_messages::goes_by(event, "sms") && c.allows("sms") && s.ready(kind)) else { return Ok(false) };
+        if !patient_messages::way_on(db, "sms").await? {
+            return Ok(false);
+        }
+        let var = |i: usize| p["vars"][i].as_str().unwrap_or_default();
+        let link = self.portal_link(db).await?;
+        let sent = sms.send(to, kind, &[("name", var(0)), ("detail", var(1)), ("clinic", var(2)), ("link", &link)]).await;
+        reached(db, p, "sms", sent).await
+    }
+
+    async fn by_email(&self, db: &Db, p: &Value, event: &str, c: &Choices) -> Result<bool> {
+        let mid = p["message_id"].as_str().unwrap_or_default();
+        let Some(mail) = self.mail.as_ref().filter(|_| patient_messages::goes_by(event, "email") && c.allows("email")) else { return Ok(false) };
+        if !patient_messages::way_on(db, "email").await? {
+            return Ok(false);
+        }
+        let Some(to) = patient_messages::email_of(db, mid).await? else { return Ok(false) };
+        let var = |i: usize| p["vars"][i].as_str().unwrap_or_default();
+        let (title, _) = patient_messages::push_text(event, "", "", "");
+        let link = self.portal_link(db).await?;
+        let open = if link.is_empty() { String::new() } else { format!("Open it here: {link}\n\n") };
+        let body = format!("Hello {},\n\n{title}: {}.\n\n{open}{}\n", var(0), var(1), var(2));
+        let sent = mail.send(&to, var(2), &title, &body).await;
+        reached(db, p, "email", sent).await
+    }
+
+    /// Send the approved template. False: no WhatsApp number is connected.
+    async fn by_whatsapp(&self, db: &Db, p: &Value, to: &str, event: &str) -> Result<bool> {
+        let paper = event == prescription::EVENT;
+        let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1) else { return Ok(false) };
         let Some(name) = template_name(event) else { return Err(WaError::Invalid(format!("no template for {event}"))) };
         let params: Vec<Value> = p["vars"].as_array().into_iter().flatten().map(|v| json!({"type": "text", "text": v.as_str().unwrap_or_default()})).collect();
         let mut components = vec![json!({"type": "body", "parameters": params})];
@@ -748,18 +846,32 @@ impl WhatsApp {
         if let Some(mid) = p["message_id"].as_str() {
             patient_messages::mark(db, mid, "sent", None).await?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Is there a real WhatsApp number to send sign-in codes from?
     pub async fn can_send_codes(&self, db: &Db) -> Result<bool> {
-        Ok(self.cfg.driver == crate::Driver::Meta && wa::active_number_count(db).await? > 0)
+        let sms = self.sms.as_ref().is_some_and(|s| s.ready("otp"));
+        Ok(sms || (self.cfg.driver == crate::Driver::Meta && wa::active_number_count(db).await? > 0))
     }
 
-    /// Send a sign-in code now, as Meta's authentication template (the code in the text and on the copy button).
-    /// Straight to Meta, not through the outbox, so the code is never stored.
+    /// Send a sign-in code now: on WhatsApp, else by SMS. Straight away, not through the outbox, so the code is never
+    /// stored.
     pub async fn send_code(&self, db: &Db, phone: &str, code: &str) -> Result<()> {
-        let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1) else {
+        let e = match self.code_by_whatsapp(db, phone, code).await {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        let Some(sms) = self.sms.as_ref().filter(|s| s.ready("otp")) else { return Err(e) };
+        sms.send(phone, "otp", &[("code", code)])
+            .await
+            .map_err(|f| WaError::Graph(GraphError { status: 0, code: None, message: f.message, permanent: f.permanent }))
+    }
+
+    /// Meta's authentication template: the code in the text and on the copy button.
+    async fn code_by_whatsapp(&self, db: &Db, phone: &str, code: &str) -> Result<()> {
+        let number = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1);
+        let Some(number) = number.filter(|_| self.cfg.driver == crate::Driver::Meta || self.sms.is_none()) else {
             return Err(WaError::Conflict("WhatsApp is not connected".into()));
         };
         let param = json!([{"type": "text", "text": code}]);
@@ -835,6 +947,25 @@ impl WhatsApp {
             }
         }
         Ok(n)
+    }
+}
+
+async fn skip(db: &Db, message_id: &str, why: &str) -> Result<()> {
+    Ok(patient_messages::mark(db, message_id, "skipped", Some(why)).await?)
+}
+
+/// Write down how an SMS or email went. A refusal lets the next way have a try; a bad line is tried again later.
+async fn reached(db: &Db, p: &Value, way: &str, sent: std::result::Result<(), crate::reach::Failed>) -> Result<bool> {
+    match sent {
+        Ok(()) => {
+            patient_messages::mark_by(db, p["message_id"].as_str().unwrap_or_default(), way).await?;
+            Ok(true)
+        }
+        Err(e) if e.permanent => {
+            tracing::warn!(way, error = %e.message, "message refused");
+            Ok(false)
+        }
+        Err(e) => Err(WaError::Graph(GraphError { status: 0, code: None, message: e.message, permanent: false })),
     }
 }
 

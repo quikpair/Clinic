@@ -129,7 +129,10 @@ pub async fn run(a: Options) -> std::io::Result<()> {
             Arc::new(FakeGraph::default())
         }
     };
-    let whatsapp = WhatsApp::new(cfg, graph, tenants.clone());
+    // SMS and email for patients WhatsApp does not reach. The demo sends to nobody.
+    let sms = clinicflow_notify::reach::Msg91::from_env().filter(|_| !a.demo).map(|s| Arc::new(s) as Arc<dyn clinicflow_notify::reach::Sms>);
+    let mail = clinicflow_notify::reach::Smtp::from_env().filter(|_| !a.demo).map(|m| Arc::new(m) as Arc<dyn clinicflow_notify::reach::Mail>);
+    let whatsapp = WhatsApp::new(cfg, graph, tenants.clone()).with_reach(sms, mail, env("PUBLIC_URL"));
 
     // Background worker: WhatsApp inbox and outbox for every tenant.
     let worker = whatsapp.clone();

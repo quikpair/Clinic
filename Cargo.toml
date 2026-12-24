@@ -32,6 +32,8 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 chacha20poly1305 = "0.10"
 axum = { version = "0.8", features = ["macros"] }
 tower-http = { version = "0.6", features = ["cors", "trace", "fs"] }
+# Email. No native TLS: rustls with ring, as the rest.
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 argon2 = "0.5"
 rand = "0.8"

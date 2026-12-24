@@ -73,6 +73,17 @@ pub async fn fail(db: &Db, job: &Job, error: &str, permanent: bool) -> Result<()
     Ok(())
 }
 
+/// Put a claimed job back until `run_at` (quiet hours); it does not count as a try.
+pub async fn later(db: &Db, job: &Job, run_at: i64) -> Result<()> {
+    sqlx::query(&db.sql("UPDATE outbox SET status = 'pending', attempts = ?, run_at = ? WHERE id = ?"))
+        .bind(job.attempts - 1)
+        .bind(run_at)
+        .bind(&job.id)
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
+
 /// Jobs left `running` by a crashed worker go back to the queue.
 pub async fn recover_stuck(db: &Db, older_than_ms: i64) -> Result<u64> {
     let r = sqlx::query(&db.sql("UPDATE outbox SET status = 'retry' WHERE status = 'running' AND run_at < ?"))

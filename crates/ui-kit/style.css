@@ -720,3 +720,5 @@ tr.muted td{color:var(--muted)}
   .rx-slip{text-align:center;font-size:9pt}.rx-print.rx-slip h2{font-size:13pt;margin:0 0 4px}.rx-slip hr{border:0;border-top:1px dashed #000}.rx-slip>p{margin:0 0 4px}.rx-slip .bars{height:12mm}.rx-prep{border:1px dashed #000;padding:6px;margin-top:8px;text-align:left}
   .rx-print footer{display:flex;justify-content:space-between;margin-top:60px;text-align:right}
 }
+.quiet{display:flex;gap:12px;flex-wrap:wrap}
+.quiet .field{flex:1 1 120px}

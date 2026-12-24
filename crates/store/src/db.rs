@@ -47,6 +47,11 @@ pub struct Db {
 }
 
 impl Db {
+    /// Is this the same open database?
+    pub fn same(&self, other: &Db) -> bool {
+        Arc::ptr_eq(&self.clock, &other.clock)
+    }
+
     /// `postgres://…` or `sqlite://path/file.db`. The SQLite file is created when missing.
     pub async fn connect(url: &str, device_id: &str) -> Result<Db> {
         Db::open(url, device_id, None).await

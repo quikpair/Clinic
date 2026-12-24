@@ -10,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_notify::push;
 use clinicflow_store::Db;
+use clinicflow_store::repo::patient_messages as pm;
 use clinicflow_store::repo::{feedback, patients, portal, prescription};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -27,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         .route("/portal/{slug}/bookings/{id}/cancel", post(cancel))
         .route("/portal/{slug}/visits/{id}/feedback", post(rate))
         .route("/portal/{slug}/manifest", get(manifest))
+        .route("/portal/{slug}/messages", get(choices).post(set_choices))
         .route("/portal/{slug}/push", get(push_key).post(push_on).delete(push_off))
 }
 
@@ -107,6 +109,29 @@ struct SignOut {
 async fn sign_out(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap, Json(b): Json<SignOut>) -> ApiResult<Json<Value>> {
     let (db, _) = patient(&s, &slug, &h).await?;
     portal::sign_out(&db, token(&h).unwrap_or_default(), b.everywhere).await?;
+    ok(true)
+}
+
+/// Which messages this phone wants, and its quiet hours.
+async fn choices(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (db, phone) = patient(&s, &slug, &h).await?;
+    let (sms, email) = s.whatsapp.reach();
+    let ways: Vec<Value> = pm::WAYS
+        .iter()
+        .filter(|w| match w.0 {
+            "sms" => sms,
+            "email" => email,
+            _ => true,
+        })
+        .map(|w| json!({"key": w.0, "label": w.1}))
+        .collect();
+    let kinds: Vec<Value> = pm::KINDS.iter().map(|k| json!({"key": k.0, "label": k.1})).collect();
+    ok(json!({"kinds": kinds, "ways": ways, "choices": pm::choices(&db, &phone).await?}))
+}
+
+async fn set_choices(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap, Json(c): Json<pm::Choices>) -> ApiResult<Json<Value>> {
+    let (db, phone) = patient(&s, &slug, &h).await?;
+    pm::set_choices(&db, &phone, &c).await?;
     ok(true)
 }
 

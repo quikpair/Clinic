@@ -10,6 +10,7 @@ clinicflow-domain.workspace = true
 clinicflow-store.workspace = true
 async-trait.workspace = true
 reqwest.workspace = true
+lettre.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -22,4 +23,4 @@ sqlx.workspace = true
 ring = "0.17"
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util"] }

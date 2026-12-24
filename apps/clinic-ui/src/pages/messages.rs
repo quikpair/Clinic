@@ -18,9 +18,19 @@ struct Switch {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Way {
+    way: String,
+    label: String,
+    /// The server has an account for it.
+    ready: bool,
+    on: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Switches {
     switches: Vec<Switch>,
     whatsapp_connected: bool,
+    ways: Vec<Way>,
     review_url: Option<String>,
 }
 
@@ -45,6 +55,8 @@ struct Sent {
 fn status_badge(m: &Sent) -> impl IntoView + use<> {
     let (tone, text) = match m.status.as_str() {
         "sent" if m.channel == "push" => ("ok", "Shown on their phone".to_string()),
+        "sent" if m.channel == "sms" => ("ok", "Sent by SMS".to_string()),
+        "sent" if m.channel == "email" => ("ok", "Sent by email".to_string()),
         "sent" => ("ok", "Sent".to_string()),
         "queued" => ("info", "Waiting to send".to_string()),
         "failed" => ("bad", "Not sent".to_string()),
@@ -94,7 +106,7 @@ pub fn MessagesPart() -> impl IntoView {
     view! {
         <ErrorNote error=error/>
         {move || data.get().filter(|d| !d.whatsapp_connected).map(|_| view! {
-            <p class="note-warn">"WhatsApp is not connected. Until you connect it on the WhatsApp page, messages reach only patients who turned on notifications in the portal."</p>
+            <p class="note-warn">"WhatsApp is not connected. Until you connect it on the WhatsApp page, most messages reach only patients who turned on notifications in the portal."</p>
         })}
         <div class="panel">
             <div class="section">
@@ -132,6 +144,24 @@ pub fn MessagesPart() -> impl IntoView {
                 }).collect_view()
             })}
         </div>
+        {move || data.get().map(|d| view! {
+            <div class="panel section">
+                <h3>"When WhatsApp does not reach them"</h3>
+                <p class="muted">"SMS for bookings, the queue, reports and unpaid bills. Email for reports and receipts, when the patient gave an address."</p>
+                <div class="switch-list">
+                    {d.ways.into_iter().map(|w| {
+                        let way = w.way.clone();
+                        view! {
+                            <label class="check">
+                                <input type="checkbox" prop:checked=w.ready && w.on disabled=move || busy.get() || !w.ready
+                                    on:change=move |e| save("/patient-messages/ways".into(), json!({"way": way, "on": event_target_checked(&e)}), busy, error, move |_| load())/>
+                                {if w.ready { w.label } else { format!("{} (ask ClinicFlow to set it up)", w.label) }}
+                            </label>
+                        }
+                    }).collect_view()}
+                </div>
+            </div>
+        })}
         <form class="panel section" on:submit=keep_link>
             <h3>"Google review link"</h3>
             {text_with("Your clinic's review link", form, "url", "url", "Shown to everyone after they rate a visit. Google does not allow asking only happy patients. Ratings are in Reports › Feedback.", Signal::derive(|| false))}

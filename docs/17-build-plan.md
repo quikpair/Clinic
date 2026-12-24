@@ -87,7 +87,8 @@ Nothing here is used by a clinic yet.
 | 46 | One clinic can be the central store: what the others need (one transfer each), what to buy for them (one draft order for each supplier), and how well it supplied them in 30 days. Each clinic can have its own reorder level (port step 7h, `docs/mockups/central-store.html`) | done |
 | 47 | The prescription as an A5 PDF, made without any outside library: opened by staff, opened by the patient in the portal, and sent on WhatsApp with one press (template `cf_prescription`: a document header, then name, date and clinic) | done |
 | 48 | WhatsApp message templates: the wording ClinicFlow needs, what Meta says about each (asked again every 6 hours), and one press to send the missing or refused ones for approval; templates approved for today's app keep working, with their link button (port step 8d, `docs/mockups/whatsapp-templates.html`) | done |
-| 49 | Port of the rest of today's app (below) | after |
+| 49 | Messages when WhatsApp does not reach the patient: SMS (MSG91), then email, each with an on/off switch for the clinic; in the portal the patient chooses the kinds of messages, the ways, and quiet hours (the queue and early bookings are never held back). Sign-in codes go by SMS when WhatsApp cannot. Server settings as in today's app: `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_*`, `MAIL_*`, and `PUBLIC_URL` for links (port step 8e, `docs/mockups/message-choices.html`) | done |
+| 50 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -130,7 +131,6 @@ Order of the port, each with its screens from the agreed mock-ups:
 
 The "Not yet" notes in the table were true when each row was written; several have been done since. This list counts.
 
-- **Messages:** SMS and email, quiet hours and patient preferences.
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying online (needs the payment provider).
 - **Reports and import:** reports by email.
