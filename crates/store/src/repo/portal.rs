@@ -3,9 +3,9 @@
 //! changed at the desk loses access at once. Only given reports are shown, and opening one is written to "Who opened".
 
 use super::bookings::{self, Appointment};
-use super::{lab, patient_record, patients, queue, radiology, reminders};
+use super::{feedback, lab, patient_record, patients, queue, radiology, reminders};
 use crate::{Db, Result, StoreError, now_ms, today};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -58,6 +58,62 @@ pub async fn sign_out(db: &Db, token: &str, everywhere: bool) -> Result<()> {
         "DELETE FROM portal_sessions WHERE token_hash = ?"
     };
     sqlx::query(&db.sql(sql)).bind(hash(token)).execute(db.pool()).await?;
+    // Their phones get no more notifications.
+    sqlx::query("DELETE FROM portal_push WHERE session_id NOT IN (SELECT id FROM portal_sessions)").execute(db.pool()).await?;
+    Ok(())
+}
+
+/// A phone that asked for notifications (web push), as its browser gave it.
+#[derive(Debug, Clone, Deserialize, sqlx::FromRow)]
+pub struct Phone {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    #[serde(skip)]
+    pub link: String,
+}
+
+/// Send this sign-in's messages to a phone; `link` is the page a tap opens.
+pub async fn push_on(db: &Db, token: &str, p: &Phone, link: &str) -> Result<()> {
+    let session: Option<String> = sqlx::query_scalar(&db.sql("SELECT id FROM portal_sessions WHERE token_hash = ? AND expires_at > ?"))
+        .bind(hash(token))
+        .bind(now_ms())
+        .fetch_optional(db.pool())
+        .await?;
+    sqlx::query(&db.sql(
+        "INSERT INTO portal_push (id, session_id, endpoint, p256dh, auth, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT (endpoint) DO UPDATE SET session_id = excluded.session_id, p256dh = excluded.p256dh, auth = excluded.auth, link = excluded.link",
+    ))
+    .bind(clinicflow_domain::new_id())
+    .bind(session.ok_or(StoreError::NotFound)?)
+    .bind(&p.endpoint)
+    .bind(&p.p256dh)
+    .bind(&p.auth)
+    .bind(link)
+    .bind(now_ms())
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
+/// Stop notifications on the phones of this sign-in.
+pub async fn push_off(db: &Db, token: &str) -> Result<()> {
+    let q = db.sql("DELETE FROM portal_push WHERE session_id IN (SELECT id FROM portal_sessions WHERE token_hash = ?)");
+    sqlx::query(&q).bind(hash(token)).execute(db.pool()).await?;
+    Ok(())
+}
+
+/// Phones to tell about something for the patients of this number: signed in now, with the number they have now.
+pub async fn phones_of(db: &Db, phone: &str) -> Result<Vec<Phone>> {
+    let q = db.sql(
+        "SELECT p.endpoint, p.p256dh, p.auth, p.link FROM portal_push p JOIN portal_sessions s ON s.id = p.session_id WHERE s.phone = ? AND s.expires_at > ?",
+    );
+    Ok(sqlx::query_as(&q).bind(patients::normalize_phone(phone)).bind(now_ms()).fetch_all(db.pool()).await?)
+}
+
+/// The browser gave this phone's address up.
+pub async fn push_gone(db: &Db, endpoint: &str) -> Result<()> {
+    sqlx::query(&db.sql("DELETE FROM portal_push WHERE endpoint = ?")).bind(endpoint).execute(db.pool()).await?;
     Ok(())
 }
 
@@ -134,6 +190,8 @@ pub struct ReportRow {
 #[derive(Debug, Clone, Serialize)]
 pub struct Overview {
     pub upcoming: Vec<Upcoming>,
+    /// The last visit, to be rated.
+    pub rate: Option<feedback::ToRate>,
     pub tokens: Vec<TokenToday>,
     pub visits: Vec<Visit>,
     pub reports: Vec<ReportRow>,
@@ -211,7 +269,7 @@ pub async fn overview(db: &Db, phone: &str, patient_id: &str) -> Result<Overview
     reports.sort_by(|a, b| b.day.cmp(&a.day));
     let bills: Vec<_> = patient_record::bills(db, patient_id).await?.into_iter().filter(|b| b.status != "void").collect();
     let due = bills.iter().map(|b| b.balance.max(0)).sum();
-    Ok(Overview { upcoming, tokens, visits, reports, bills, due })
+    Ok(Overview { rate: feedback::to_rate(db, patient_id).await?, upcoming, tokens, visits, reports, bills, due })
 }
 
 #[derive(Debug, Clone, Serialize)]

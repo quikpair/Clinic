@@ -4,11 +4,12 @@
 
 use crate::config::Config;
 use crate::graph::{Graph, GraphError};
+use crate::push::{self, Outcome, Post};
 use clinicflow_domain::roles::Role;
 use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
 use clinicflow_store::repo::notifications::{self, New, To};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
-use clinicflow_store::repo::{patient_messages, reminders};
+use clinicflow_store::repo::{feedback, patient_messages, portal, reminders};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -66,6 +67,8 @@ pub struct WhatsApp {
     pub cfg: Config,
     pub graph: Arc<dyn Graph>,
     pub tenants: Tenants,
+    /// Reaches the browsers' push services (port step 9e).
+    push: Arc<dyn Post>,
     /// When each clinic account's reminders were last looked at (Unix ms).
     swept: Arc<Mutex<HashMap<String, i64>>>,
 }
@@ -78,7 +81,11 @@ const STAFF_WORDS: [&str; 5] = ["staff", "agent", "help", "human", "call me"];
 
 impl WhatsApp {
     pub fn new(cfg: Config, graph: Arc<dyn Graph>, tenants: Tenants) -> WhatsApp {
-        WhatsApp { cfg, graph, tenants, swept: Arc::default() }
+        WhatsApp { cfg, graph, tenants, push: Arc::new(push::Http::default()), swept: Arc::default() }
+    }
+
+    pub fn with_push(self, push: Arc<dyn Post>) -> WhatsApp {
+        WhatsApp { push, ..self }
     }
 
     pub fn session(&self) -> Session {
@@ -315,10 +322,42 @@ impl WhatsApp {
             .await?;
         }
         tx.commit().await?;
+        let reply = content.reply_id.as_deref().unwrap_or_default();
+        if let Some(visit) = reply.strip_prefix("feedback:") {
+            return self.ask_rating(db, number, &conv.id, from, visit).await;
+        }
+        if let Some((visit, stars)) = reply.strip_prefix("rate:").and_then(|r| r.split_once(':')) {
+            return self.take_rating(db, number, &conv.id, from, visit, stars).await;
+        }
         if state == "bot" && number.bot_scope != "off" && rules::bot_may_answer(conv.bot_paused_until, now_ms()) {
             self.bot(db, number, &conv.id, from, content).await?;
         }
         Ok(())
+    }
+
+    /// "Rate my visit" was tapped: 5 to 1 stars from a list.
+    async fn ask_rating(&self, db: &Db, number: &Number, conv_id: &str, to: &str, visit: &str) -> Result<()> {
+        let rows: Vec<Value> = [(5, "Very good"), (4, "Good"), (3, "Okay"), (2, "Poor"), (1, "Very poor")]
+            .iter()
+            .map(|(n, word)| json!({"id": format!("rate:{visit}:{n}"), "title": "⭐".repeat(*n), "description": word}))
+            .collect();
+        let body = json!({"type": "interactive", "interactive": {
+            "type": "list", "body": {"text": "How was your visit?"}, "action": {"button": "Choose stars", "sections": [{"title": "Stars", "rows": rows}]},
+        }});
+        self.queue(db, number, conv_id, to, "interactive", Some("How was your visit?"), &body, "bot", None).await
+    }
+
+    async fn take_rating(&self, db: &Db, number: &Number, conv_id: &str, from: &str, visit: &str, stars: &str) -> Result<()> {
+        let answer = match feedback::rate(db, from, visit, stars.parse().unwrap_or(0), None, "whatsapp").await {
+            Ok(()) => match feedback::review_url(db).await? {
+                Some(url) => format!("Thank you for telling us. You can also review us on Google: {url}"),
+                None => "Thank you for telling us.".into(),
+            },
+            Err(StoreError::Conflict(e)) => e,
+            Err(StoreError::NotFound) => "This visit can no longer be rated.".into(),
+            Err(e) => return Err(e.into()),
+        };
+        self.queue_text(db, number, conv_id, from, &answer, "bot", None).await
     }
 
     /// The bot's first answers. Booking flows inside WhatsApp come with the booking engine (doc 17, slice 11);
@@ -597,8 +636,54 @@ impl WhatsApp {
         Ok(())
     }
 
+    /// Tell the patient on their own phone first, when they are signed in to the portal with notifications on. False:
+    /// no phone took it, so WhatsApp is next.
+    async fn job_push(&self, db: &Db, p: &Value) -> Result<bool> {
+        let (Some(to), Some(event), Some(mid)) = (p["to"].as_str(), p["event"].as_str(), p["message_id"].as_str()) else { return Ok(false) };
+        let phones = portal::phones_of(db, to).await?;
+        if phones.is_empty() {
+            return Ok(false);
+        }
+        let var = |i: usize| p["vars"][i].as_str().unwrap_or_default();
+        let (title, body) = patient_messages::push_text(event, var(0), var(1), var(2));
+        let keys = push::keys(&self.tenants).await?;
+        let mut told = false;
+        for phone in phones {
+            match push::send(self.push.as_ref(), &keys, &phone, &title, &body).await {
+                Outcome::Sent => told = true,
+                Outcome::Gone => portal::push_gone(db, &phone.endpoint).await?,
+                Outcome::Failed(e) => tracing::warn!(error = %e, "notification not sent"),
+            }
+        }
+        if told {
+            patient_messages::mark_push(db, mid).await?;
+        }
+        Ok(told)
+    }
+
+    /// The key a browser subscribes with.
+    pub async fn push_key(&self) -> Result<String> {
+        Ok(push::keys(&self.tenants).await?.public)
+    }
+
+    /// The first notification, to show the patient it works.
+    pub async fn push_hello(&self, phone: &portal::Phone, clinic: &str) -> Result<()> {
+        let keys = push::keys(&self.tenants).await?;
+        match push::send(self.push.as_ref(), &keys, phone, "Notifications are on", &format!("Your token, bookings and reports from {clinic}.")).await {
+            Outcome::Sent => Ok(()),
+            Outcome::Gone => Err(WaError::Invalid("This phone did not accept notifications. Turn them on in the browser's settings.".into())),
+            Outcome::Failed(e) => {
+                tracing::warn!(error = %e, "first notification not sent");
+                Err(WaError::Invalid("Notifications could not be turned on. Please try again.".into()))
+            }
+        }
+    }
+
     /// Business messages (receipts, reminders) as approved templates: `{to, event, vars: [name, detail, clinic]}`.
     async fn job_template(&self, db: &Db, p: &Value) -> Result<()> {
+        if self.job_push(db, p).await? {
+            return Ok(());
+        }
         let Some(number) = wa::numbers(db).await?.into_iter().find(|n| n.is_active == 1) else {
             // No WhatsApp connected: nothing to send.
             if let Some(mid) = p["message_id"].as_str() {
@@ -609,7 +694,12 @@ impl WhatsApp {
         let (Some(to), Some(event)) = (p["to"].as_str(), p["event"].as_str()) else { return Err(WaError::Invalid("bad template job".into())) };
         let Some(name) = template_name(event) else { return Err(WaError::Invalid(format!("no template for {event}"))) };
         let params: Vec<Value> = p["vars"].as_array().into_iter().flatten().map(|v| json!({"type": "text", "text": v.as_str().unwrap_or_default()})).collect();
-        let body = json!({"type": "template", "template": {"name": name, "language": {"code": "en"}, "components": [{"type": "body", "parameters": params}]}});
+        let mut components = vec![json!({"type": "body", "parameters": params})];
+        if let ("visit.feedback_request", Some(visit)) = (event, p["key"].as_str()) {
+            let payload = json!([{"type": "payload", "payload": format!("feedback:{visit}")}]);
+            components.push(json!({"type": "button", "sub_type": "quick_reply", "index": "0", "parameters": payload}));
+        }
+        let body = json!({"type": "template", "template": {"name": name, "language": {"code": "en"}, "components": components}});
         let conv = wa::conversation(db, &number.id, to, "closed").await?;
         let token = self.token(db, &number).await?;
         let wamid = self.graph.send(&token, &number.phone_number_id, to, &body).await?;
@@ -706,6 +796,9 @@ impl WhatsApp {
             if !clinicflow_store::sync::is_node(&db).await? {
                 if self.sweep_due(&t.slug) {
                     n += reminders::sweep(&db, now_ms()).await?;
+                    if t.has_module("patient_portal") || t.has_module("whatsapp") {
+                        n += reminders::ask_feedback(&db, now_ms()).await?;
+                    }
                 }
                 n += self.run_outbox(&db).await?;
             }
@@ -731,6 +824,7 @@ pub fn template_name(event: &str) -> Option<&'static str> {
         "payment.received" => "cf_payment_received",
         "payment.refunded" => "cf_payment_refunded",
         "followup.reminder" => "cf_followup_reminder",
+        "visit.feedback_request" => "cf_visit_feedback",
         _ => return None,
     })
 }

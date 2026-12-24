@@ -3,6 +3,7 @@
 //! refunds by the day the money moved. Waiting times are medians.
 
 use super::bills::module_label;
+use super::feedback::average;
 use super::patients::shown_name;
 use crate::{Db, Result, StoreError, day_ms, day_of, today};
 use clinicflow_domain::booking::add_days;
@@ -234,7 +235,7 @@ pub async fn summary(db: &Db, p: &Period) -> Result<Summary> {
     })
 }
 
-/// One of the tables: days | doctors | services | gst | discounts | medicines | purchases.
+/// One of the tables: days | doctors | services | gst | discounts | medicines | purchases | feedback.
 pub async fn table(db: &Db, kind: &str, p: &Period) -> Result<Table> {
     match kind {
         "days" => days(db, p).await,
@@ -244,6 +245,7 @@ pub async fn table(db: &Db, kind: &str, p: &Period) -> Result<Table> {
         "discounts" => discounts(db, p).await,
         "medicines" => medicines(db, p).await,
         "purchases" => purchases(db, p).await,
+        "feedback" => feedback(db, p).await,
         _ => Err(StoreError::NotFound),
     }
 }
@@ -265,6 +267,8 @@ struct Doctor {
     bookings: i64,
     missed: i64,
     billed: i64,
+    /// Sum of ratings, how many.
+    rated: (i64, i64),
 }
 
 async fn doctors(db: &Db, p: &Period) -> Result<Table> {
@@ -293,6 +297,18 @@ async fn doctors(db: &Db, p: &Period) -> Result<Table> {
     for (id, amount) in billed {
         all.entry(id).or_default().billed = amount;
     }
+    let (a, b) = p.ms();
+    let rated: Vec<(String, i64, i64)> = ask!(
+        db,
+        p,
+        "SELECT practitioner_id, CAST(SUM(rating) AS BIGINT), CAST(COUNT(*) AS BIGINT) FROM visit_feedback WHERE practitioner_id IS NOT NULL AND deleted_at IS NULL \
+         AND created_at >= ? AND created_at < ? AND (? IS NULL OR clinic_id = ?) GROUP BY practitioner_id",
+        a,
+        b
+    );
+    for (id, sum, n) in rated {
+        all.entry(id).or_default().rated = (sum, n);
+    }
     let names: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM practitioners").fetch_all(db.pool()).await?;
     let name = |id: &str| names.iter().find(|n| n.0 == id).map(|n| n.1.clone()).unwrap_or_else(|| "No doctor".into());
     let mut rows: Vec<(i64, Vec<Cell>)> = all
@@ -300,7 +316,15 @@ async fn doctors(db: &Db, p: &Period) -> Result<Table> {
         .map(|(id, d)| {
             (
                 d.visits,
-                vec![name(&id).into(), d.visits.into(), median(d.waits).into(), d.bookings.into(), percent(d.missed, d.bookings).into(), d.billed.into()],
+                vec![
+                    name(&id).into(),
+                    d.visits.into(),
+                    median(d.waits).into(),
+                    d.bookings.into(),
+                    percent(d.missed, d.bookings).into(),
+                    d.billed.into(),
+                    average(d.rated.0, d.rated.1).into(),
+                ],
             )
         })
         .collect();
@@ -312,9 +336,35 @@ async fn doctors(db: &Db, p: &Period) -> Result<Table> {
         ("Bookings", Kind::Number),
         ("No-shows", Kind::Percent),
         ("Billed", Kind::Money),
+        ("Patients' rating", Kind::Text),
     ];
     Ok(Table::new(&columns, rows.into_iter().map(|r| r.1).collect(), "Billed is the bill lines in the doctor's name, GST included. Refunds are not taken off.")
         .with_totals())
+}
+
+/// Every rating of the period, newest first, with the average in the note.
+async fn feedback(db: &Db, p: &Period) -> Result<Table> {
+    type Row = (i64, String, String, Option<String>, i64, Option<String>);
+    let (a, b) = p.ms();
+    let rows: Vec<Row> = ask!(
+        db,
+        p,
+        "SELECT f.created_at, pt.full_name, pt.mrn, d.name, f.rating, f.comment FROM visit_feedback f JOIN patients pt ON pt.id = f.patient_id \
+         LEFT JOIN practitioners d ON d.id = f.practitioner_id WHERE f.deleted_at IS NULL AND f.created_at >= ? AND f.created_at < ? \
+         AND (? IS NULL OR f.clinic_id = ?) ORDER BY f.created_at DESC",
+        a,
+        b
+    );
+    let note = average(rows.iter().map(|r| r.4).sum(), rows.len() as i64).map(|a| format!("Average {a}. Each visit can be rated once.")).unwrap_or_default();
+    let rows = rows
+        .into_iter()
+        .map(|(at, name, mrn, doctor, rating, comment)| {
+            vec![day_of(at).into(), shown_name(&name).into(), mrn.into(), doctor.into(), rating.into(), comment.into()]
+        })
+        .collect();
+    let columns =
+        [("Rated on", Kind::Day), ("Patient", Kind::Text), ("Number", Kind::Text), ("Doctor", Kind::Text), ("Stars", Kind::Number), ("Comment", Kind::Text)];
+    Ok(Table::new(&columns, rows, &note))
 }
 
 async fn services(db: &Db, p: &Period) -> Result<Table> {

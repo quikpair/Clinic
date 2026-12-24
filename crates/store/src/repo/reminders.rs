@@ -1,6 +1,6 @@
 //! Reminders on a timer (today's appointments:tick, port step 8b): bookings a day and about 2 hours before, planned
 //! return visits 2 days before they are due. The worker calls [`sweep`] every few minutes; each reminder is a patient
-//! message with its own once-only key, so running it often is harmless.
+//! message with its own once-only key, so running it often is harmless. Also asks for feedback after a visit (step 9e).
 
 use super::bookings::{self, Appointment};
 use super::patient_messages::{Tell, tell, when};
@@ -84,6 +84,34 @@ pub async fn sweep(db: &Db, now: i64) -> Result<usize> {
     }
     tx.commit().await?;
     Ok(n)
+}
+
+/// Ask how the visit was, 2 hours after it ended (in the daytime, within a day), once per visit.
+pub async fn ask_feedback(db: &Db, now: i64) -> Result<usize> {
+    if !daytime(now) {
+        return Ok(0);
+    }
+    let visits: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(&db.sql(
+        "SELECT e.id, e.patient_id, e.clinic_id, e.visit_date, d.name FROM encounters e JOIN practitioners d ON d.id = e.practitioner_id \
+         WHERE e.status = 'finished' AND e.deleted_at IS NULL AND e.ended_at <= ? AND e.ended_at > ? \
+         AND NOT EXISTS (SELECT 1 FROM visit_feedback f WHERE f.encounter_id = e.id) \
+         AND NOT EXISTS (SELECT 1 FROM patient_messages m WHERE m.dedupe_key = 'visit.feedback_request:' || e.id)",
+    ))
+    .bind(now - 2 * HOUR)
+    .bind(now - 26 * HOUR)
+    .fetch_all(db.pool())
+    .await?;
+    if visits.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = db.begin().await?;
+    for (id, patient, clinic, day, doctor) in &visits {
+        let with = doctor.as_ref().map(|d| format!(" with {d}")).unwrap_or_default();
+        let t = Tell { event: "visit.feedback_request", patient_id: patient, clinic_id: Some(clinic), detail: format!("{}{with}", when(day)), key: id.clone() };
+        tell(&mut tx, t).await?;
+    }
+    tx.commit().await?;
+    Ok(visits.len())
 }
 
 #[cfg(test)]

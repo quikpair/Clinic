@@ -8,8 +8,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use clinicflow_notify::push;
 use clinicflow_store::Db;
-use clinicflow_store::repo::{patients, portal};
+use clinicflow_store::repo::{feedback, patients, portal};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,6 +24,9 @@ pub fn routes() -> Router<AppState> {
         .route("/portal/{slug}/people/{id}", get(overview))
         .route("/portal/{slug}/people/{id}/reports/{kind}/{report}", get(report))
         .route("/portal/{slug}/bookings/{id}/cancel", post(cancel))
+        .route("/portal/{slug}/visits/{id}/feedback", post(rate))
+        .route("/portal/{slug}/manifest", get(manifest))
+        .route("/portal/{slug}/push", get(push_key).post(push_on).delete(push_off))
 }
 
 const MODULE: &str = "patient_portal";
@@ -123,5 +127,65 @@ async fn report(State(s): State<AppState>, Path((slug, id, kind, report)): Path<
 async fn cancel(State(s): State<AppState>, Path((slug, id)): Path<(String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let (db, phone) = patient(&s, &slug, &h).await?;
     portal::cancel(&db, &phone, &id).await?;
+    ok(true)
+}
+
+#[derive(Deserialize)]
+struct Rating {
+    rating: i64,
+    #[serde(default)]
+    comment: Option<String>,
+}
+
+async fn rate(State(s): State<AppState>, Path((slug, id)): Path<(String, String)>, h: HeaderMap, Json(b): Json<Rating>) -> ApiResult<Json<Value>> {
+    let (db, phone) = patient(&s, &slug, &h).await?;
+    feedback::rate(&db, &phone, &id, b.rating, b.comment.as_deref(), "portal").await?;
+    ok(json!({"review_url": feedback::review_url(&db).await?}))
+}
+
+/// So the portal can be put on the phone's home screen, under the clinic's name.
+async fn manifest(State(s): State<AppState>, Path(slug): Path<String>) -> ApiResult<impl axum::response::IntoResponse> {
+    let (t, _) = company_any(&s, &slug, MODULE).await?;
+    let page = format!("/p/{}", t.slug);
+    let m = json!({
+        "id": page, "start_url": page, "scope": page, "name": t.name, "short_name": t.name, "display": "standalone",
+        "background_color": "#F4F6F5", "theme_color": "#134F80",
+        "icons": [
+            {"src": "/clinicflow-mark.svg", "sizes": "any", "type": "image/svg+xml"},
+            {"src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png"},
+        ],
+    });
+    Ok(([(header::CONTENT_TYPE, "application/manifest+json")], m.to_string()))
+}
+
+async fn push_key(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    patient(&s, &slug, &h).await?;
+    ok(json!({"key": s.whatsapp.push_key().await?}))
+}
+
+#[derive(Deserialize)]
+struct PushOn {
+    #[serde(flatten)]
+    phone: portal::Phone,
+    /// Turned on just now: send a first notification.
+    #[serde(default)]
+    hello: bool,
+}
+
+async fn push_on(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap, Json(b): Json<PushOn>) -> ApiResult<Json<Value>> {
+    let (t, _) = company_any(&s, &slug, MODULE).await?;
+    let (db, _) = patient(&s, &slug, &h).await?;
+    push::check(&b.phone)?;
+    let phone = portal::Phone { link: format!("/p/{}", t.slug), ..b.phone };
+    if b.hello {
+        s.whatsapp.push_hello(&phone, &t.name).await?;
+    }
+    portal::push_on(&db, token(&h).unwrap_or_default(), &phone, &phone.link).await?;
+    ok(true)
+}
+
+async fn push_off(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (db, _) = patient(&s, &slug, &h).await?;
+    portal::push_off(&db, token(&h).unwrap_or_default()).await?;
     ok(true)
 }

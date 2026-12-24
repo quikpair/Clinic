@@ -3,10 +3,10 @@
 use crate::error::ApiResult;
 use crate::{ApiError, AppState, Auth};
 use axum::extract::{Path, Query};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_store::repo::patient_messages as pm;
+use clinicflow_store::repo::{feedback, patient_messages as pm};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -14,6 +14,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/patient-messages", get(log))
         .route("/patient-messages/switches", get(switches).post(set_switch))
+        .route("/patient-messages/review-link", post(set_review_link))
         .route("/patients/{id}/messages", get(of_patient))
 }
 
@@ -43,7 +44,11 @@ async fn of_patient(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
 
 async fn switches(a: Auth) -> ApiResult<Json<Value>> {
     admin(&a)?;
-    ok(json!({"switches": pm::switches(&a.db).await?, "whatsapp_connected": clinicflow_store::repo::whatsapp::active_number_count(&a.db).await? > 0}))
+    ok(json!({
+        "switches": pm::switches(&a.db).await?,
+        "whatsapp_connected": clinicflow_store::repo::whatsapp::active_number_count(&a.db).await? > 0,
+        "review_url": feedback::review_url(&a.db).await?,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -56,6 +61,19 @@ async fn set_switch(a: Auth, Json(b): Json<Switch>) -> ApiResult<Json<Value>> {
     admin(&a)?;
     let mut tx = a.db.begin().await?;
     pm::set_switch(&mut tx, &b.event, b.on).await?;
+    tx.commit().await?;
+    ok(json!({"ok": true}))
+}
+
+#[derive(Deserialize)]
+struct ReviewLink {
+    url: String,
+}
+
+async fn set_review_link(a: Auth, Json(b): Json<ReviewLink>) -> ApiResult<Json<Value>> {
+    admin(&a)?;
+    let mut tx = a.db.begin().await?;
+    feedback::set_review_url(&mut tx, &b.url).await?;
     tx.commit().await?;
     ok(json!({"ok": true}))
 }

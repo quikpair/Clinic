@@ -40,6 +40,10 @@ fn may(a: &Auth, kind: &str) -> Result<(), ApiError> {
             a.module("billing")?;
             a.require(Permission::ReportsView)
         }
+        "feedback" => {
+            a.module("patient_portal").or_else(|_| a.module("whatsapp"))?;
+            a.require(Permission::ReportsView)
+        }
         _ => a.require(Permission::ReportsView),
     }
 }

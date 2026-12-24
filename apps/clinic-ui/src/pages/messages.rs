@@ -1,7 +1,7 @@
 //! Settings › Patient messages (mock-up docs/mockups/patient-messages.html, port step 8a): which events are sent
 //! to patients by WhatsApp, and what was sent lately.
 
-use super::settings::save;
+use super::settings::{save, text_with};
 use super::stock::get;
 use crate::util::ago;
 use clinicflow_ui_kit::{Badge, Empty, ErrorNote};
@@ -21,6 +21,7 @@ struct Switch {
 struct Switches {
     switches: Vec<Switch>,
     whatsapp_connected: bool,
+    review_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -31,6 +32,7 @@ struct Sent {
     patient_name: Option<String>,
     #[serde(default)]
     mrn: Option<String>,
+    channel: String,
     #[serde(default)]
     to_phone: Option<String>,
     detail: String,
@@ -42,6 +44,7 @@ struct Sent {
 
 fn status_badge(m: &Sent) -> impl IntoView + use<> {
     let (tone, text) = match m.status.as_str() {
+        "sent" if m.channel == "push" => ("ok", "Shown on their phone".to_string()),
         "sent" => ("ok", "Sent".to_string()),
         "queued" => ("info", "Waiting to send".to_string()),
         "failed" => ("bad", "Not sent".to_string()),
@@ -69,6 +72,21 @@ pub fn MessagesPart() -> impl IntoView {
         get("/patient-messages?limit=100".into(), log, error);
     };
     load();
+    let form = RwSignal::new(json!({"url": ""}));
+    let saved = RwSignal::new(false);
+    Effect::new(move |_| {
+        if let Some(url) = data.with(|d| d.as_ref().map(|d| d.review_url.clone())) {
+            form.set(json!({"url": url.unwrap_or_default()}));
+        }
+    });
+    let keep_link = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        saved.set(false);
+        save("/patient-messages/review-link".into(), form.get_untracked(), busy, error, move |_| {
+            saved.set(true);
+            load();
+        });
+    };
     let flip = move |event: String, on: bool| save("/patient-messages/switches".into(), json!({"event": event, "on": on}), busy, error, move |_| load());
     let label_of = move |event: &str| {
         data.with(|d| d.as_ref().and_then(|d| d.switches.iter().find(|s| s.event == event).map(|s| s.label.clone()))).unwrap_or_else(|| event.to_owned())
@@ -76,12 +94,12 @@ pub fn MessagesPart() -> impl IntoView {
     view! {
         <ErrorNote error=error/>
         {move || data.get().filter(|d| !d.whatsapp_connected).map(|_| view! {
-            <p class="note-warn">"WhatsApp is not connected. Messages are listed below but not sent until you connect it on the WhatsApp page."</p>
+            <p class="note-warn">"WhatsApp is not connected. Until you connect it on the WhatsApp page, messages reach only patients who turned on notifications in the portal."</p>
         })}
         <div class="panel">
             <div class="section">
                 <span class="section-title">"Patient messages"</span>
-                <p class="muted">"Sent by WhatsApp with your approved templates. They never name tests or results."</p>
+                <p class="muted">"Sent to the patient's phone when they turned on notifications in the portal, else by WhatsApp with your approved templates. They never name tests or results."</p>
                 {expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("patient_portal"))).then(|| view! {
                     <p class="muted small">"Patient portal link: " <span class="mono">{crate::api::portal_link()}</span></p>
                 })}
@@ -114,6 +132,14 @@ pub fn MessagesPart() -> impl IntoView {
                 }).collect_view()
             })}
         </div>
+        <form class="panel section" on:submit=keep_link>
+            <h3>"Google review link"</h3>
+            {text_with("Your clinic's review link", form, "url", "url", "Shown to everyone after they rate a visit. Google does not allow asking only happy patients. Ratings are in Reports › Feedback.", Signal::derive(|| false))}
+            <div class="row-end">
+                <Show when=move || saved.get()><span class="muted">"Saved"</span></Show>
+                <button type="submit" class="btn primary" disabled=move || busy.get()>"Save link"</button>
+            </div>
+        </form>
         <div class="panel">
             <div class="section"><h3>"Sent lately"</h3></div>
             {move || match log.get() {

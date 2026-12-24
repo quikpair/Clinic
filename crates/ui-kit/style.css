@@ -682,6 +682,9 @@ tr.muted td{color:var(--muted)}
 .portal-meds{margin:0;padding-left:18px;display:grid;gap:6px}
 .portal-text{white-space:pre-wrap}.portal a.btn{text-decoration:none}
 .portal h3{margin:0 0 4px}
+/* Port step 9e: stars and notifications */
+.stars{display:flex;align-items:center;gap:2px;flex-wrap:wrap}.stars button{border:0;background:none;padding:0 3px;min-height:44px;min-width:44px;font-size:34px;line-height:1;color:#B4BFBB;cursor:pointer}
+.stars button.on{color:#C98512}.stars .sub{margin-left:8px}
 @media print{.portal .chips,.portal footer{display:none!important}}
 
 

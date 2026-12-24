@@ -7,6 +7,7 @@ mod pages;
 mod platform;
 mod platform_storage;
 mod portal;
+mod portal_push;
 mod public_booking;
 mod screens;
 mod signup;

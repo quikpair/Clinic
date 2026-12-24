@@ -94,8 +94,9 @@ pub(crate) fn download(name: &str, text: &str) {
 #[component]
 pub fn ReportsPage() -> impl IntoView {
     let session = expect_context::<Ctx>().session;
-    let (full, billing, pharmacy) =
-        session.with_untracked(|s| s.as_ref().map(|s| (s.is(&["accountant"]), s.has("billing"), s.has("pharmacy"))).unwrap_or_default());
+    let (full, billing, pharmacy, rated) = session.with_untracked(|s| {
+        s.as_ref().map(|s| (s.is(&["accountant"]), s.has("billing"), s.has("pharmacy"), s.has("patient_portal") || s.has("whatsapp"))).unwrap_or_default()
+    });
     let mut kinds: Vec<(String, String)> = vec![];
     let mut add = |on: bool, list: &[(&str, &str)]| {
         if on {
@@ -105,6 +106,7 @@ pub fn ReportsPage() -> impl IntoView {
     add(full, &[("summary", "Summary"), ("days", "By day"), ("doctors", "Doctors")]);
     add(full && billing, &[("services", "Services"), ("gst", "GST"), ("discounts", "Discounts")]);
     add(pharmacy, &[("medicines", "Medicines"), ("purchases", "Purchases")]);
+    add(full && rated, &[("feedback", "Feedback")]);
     let kind = RwSignal::new(kinds.first().map(|k| k.0.clone()).unwrap_or_default());
     let labels = StoredValue::new(kinds.clone());
 

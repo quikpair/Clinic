@@ -84,7 +84,15 @@ struct Bill {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+struct ToRate {
+    encounter_id: String,
+    day: String,
+    doctor: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Overview {
+    rate: Option<ToRate>,
     upcoming: Vec<Upcoming>,
     tokens: Vec<TokenToday>,
     visits: Vec<Visit>,
@@ -112,12 +120,12 @@ struct Opened {
     texts: Vec<(String, String)>,
 }
 
-fn slug() -> String {
+pub(crate) fn slug() -> String {
     let path = web_sys::window().and_then(|w| w.location().pathname().ok()).unwrap_or_default();
     path.trim_start_matches("/p/").trim_matches('/').to_owned()
 }
 
-fn store() -> Option<web_sys::Storage> {
+pub(crate) fn store() -> Option<web_sys::Storage> {
     web_sys::window().and_then(|w| w.local_storage().ok().flatten())
 }
 
@@ -135,7 +143,7 @@ fn keep(token: Option<&str>) {
     }
 }
 
-fn path(rest: &str) -> String {
+pub(crate) fn path(rest: &str) -> String {
     format!("/portal/{}{rest}", q(&slug()))
 }
 
@@ -151,6 +159,7 @@ pub fn Portal() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let people = RwSignal::new(None::<Vec<Person>>);
     let ready = RwSignal::new(false);
+    crate::portal_push::manifest();
     spawn_local(async move {
         match api::get::<Data<Info>>(&path("")).await {
             Ok(i) => info.set(Some(i.data)),
@@ -162,7 +171,10 @@ pub fn Portal() -> impl IntoView {
         if let Some(t) = store().and_then(|s| s.get_item(&slot()).ok().flatten()) {
             api::set_token(Some(t));
             match api::get::<Data<People>>(&path("/me")).await {
-                Ok(p) => people.set(Some(p.data.people)),
+                Ok(p) => {
+                    people.set(Some(p.data.people));
+                    crate::portal_push::renew().await;
+                }
                 Err(e) if e == api::SIGNED_OUT => keep(None),
                 Err(e) => error.set(Some(e)),
             }
@@ -175,6 +187,7 @@ pub fn Portal() -> impl IntoView {
                 Err(e) if e != api::SIGNED_OUT => error.set(Some(e)),
                 _ => {
                     keep(None);
+                    crate::portal_push::forget();
                     error.set(None);
                     people.set(None);
                 }
@@ -392,6 +405,7 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                 _ => {
                     let nothing = d.tokens.is_empty() && d.upcoming.is_empty();
                     let link = book_link.clone();
+                    let rate = d.rate.clone();
                     view! {
                         {d.tokens.into_iter().map(|t| view! {
                             <section class="panel section">
@@ -430,6 +444,8 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                         }).collect_view()}
                         {nothing.then(|| view! { <Empty title="No bookings coming up"/> })}
                         {booking.then(|| view! { <a class="btn primary" href=link>"Book an appointment"</a> })}
+                        {rate.map(|r| view! { <Rate r=r failed=Callback::new(failed)/> })}
+                        <crate::portal_push::PushCard/>
                     }.into_any()
                 }
             }
@@ -458,6 +474,62 @@ fn Report(r: Opened, back: Callback<()>) -> impl IntoView {
                 <button class="btn" on:click=move |_| back.run(())>"Back"</button>
                 <button class="btn primary" on:click=move |_| { if let Some(w) = web_sys::window() { let _ = w.print(); } }>"Print or save"</button>
             </div>
+        </section>
+    }
+}
+
+const WORDS: [&str; 5] = ["Very poor", "Poor", "Okay", "Good", "Very good"];
+
+/// The last visit in 1 to 5 stars, once (port step 9e).
+#[component]
+fn Rate(r: ToRate, failed: Callback<String>) -> impl IntoView {
+    let stars = RwSignal::new(0_usize);
+    let comment = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    // Sent; with the clinic's Google review link when it has one.
+    let done = RwSignal::new(None::<Option<String>>);
+    let id = r.encounter_id;
+    let send = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let url = path(&format!("/visits/{id}/feedback"));
+        busy.set(true);
+        spawn_local(async move {
+            let res = api::post::<Data<Value>>(&url, json!({"rating": stars.get_untracked(), "comment": comment.get_untracked()})).await;
+            busy.set(false);
+            match res {
+                Ok(v) => done.set(Some(v.data["review_url"].as_str().filter(|u| u.starts_with("https://")).map(String::from))),
+                Err(e) => failed.run(e),
+            }
+        });
+    };
+    let what = [r.doctor, Some(day_text(&r.day))].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    view! {
+        <section class="panel section" aria-live="polite">
+            <Show when=move || done.get().is_none() fallback=move || view! {
+                <strong>"Thank you for telling us."</strong>
+                {done.get().flatten().map(|u| view! {
+                    <p class="muted">"You can also review us on Google."</p>
+                    <a class="btn" href=u target="_blank" rel="noopener noreferrer">"Review on Google"</a>
+                })}
+            }>
+                <form class="portal-form" on:submit=send.clone()>
+                    <div><strong>"How was your visit?"</strong><div class="sub">{what.clone()}</div></div>
+                    <div class="stars" role="radiogroup" aria-label="Stars">
+                        {(1..=5_usize).map(|n| view! {
+                            <button type="button" role="radio" class:on=move || stars.get().max(n) == stars.get() aria-checked=move || (stars.get() == n).to_string()
+                                aria-label=format!("{n} of 5, {}", WORDS[n - 1]) on:click=move |_| stars.set(n)>"★"</button>
+                        }).collect_view()}
+                        <span class="sub">{move || stars.get().checked_sub(1).map(|i| WORDS[i])}</span>
+                    </div>
+                    <Show when=move || stars.get() != 0>
+                        <div class="field">
+                            <label for="pp-comment">"Anything to add? (optional)"</label>
+                            <textarea id="pp-comment" class="input" rows="3" maxlength="1000" prop:value=move || comment.get() on:input=move |ev| comment.set(event_target_value(&ev))></textarea>
+                        </div>
+                        <button type="submit" class="btn primary" disabled=move || busy.get()>"Send"</button>
+                    </Show>
+                </form>
+            </Show>
         </section>
     }
 }

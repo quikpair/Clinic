@@ -975,7 +975,7 @@ pub async fn open_document(db: &Db, pid: &str, doc_id: &str, clinical_staff: boo
 // ---------------------------------------------------------------- merge
 
 /// Tables whose rows move to the record that is kept.
-const MOVES: [&str; 26] = [
+const MOVES: [&str; 27] = [
     "patient_identifiers",
     "patient_contacts",
     "patient_documents",
@@ -1002,6 +1002,7 @@ const MOVES: [&str; 26] = [
     "scan_orders",
     "refunds",
     "patient_messages",
+    "visit_feedback",
 ];
 
 /// Tables the merge brings together in their own way: one row per clinic, and both ends of a family link.
