@@ -172,6 +172,37 @@ impl Ctx {
     }
 }
 
+/// The tab super admin opens to help a company: the code after the # signs it in once.
+#[component]
+pub fn HelpApp() -> impl IntoView {
+    let session = RwSignal::new(None::<Session>);
+    provide_context(Ctx { session });
+    let said = RwSignal::new("Opening…".to_owned());
+    let code = web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default().trim_start_matches('#').to_owned();
+    if let Some(h) = web_sys::window().and_then(|w| w.history().ok()) {
+        let _ = h.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/help"));
+    }
+    spawn_local(async move {
+        match api::post::<Session>("/auth/help", json!({"code": code})).await {
+            Ok(s) => {
+                api::set_token(Some(s.token.clone()));
+                said.set("You have left the company. You can close this tab.".into());
+                session.set(Some(s));
+            }
+            Err(e) => said.set(e),
+        }
+    });
+    view! {
+        <style>{CSS}</style>
+        <div class="app">
+            {move || match session.get() {
+                None => view! { <div class="signin"><div class="signin-form"><p role="status">{said}</p></div></div> }.into_any(),
+                Some(s) => view! { <Shell session=s/> }.into_any(),
+            }}
+        </div>
+    }
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     let session = RwSignal::new(None::<Session>);
@@ -272,6 +303,7 @@ fn Shell(session: Session) -> impl IntoView {
     let who = format!("{} ({})", session.user.name, role_label(&session.user.role));
     let short = initials(&session.user.name);
     let clinic = session.clinic.name.clone();
+    let help = session.user.helper.is_some().then(|| (session.user.name.clone(), session.user.read_only));
     let is_admin = session.is_admin();
     // Doctors (not also at the desk) see their own queue with Start consultation.
     let doctor_view = session.user.roles.iter().chain(std::iter::once(&session.user.role)).any(|r| r == "doctor")
@@ -348,6 +380,10 @@ fn Shell(session: Session) -> impl IntoView {
                 <button class="btn icon signout" aria-label="Sign out" on:click=sign_out><Icon name="logout"/></button>
             </header>
             <main class="content">
+                {help.map(|(name, look)| view! {
+                    <div class="helping" role="status"><span>{format!("ClinicFlow team, as {name}. {}", if look { "You can look but not change anything." } else { "What you change is real." })}</span>
+                        <button class="btn small" on:click=sign_out>"Leave"</button></div>
+                })}
                 {move || match page.get() {
                     Page::Today => view! { <pages::today::Today/> }.into_any(),
                     Page::Queue => view! { <pages::queue::Queue doctor_view=doctor_view/> }.into_any(),

@@ -30,6 +30,7 @@ enum Part {
     Sharing,
     Abdm,
     Activity,
+    Export,
     Plan,
     Sync,
 }
@@ -52,6 +53,7 @@ impl Part {
             Part::Sharing => "Data sharing",
             Part::Abdm => "ABHA (ABDM)",
             Part::Activity => "Activity",
+            Part::Export => "Export data",
             Part::Plan => "Plan",
             Part::Sync => "Cloud sync",
         }
@@ -89,6 +91,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Sharing,
             Part::Abdm,
             Part::Activity,
+            Part::Export,
             Part::Plan,
             Part::Sync,
         ]
@@ -138,6 +141,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Roles => view! { <RolesPart/> }.into_any(),
                     Part::Prices => view! { <super::prices::PricesPart company_admin=company_admin/> }.into_any(),
                     Part::Activity => view! { <super::activity::ActivityPart/> }.into_any(),
+                    Part::Export => view! { <super::plan::ExportPart/> }.into_any(),
                     Part::Tests => view! { <super::lists::TestsPart/> }.into_any(),
                     Part::Scans => view! { <super::lists::ScansPart/> }.into_any(),
                     Part::Devices => view! { <super::devices::DevicesPart/> }.into_any(),
@@ -146,7 +150,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Import => view! { <super::imports::ImportPart/> }.into_any(),
                     Part::Sharing => view! { <super::sharing::SharingPart/> }.into_any(),
                     Part::Abdm => view! { <super::abdm::AbdmPart/> }.into_any(),
-                    Part::Plan => view! { <PlanPart/> }.into_any(),
+                    Part::Plan => view! { <super::plan::PlanPart/> }.into_any(),
                     Part::Sync => view! { <super::sync::CloudSync/> }.into_any(),
                 }}
             </div>
@@ -1119,82 +1123,5 @@ fn RoleSheet(role: RoleRow, data: RolesData, on_close: Callback<bool>) -> impl I
                 {(!locked_role).then(|| view! { <button class="btn primary" disabled=move || busy.get() on:click=on_save.clone()>"Save changes"</button> })}
             </div>
         </Sheet>
-    }
-}
-
-// ---------------------------------------------------------------- plan
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct ModuleRow {
-    label: String,
-    on: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Usage {
-    clinics: i64,
-    staff: i64,
-    patients: i64,
-    whatsapp_numbers: i64,
-    visits_this_month: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Plan {
-    modules: Vec<ModuleRow>,
-    whatsapp_numbers_limit: i64,
-    usage: Usage,
-}
-
-#[component]
-fn PlanPart() -> impl IntoView {
-    let plan = RwSignal::new(None::<Plan>);
-    let error = RwSignal::new(None::<String>);
-    let note = RwSignal::new(String::new());
-    let busy = RwSignal::new(false);
-    let sent = RwSignal::new(false);
-    load("/admin/plan", plan, error);
-    let ask = move |_| {
-        save("/admin/plan/request".into(), json!({"note": note.get_untracked()}), busy, error, move |_| {
-            note.set(String::new());
-            sent.set(true);
-        });
-    };
-    view! {
-        <ErrorNote error=error/>
-        {move || plan.get().map(|p| view! {
-            <div class="panel">
-                <div class="section">
-                    <div class="section-title">"What your plan includes"</div>
-                    <div class="mods">
-                        {p.modules.into_iter().map(|m| view! {
-                            <span class="mod" class:off=!m.on>{if m.on { view! { <Icon name="check"/> }.into_any() } else { view! { <Icon name="minus"/> }.into_any() }}{m.label}</span>
-                        }).collect_view()}
-                    </div>
-                </div>
-                <div class="section">
-                    <div class="section-title">"Use"</div>
-                    <dl class="facts">
-                        <dt>"Clinics open"</dt><dd>{p.usage.clinics}</dd>
-                        <dt>"Staff with access"</dt><dd>{p.usage.staff}</dd>
-                        <dt>"Patients"</dt><dd>{p.usage.patients}</dd>
-                        <dt>"Visits this month"</dt><dd>{p.usage.visits_this_month}</dd>
-                        <dt>"WhatsApp numbers"</dt><dd>{format!("{} of {}", p.usage.whatsapp_numbers, p.whatsapp_numbers_limit)}</dd>
-                    </dl>
-                </div>
-            </div>
-        })}
-        <div class="panel">
-            <div class="section">
-                <div class="section-title">"Ask to change plan"</div>
-                <p class="muted">"Tell us what to add or remove. Our team will call you to set it up."</p>
-                <textarea class="input area" rows="3" aria-label="What would you like to change" placeholder="E.g. add Laboratory for the Kottakkal clinic"
-                    prop:value=move || note.get() on:input=move |ev| { sent.set(false); note.set(event_target_value(&ev)) }></textarea>
-                <div class="row-end">
-                    {move || sent.get().then(|| view! { <span class="muted">"Sent. We'll be in touch."</span> })}
-                    <button class="btn primary" disabled=move || busy.get() || note.get().trim().is_empty() on:click=ask>"Send request"</button>
-                </div>
-            </div>
-        </div>
     }
 }

@@ -44,10 +44,36 @@ pub const KINDS: [(&str, &str, &[&str]); 7] = [
     (
         "stock",
         "Pharmacy and stock",
-        &["pharmacy_sales", "medicines", "batches", "goods_receipts", "purchase_orders", "stock_transfers", "stock_adjustments", "suppliers"],
+        &[
+            "sales",
+            "sale_returns",
+            "pharmacy_orders",
+            "medicines",
+            "stock_batches",
+            "stock_movements",
+            "goods_receipts",
+            "purchase_orders",
+            "stock_transfers",
+            "suppliers",
+        ],
     ),
     ("prices", "Prices", &["services", "service_prices", "health_packages", "lab_tests", "radiology_services"]),
-    ("people", "Staff and settings", &["users", "user_roles", "role_permissions", "organization_settings", "clinics", "practitioners", "devices", "fhir_keys"]),
+    (
+        "people",
+        "Staff and settings",
+        &[
+            "users",
+            "user_roles",
+            "role_permissions",
+            "organization_settings",
+            "clinics",
+            "practitioners",
+            "devices",
+            "fhir_keys",
+            "help_sessions",
+            "data_exports",
+        ],
+    ),
 ];
 
 /// Rows that only repeat another entry (the lines of a bill, the parts of a payment).
@@ -69,7 +95,9 @@ fn thing(table: &str) -> String {
         "user_roles" => "staff role",
         "role_permissions" => "role's permissions",
         "organization_settings" => "setting",
-        "batches" => "stock batch",
+        "stock_batches" => "stock batch",
+        "help_sessions" => "this company to help",
+        "data_exports" => "a data export",
         "services" => "service",
         "service_prices" => "clinic price",
         "organizations" => "organisation",
@@ -89,7 +117,8 @@ fn verb(op: &str, data: &Value) -> &'static str {
     match op {
         _ if removed => "removed",
         "insert" => "added",
-        "issue" => "made",
+        "issue" | "make" => "made",
+        "open" => "opened",
         "delete" | "remove" => "removed",
         "void" => "cancelled",
         _ => "changed",
@@ -104,6 +133,9 @@ const MONEY: &[&str] =
 fn detail(table: &str, row_id: &str, data: &Value) -> String {
     if table == "organization_settings" {
         return row_id.replace(['.', '_'], " ");
+    }
+    if let ("help_sessions" | "data_exports", Some(d)) = (table, data["detail"].as_str()) {
+        return d.to_owned();
     }
     let clinical = KINDS.iter().any(|k| matches!(k.0, "visits" | "tests") && k.2.contains(&table));
     let Some(o) = data.as_object() else { return String::new() };
@@ -187,6 +219,10 @@ pub async fn list(db: &Db, f: &Filter) -> Result<Vec<Entry>> {
         clauses.push(format!("l.table_name IN ({})", vec!["?"; k.2.len()].join(", ")));
         texts.extend(k.2.iter().map(|t| (*t).to_owned()));
     }
+    if f.kind.is_empty() && f.user_id.is_empty() {
+        // Messages going out are ClinicFlow's own work, not a change someone made.
+        clauses.push("(l.user_id IS NOT NULL OR l.table_name NOT IN ('whatsapp_conversations', 'patient_messages'))".into());
+    }
     if !f.user_id.is_empty() {
         clauses.push("l.user_id = ?".into());
         texts.push(f.user_id.clone());
@@ -204,7 +240,7 @@ pub async fn list(db: &Db, f: &Filter) -> Result<Vec<Entry>> {
         to = to.min(b);
     }
     let q = db.sql(&format!(
-        "SELECT l.hlc, u.name, l.table_name, l.row_id, l.op, l.data FROM change_log l LEFT JOIN users u ON u.id = l.user_id \
+        "SELECT l.hlc, COALESCE(u.name, l.user_id), l.table_name, l.row_id, l.op, l.data FROM change_log l LEFT JOIN users u ON u.id = l.user_id \
          WHERE {} AND l.hlc >= ? AND l.hlc < ? ORDER BY l.hlc DESC LIMIT {PAGE}",
         clauses.join(" AND ")
     ));
@@ -218,6 +254,7 @@ pub async fn list(db: &Db, f: &Filter) -> Result<Vec<Entry>> {
         .into_iter()
         .map(|(hlc, who, table, row, op, data)| {
             let data: Value = serde_json::from_str(&data).unwrap_or_default();
+            let who = who.map(|w| w.strip_prefix(crate::help::TEAM).map(|n| format!("ClinicFlow team ({n})")).unwrap_or(w));
             let facts = Some(detail(&table, &row, &data)).filter(|d| !d.is_empty());
             let detail = names.get(&row).cloned().into_iter().chain(facts).collect::<Vec<_>>().join(", ");
             Entry { at: hlc >> 16, key: hlc, who, what: format!("{} {}", verb(&op, &data), thing(&table)), detail }

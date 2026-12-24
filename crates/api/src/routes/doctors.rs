@@ -3,7 +3,7 @@
 use crate::error::ApiResult;
 use crate::routes::admin::Admin;
 use crate::{AppState, Auth};
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput, Session, TimeOffInput};
@@ -33,7 +33,8 @@ async fn list(ad: Admin) -> ApiResult<Json<Value>> {
     ok(doctors::doctors(&ad.a.db, &ad.scope).await?)
 }
 
-async fn create(ad: Admin, Json(d): Json<DoctorInput>) -> ApiResult<Json<Value>> {
+async fn create(State(s): State<AppState>, ad: Admin, Json(d): Json<DoctorInput>) -> ApiResult<Json<Value>> {
+    super::admin::room(&s, &ad, "doctors").await?;
     ok(doctors::save_doctor(&ad.a.db, &ad.scope, None, &d).await?)
 }
 

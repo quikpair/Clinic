@@ -911,6 +911,9 @@ pub struct Usage {
     pub patients: i64,
     pub whatsapp_numbers: i64,
     pub visits_this_month: i64,
+    pub doctors: i64,
+    pub screens: i64,
+    pub bookings_this_month: i64,
 }
 
 pub async fn usage(db: &Db) -> Result<Usage> {
@@ -918,11 +921,18 @@ pub async fn usage(db: &Db) -> Result<Usage> {
     let month = &crate::today()[..7];
     let visits: i64 =
         sqlx::query_scalar(&db.sql("SELECT COUNT(*) FROM encounters WHERE visit_date LIKE ?")).bind(format!("{month}%")).fetch_one(db.pool()).await?;
+    let bookings: i64 = sqlx::query_scalar(&db.sql("SELECT COUNT(*) FROM appointments WHERE deleted_at IS NULL AND created_at >= ?"))
+        .bind(crate::db::day_ms(&format!("{month}-01")))
+        .fetch_one(db.pool())
+        .await?;
     Ok(Usage {
         clinics: n("SELECT COUNT(*) FROM clinics WHERE deleted_at IS NULL AND status = 'active'").await?,
         staff: n("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND status = 'active'").await?,
         patients: n("SELECT COUNT(*) FROM patients WHERE deleted_at IS NULL").await?,
         whatsapp_numbers: n("SELECT COUNT(*) FROM whatsapp_phone_numbers WHERE is_active = 1").await?,
         visits_this_month: visits,
+        doctors: n("SELECT COUNT(*) FROM practitioners WHERE deleted_at IS NULL AND status = 'active'").await?,
+        screens: n("SELECT COUNT(*) FROM devices WHERE deleted_at IS NULL AND status <> 'revoked'").await?,
+        bookings_this_month: bookings,
     })
 }

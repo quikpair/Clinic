@@ -63,3 +63,20 @@ pub fn day_label(ms: i64) -> String {
         }
     }
 }
+
+/// "2026-12-24", in India time.
+pub fn today_iso() -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64((now_ms() + 19_800_000) as f64));
+    format!("{:04}-{:02}-{:02}", d.get_utc_full_year(), d.get_utc_month() + 1, d.get_utc_date())
+}
+
+/// "2026-12-24" → "24 Dec 2026".
+pub fn day_text(iso: &str) -> String {
+    const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut p = iso.split('-');
+    let (y, m, d) = (p.next().unwrap_or_default(), p.next().and_then(|m| m.parse::<usize>().ok()).unwrap_or(0), p.next().unwrap_or_default());
+    match M.get(m.wrapping_sub(1)) {
+        Some(m) => format!("{} {m} {y}", d.trim_start_matches('0')),
+        None => iso.to_owned(),
+    }
+}

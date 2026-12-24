@@ -134,8 +134,9 @@ async fn devices(a: Auth) -> ApiResult<Json<Value>> {
     ok(q::devices(&a.db, None).await?)
 }
 
-async fn add_device(a: Auth, Json(d): Json<NewDevice>) -> ApiResult<Json<Value>> {
+async fn add_device(State(s): State<AppState>, a: Auth, Json(d): Json<NewDevice>) -> ApiResult<Json<Value>> {
     devices_admin(&a)?;
+    clinicflow_store::plans::room(s.tenants.control(), &a.tenant, &a.db, "screens").await?;
     let (dev, code) = q::add_device(&a.db, &d, &six_digits(), Some(&a.user.id)).await?;
     Ok(Json(json!({"data": dev, "code": code, "company": a.tenant.slug})))
 }

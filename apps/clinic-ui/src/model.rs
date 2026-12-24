@@ -11,6 +11,11 @@ pub struct User {
     pub role: String,
     #[serde(default)]
     pub roles: Vec<String>,
+    /// The ClinicFlow team is helping as this person.
+    #[serde(default)]
+    pub helper: Option<String>,
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

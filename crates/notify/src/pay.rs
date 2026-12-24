@@ -4,7 +4,7 @@
 
 use async_trait::async_trait;
 use clinicflow_store::repo::pay_online::{self as po, Ask, Begun, Request};
-use clinicflow_store::{Db, Result, StoreError, Tenant, Tenants};
+use clinicflow_store::{Db, Result, StoreError, Tenant, Tenants, plans};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -210,11 +210,18 @@ pub struct Payments {
     gateway: Arc<dyn Gateway>,
     tenants: Tenants,
     public_url: Option<String>,
+    /// ClinicFlow's own account, for the companies' plan bills.
+    own: Option<Keys>,
 }
 
 impl Payments {
     pub fn new(gateway: Arc<dyn Gateway>, tenants: Tenants, public_url: Option<String>) -> Payments {
-        Payments { gateway, tenants, public_url: public_url.map(|u| u.trim_end_matches('/').to_owned()) }
+        Payments { gateway, tenants, public_url: public_url.map(|u| u.trim_end_matches('/').to_owned()), own: None }
+    }
+
+    pub fn with_own_keys(mut self, id: Option<String>, secret: Option<String>) -> Payments {
+        self.own = id.zip(secret).map(|(id, secret)| Keys { id, secret });
+        self
     }
 
     pub fn practice(&self) -> bool {
@@ -349,8 +356,90 @@ impl Payments {
         Ok(Some(()))
     }
 
+    /// Can companies pay their plan bills here?
+    pub fn company_ready(&self) -> bool {
+        self.own.is_some()
+    }
+
+    /// The link to pay a plan bill; the one made before while it can still be paid.
+    pub async fn company_link(&self, bill: &str) -> Result<String> {
+        let k = self.own.as_ref().ok_or_else(|| StoreError::Invalid("Paying online is not set up. Please call us.".into()))?;
+        let c = self.tenants.control();
+        self.check_bill(k, &plans::bill_by_id(c, bill).await?).await?;
+        let b = plans::bill_by_id(c, bill).await?;
+        if b.status != "open" {
+            return Err(StoreError::Conflict("This bill is already closed".into()));
+        }
+        let now = clinicflow_store::now_ms();
+        if let (Some(url), Some(until)) = (&b.link_url, b.link_until)
+            && until > now + 10 * 60_000
+        {
+            return Ok(url.clone());
+        }
+        let until = now + 24 * 3_600_000;
+        let ask = Ask {
+            // Razorpay takes one link for a reference: a new one each time.
+            request_id: clinicflow_domain::new_id(),
+            kind: "link".into(),
+            amount: b.amount,
+            description: format!("{}, {} plan", b.number, b.plan_name),
+            clinic: b.company.clone(),
+            patient: None,
+            phone: None,
+            expires_at: until,
+        };
+        let m = self.gateway.make(k, &ask, self.public_url.as_deref()).await?;
+        let url = m.url.ok_or_else(|| StoreError::Remote("Razorpay sent no link".into()))?;
+        plans::keep_link(c, bill, Some((&m.external_id, &url, until))).await?;
+        Ok(url)
+    }
+
+    async fn check_bill(&self, k: &Keys, b: &plans::Bill) -> Result<()> {
+        let Some(link) = b.link_id.as_deref().filter(|_| b.status == "open") else { return Ok(()) };
+        let c = self.tenants.control();
+        match self.gateway.state(k, "link", link).await? {
+            State::Paid { payment_id, .. } => plans::close_bill(c, &b.id, "paid", &payment_id, None).await.map(drop),
+            State::Closed => plans::keep_link(c, &b.id, None).await,
+            State::Open => Ok(()),
+        }
+    }
+
+    /// Before super admin closes a bill by hand: its link stops, and a payment made meanwhile is written down first.
+    pub async fn drop_company_link(&self, bill: &str) -> Result<()> {
+        let Some(k) = &self.own else { return Ok(()) };
+        let b = plans::bill_by_id(self.tenants.control(), bill).await?;
+        self.check_bill(k, &b).await?;
+        let b = plans::bill_by_id(self.tenants.control(), bill).await?;
+        match b.link_id.as_deref().filter(|_| b.status == "open") {
+            Some(link) => self.gateway.cancel(k, "link", link).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Ask about the plan bills with an open link: one company's when it opens Settings › Plan, or everyone's.
+    pub async fn check_company_bills(&self, tenant: Option<&str>) -> Result<()> {
+        let Some(k) = &self.own else { return Ok(()) };
+        for b in plans::asked(self.tenants.control()).await? {
+            if tenant.is_none_or(|t| t == b.tenant_id)
+                && let Err(e) = self.check_bill(k, &b).await
+            {
+                tracing::warn!(bill = %b.number, error = %e, "plan bill not checked");
+            }
+        }
+        Ok(())
+    }
+
+    /// Practice mode only: act as if the company paid.
+    pub async fn pretend_company(&self, bill: &str) -> Result<()> {
+        if !self.practice() {
+            return Err(StoreError::NotFound);
+        }
+        plans::close_bill(self.tenants.control(), bill, "paid", "practice", None).await.map(drop)
+    }
+
     /// Ask about every company's open requests (the server calls this every few minutes).
     pub async fn sweep(&self) -> Result<()> {
+        self.check_company_bills(None).await?;
         for t in self.tenants.all_active().await? {
             if let Err(e) = self.sweep_one(&t).await {
                 tracing::warn!(tenant = %t.slug, error = %e, "online payments not checked");

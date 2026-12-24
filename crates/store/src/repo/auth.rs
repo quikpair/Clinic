@@ -32,6 +32,10 @@ pub struct User {
     /// What the user may do: their roles' permissions, with the company's changes (Settings › Roles).
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// Someone of the ClinicFlow team helping as this user (super admin › Company › Open to help).
+    pub helper: Option<String>,
+    /// The helper may look but not change.
+    pub read_only: bool,
 }
 
 impl User {
@@ -188,19 +192,40 @@ const SEEN_EVERY_MS: i64 = 10 * 60_000;
 
 pub async fn user_by_token(db: &Db, token: &str) -> Result<User> {
     let (hash, now) = (token_hash(token), now_ms());
-    let found: Option<(String, Option<i64>)> = sqlx::query_as(&db.sql(
-        "SELECT u.id, s.last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active' AND u.deleted_at IS NULL",
+    type Found = (String, Option<i64>, Option<String>, i64);
+    let found: Option<Found> = sqlx::query_as(&db.sql(
+        "SELECT u.id, s.last_seen_at, s.helper, s.read_only FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active' AND u.deleted_at IS NULL",
     ))
     .bind(&hash)
     .bind(now)
     .fetch_optional(db.pool())
     .await?;
-    let (id, seen) = found.ok_or(StoreError::NotFound)?;
+    let (id, seen, helper, read_only) = found.ok_or(StoreError::NotFound)?;
     if seen.unwrap_or(0) < now - SEEN_EVERY_MS {
         // Only for the list of devices: never a reason to refuse the request.
         let _ = sqlx::query(&db.sql("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?")).bind(now).bind(&hash).execute(db.pool()).await;
     }
-    user_by_id(db, &id).await
+    Ok(User { helper, read_only: read_only == 1, ..user_by_id(db, &id).await? })
+}
+
+/// A short session for the ClinicFlow team; the user's own "last signed in" stays as it was.
+pub(crate) async fn help_session(db: &Db, user_id: &str, helper: &str, read_only: bool, for_ms: i64) -> Result<String> {
+    let (token, now) = (new_token(), now_ms());
+    let q = db.sql(
+        "INSERT INTO sessions (token_hash, user_id, device_id, device_name, created_at, last_seen_at, expires_at, helper, read_only) VALUES (?, ?, 'help', ?, ?, ?, ?, ?, ?)",
+    );
+    sqlx::query(&q)
+        .bind(token_hash(&token))
+        .bind(user_id)
+        .bind(format!("ClinicFlow team ({helper})"))
+        .bind(now)
+        .bind(now)
+        .bind(now + for_ms)
+        .bind(helper)
+        .bind(i64::from(read_only))
+        .execute(db.pool())
+        .await?;
+    Ok(token)
 }
 
 pub async fn user_by_id(db: &Db, id: &str) -> Result<User> {
@@ -220,7 +245,17 @@ pub async fn user_by_id(db: &Db, id: &str) -> Result<User> {
             .await?;
     let role_list: Vec<Role> = roles.iter().filter_map(|r| Role::parse(r)).collect();
     let permissions = permissions_of(db, &role_list).await?.into_iter().map(|p| p.as_str().to_owned()).collect();
-    Ok(User { id: u.id, email: u.email, name: u.name, role: roles.first().cloned().unwrap_or_default(), roles, clinic_id, permissions })
+    Ok(User {
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        role: roles.first().cloned().unwrap_or_default(),
+        roles,
+        clinic_id,
+        permissions,
+        helper: None,
+        read_only: false,
+    })
 }
 
 pub async fn logout(db: &Db, token: &str) -> Result<()> {

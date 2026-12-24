@@ -4,9 +4,11 @@
 //! change log in the same transaction (doc 03).
 
 mod db;
+pub mod help;
 pub mod live;
 mod migrate;
 pub mod outbox;
+pub mod plans;
 pub mod platform;
 pub mod repo;
 mod seal;

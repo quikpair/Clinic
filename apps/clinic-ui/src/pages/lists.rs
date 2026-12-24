@@ -66,7 +66,7 @@ fn milli(v: Option<i64>) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-pub(super) fn rupees(p: Option<i64>) -> String {
+pub(crate) fn rupees(p: Option<i64>) -> String {
     match p {
         Some(p) if p % 100 == 0 => (p / 100).to_string(),
         Some(p) => format!("{}.{:02}", p / 100, p % 100),

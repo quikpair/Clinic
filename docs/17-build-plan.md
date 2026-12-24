@@ -93,7 +93,8 @@ Nothing here is used by a clinic yet.
 | 52 | Paying online with the clinic's own Razorpay account: a link sent to the patient or a UPI QR from Bills, and Pay in the portal; written down as an ordinary receipt when Razorpay's signed webhook comes or when it is asked every two minutes, once however often it is heard; money for a bill already settled is flagged to refund (port step 9h, `docs/mockups/online-payments.html`) | done |
 | 53 | Signing in safely (mock-up `my-account.html`, port step 1b): My account from one's own name: change password, two-step sign-in with an authenticator app (8 one-time codes for a lost phone, or an administrator turns it off), devices signed in and signing them out; "Forgot password?" sends a link that works once for an hour (needs `MAIL_*` and `PUBLIC_URL`); 5 wrong passwords from one place wait 5 minutes, for super admin too. Two-step sign-in is kept on the server where it was turned on, so a clinic PC has its own | done |
 | 54 | Prices, fees and activity (mock-up `prices-fees-activity.html`, port steps 9i and 1c): Settings › Services and prices, with another price at one clinic (its own administrator changes only that); what cards and online payments cost, shown beside collections, and the online fee paid by the patient on links only, never on a UPI QR or cards, as a small bill of its own; Settings › Activity: who changed what by day, person and kind, without clinical text; kept on the server where the change was made | done |
-| 55 | Port of the rest of today's app (below) | after |
+| 55 | Plans, bills, data export and opening a company to help (mock-up `plans-export-help.html`, docs 18 and 20): super admin keeps the plans (price, modules, limits, free days) and puts each company on one, now or when its month ends, at its own price and limits. Clinics, doctors, staff, screens and WhatsApp numbers stop at the limit; patients and bookings only warn. A bill is made when a month ends (due in 7 days, no GST line, nobody is paused by itself), paid on Razorpay with ClinicFlow's own keys (`PLATFORM_RAZORPAY_KEY_ID` and `PLATFORM_RAZORPAY_KEY_SECRET` in the server's environment) or marked paid by hand. Settings › Export data makes a zip of CSV files, given once and not kept. Open to help signs super admin in as one of the staff, in a new tab, with a reason: 60 minutes looking, 30 minutes when changes are allowed, both in the company's Activity | done; ClinicFlow's Razorpay keys not tried for real; a clinic PC does not know the plan, so limits are checked on the server only |
+| 56 | Port of the rest of today's app (below) | after |
 
 ## Port of the whole current app
 
@@ -138,7 +139,6 @@ The "Not yet" notes in the table were true when each row was written; several ha
 
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Billing:** paying in advance while booking, bank and cash accounts with statements, when payment comes first by module.
-- **Company:** data export (CSV), plans with limits, ClinicFlow's own bills and paying them online, super admin opening a company to help (impersonation).
 - **Doctor:** favourite prescriptions, order sets, form templates, patient consents, opening a record outside one's access with a reason.
 - **Scans:** images on a scan.
 - **WhatsApp:** booking forms (WhatsApp Flows), a simulator, contact groups, the Quikpair provider.

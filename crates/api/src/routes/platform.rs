@@ -7,9 +7,11 @@ use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use clinicflow_store::plans::{self, Agreed, Plan};
 use clinicflow_store::platform::{self, Admin, Place};
 use clinicflow_store::repo::setup::Company;
 use clinicflow_store::storage::{self, AccountIn};
+use clinicflow_store::{help, repo::admin::usage};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -57,6 +59,12 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/companies/{id}", get(company))
         .route("/platform/companies/{id}/status", post(set_status))
         .route("/platform/companies/{id}/modules", post(set_modules))
+        .route("/platform/companies/{id}/plan", post(set_plan))
+        .route("/platform/companies/{id}/help", post(open_to_help))
+        .route("/platform/plans", get(plan_list).post(plan_add))
+        .route("/platform/plans/{id}", post(plan_change))
+        .route("/platform/bills", get(bills))
+        .route("/platform/bills/{id}/{what}", post(close_bill))
         .route("/platform/companies/{id}/move", post(move_out))
         .route("/platform/companies/{id}/remove-old-copy", post(remove_old_copy))
         .route("/platform/databases/check", post(check))
@@ -137,7 +145,15 @@ async fn create(State(s): State<AppState>, a: PlatformAuth, Json(b): Json<NewCom
 async fn company(State(s): State<AppState>, _a: PlatformAuth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let t = s.tenants.by_id(&id).await?;
     let audit = platform::audit_list(s.tenants.control(), Some(&id), 30).await?;
-    Ok(Json(json!({"data": t, "audit": audit})))
+    let c = s.tenants.control();
+    // A company whose database cannot be reached still shows, without its people and use.
+    let inside = async {
+        let db = s.tenants.db(&t).await?;
+        Ok::<_, clinicflow_store::StoreError>((usage(&db).await?, help::people(&db).await?))
+    };
+    let (used, people) = inside.await.map(|(u, p)| (Some(u), p)).unwrap_or_default();
+    let (sub, bills) = (plans::of(c, &t).await?, plans::bills(c, Some(&id)).await?);
+    Ok(Json(json!({"data": t, "audit": audit, "subscription": sub, "bills": bills, "usage": used, "people": people})))
 }
 
 #[derive(Deserialize)]
@@ -157,6 +173,76 @@ struct Modules {
 async fn set_modules(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(b): Json<Modules>) -> ApiResult<Json<Value>> {
     let modules = clean_modules(&b.modules)?;
     Ok(Json(json!({"data": s.tenants.set_modules(&id, &modules, Some(&a.admin.id)).await?})))
+}
+
+#[derive(Deserialize)]
+struct SetPlan {
+    plan_id: String,
+    price: i64,
+    modules: Vec<String>,
+    limits: plans::Limits,
+    /// When the month ends, instead of now.
+    #[serde(default)]
+    later: bool,
+}
+
+async fn set_plan(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(b): Json<SetPlan>) -> ApiResult<Json<Value>> {
+    let agreed = Agreed { plan_id: b.plan_id, name: String::new(), price: b.price, modules: clean_modules(&b.modules)?, limits: b.limits };
+    plans::put_on(&s.tenants, &id, &agreed, b.later, &a.admin.id).await?;
+    Ok(Json(json!({"data": s.tenants.by_id(&id).await?})))
+}
+
+#[derive(Deserialize)]
+struct Help {
+    user_id: String,
+    reason: String,
+    #[serde(default)]
+    change: bool,
+}
+
+async fn open_to_help(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(b): Json<Help>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": {"code": help::ticket(&s.tenants, &a.admin, &id, &b.user_id, &b.reason, b.change).await?}})))
+}
+
+async fn plan_list(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": plans::list(s.tenants.control()).await?})))
+}
+
+async fn plan_save(s: &AppState, a: &PlatformAuth, id: Option<&str>, mut p: Plan) -> ApiResult<Json<Value>> {
+    p.modules = clean_modules(&p.modules.split(',').filter(|m| !m.is_empty()).map(str::to_owned).collect::<Vec<_>>())?;
+    Ok(Json(json!({"data": {"id": plans::save(s.tenants.control(), id, &p, &a.admin.id).await?}})))
+}
+
+async fn plan_add(State(s): State<AppState>, a: PlatformAuth, Json(p): Json<Plan>) -> ApiResult<Json<Value>> {
+    plan_save(&s, &a, None, p).await
+}
+
+async fn plan_change(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(p): Json<Plan>) -> ApiResult<Json<Value>> {
+    plan_save(&s, &a, Some(&id), p).await
+}
+
+async fn bills(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": plans::bills(s.tenants.control(), None).await?})))
+}
+
+#[derive(Deserialize)]
+struct Close {
+    #[serde(default)]
+    reference: String,
+}
+
+async fn close_bill(State(s): State<AppState>, a: PlatformAuth, Path((id, what)): Path<(String, String)>, Json(b): Json<Close>) -> ApiResult<Json<Value>> {
+    let status = match what.as_str() {
+        "paid" => "paid",
+        "cancel" => "cancelled",
+        _ => return Err(clinicflow_store::StoreError::NotFound.into()),
+    };
+    // A link still open would let the company pay it a second time.
+    s.payments.drop_company_link(&id).await?;
+    if !plans::close_bill(s.tenants.control(), &id, status, &b.reference, Some(&a.admin.id)).await? {
+        return Err(clinicflow_store::StoreError::Conflict("This bill is already closed".into()).into());
+    }
+    Ok(Json(json!({"data": true})))
 }
 
 #[derive(Deserialize)]

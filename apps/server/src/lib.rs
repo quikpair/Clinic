@@ -151,7 +151,10 @@ pub async fn run(a: Options) -> std::io::Result<()> {
     } else {
         Arc::new(clinicflow_notify::pay::Razorpay::new(&env("RAZORPAY_BASE_URL").unwrap_or_else(|| "https://api.razorpay.com/v1".into())))
     };
-    let payments = clinicflow_notify::pay::Payments::new(gateway, tenants.clone(), env("PUBLIC_URL"));
+    let payments = clinicflow_notify::pay::Payments::new(gateway, tenants.clone(), env("PUBLIC_URL")).with_own_keys(
+        env("PLATFORM_RAZORPAY_KEY_ID").or_else(|| a.demo.then(|| "rzp_test_demo".into())),
+        env("PLATFORM_RAZORPAY_KEY_SECRET").or_else(|| a.demo.then(|| "demo".into())),
+    );
     let worker = payments.clone();
     tokio::spawn(async move {
         loop {
@@ -159,6 +162,17 @@ pub async fn run(a: Options) -> std::io::Result<()> {
                 tracing::warn!(error = %e, "online payments not checked");
             }
             tokio::time::sleep(Duration::from_secs(120)).await;
+        }
+    });
+
+    // ClinicFlow's own bills: months that ended are billed and the next one starts.
+    let worker = tenants.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = clinicflow_store::plans::roll(&worker, &clinicflow_store::today()).await {
+                tracing::warn!(error = %e, "plan months not closed");
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
 

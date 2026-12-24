@@ -71,5 +71,5 @@ On any failure the company stays in the common database and is made active again
 | `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` | First super admin, created once |
 
 ## Not yet
-Plans and billing of companies, devices and licences, storage, backups and health pages (T-9's other sections);
+Devices and licences, backups and health pages (T-9's other sections);
 moving a company back into the common database; two-step sign-in for super admin.

@@ -16,6 +16,7 @@ pub mod closures;
 pub mod demo;
 pub mod doctors;
 pub mod encounters;
+pub mod export;
 pub mod feedback;
 pub mod fhir;
 pub mod imports;

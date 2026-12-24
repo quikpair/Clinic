@@ -69,7 +69,7 @@ struct Overview {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct Module {
+pub struct Module {
     key: String,
     label: String,
 }
@@ -86,6 +86,10 @@ struct AuditRow {
 struct CompanyDetail {
     data: Company,
     audit: Vec<AuditRow>,
+    subscription: crate::pages::plan::Subscription,
+    bills: Vec<crate::pages::plan::Bill>,
+    usage: Option<crate::pages::plan::Usage>,
+    people: Vec<crate::platform_plans::Person>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -100,6 +104,7 @@ enum View {
     Companies,
     New,
     Company(String),
+    Plans,
     Storage,
     Activity,
 }
@@ -140,6 +145,14 @@ fn action_text(a: &str) -> &'static str {
         "company.move.done" => "Moved to its own database",
         "company.move.failed" => "Move failed",
         "company.remove_old_copy" => "Removed the old copy",
+        "company.help" => "Opened the company to help",
+        "plan.save" => "Saved a plan",
+        "plan.set" => "Put the company on a plan",
+        "plan.next" => "Chose the plan for next month",
+        "plan.waits" => "Next plan waits: too much in use",
+        "plan.change_requested" => "Asked to change plan",
+        "bill.paid" => "Bill paid",
+        "bill.cancelled" => "Cancelled a bill",
         "storage.save" => "Saved a storage account",
         "storage.on" => "Switched a storage account on",
         "storage.off" => "Switched a storage account off",
@@ -239,9 +252,10 @@ fn Shell(me: Me) -> impl IntoView {
             pf.me.set(None);
         })
     };
-    let tabs: [(View, &'static str, &'static str); 4] = [
+    let tabs: [(View, &'static str, &'static str); 5] = [
         (View::Overview, "Overview", "overview"),
         (View::Companies, "Companies", "companies"),
+        (View::Plans, "Plans", "billing"),
         (View::Storage, "File storage", "stock"),
         (View::Activity, "Activity", "activity"),
     ];
@@ -271,6 +285,7 @@ fn Shell(me: Me) -> impl IntoView {
         View::Companies => "Companies",
         View::New => "New company",
         View::Company(_) => "Company",
+        View::Plans => "Plans and bills",
         View::Storage => "File storage",
         View::Activity => "Activity",
     };
@@ -301,6 +316,7 @@ fn Shell(me: Me) -> impl IntoView {
                     View::Companies => view! { <Companies/> }.into_any(),
                     View::New => view! { <NewCompany places=places/> }.into_any(),
                     View::Company(id) => view! { <CompanyPage id=id places=places/> }.into_any(),
+                    View::Plans => view! { <crate::platform_plans::PlansPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Storage => view! { <crate::platform_storage::StoragePage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Activity => view! { <Activity/> }.into_any(),
                 }}
@@ -469,7 +485,7 @@ fn place_body(kind: &str, url: &str) -> Value {
     }
 }
 
-fn load_modules(into: RwSignal<Vec<Module>>) {
+pub fn load_modules(into: RwSignal<Vec<Module>>) {
     spawn_local(async move {
         if let Ok(d) = api::get::<Data<Vec<Module>>>("/platform/modules").await {
             into.set(d.data);
@@ -478,7 +494,7 @@ fn load_modules(into: RwSignal<Vec<Module>>) {
 }
 
 #[component]
-fn ModulePicker(all: RwSignal<Vec<Module>>, chosen: RwSignal<Vec<String>>) -> impl IntoView {
+pub fn ModulePicker(all: RwSignal<Vec<Module>>, chosen: RwSignal<Vec<String>>) -> impl IntoView {
     view! {
         <div class="mods" role="group" aria-label="Modules">
             {move || all.get().into_iter().map(|m| {
@@ -631,6 +647,10 @@ fn CompanyPage(id: String, places: Places) -> impl IntoView {
     };
     load();
 
+    let said = Callback::new(move |m: String| {
+        done.set(Some(m));
+        load();
+    });
     // One action at a time; the page reloads after it.
     let act = move |path: &'static str, body: Value, ok: &'static str| {
         if busy.get_untracked() {
@@ -719,6 +739,8 @@ fn CompanyPage(id: String, places: Places) -> impl IntoView {
                             </div>
                         })}
                     </div>
+                    <crate::platform_plans::CompanyPlan company=c.id.clone() sub=d.subscription.clone() modules=c.modules.clone() bills=d.bills.clone() usage=d.usage.clone() changed=said/>
+                    {(!d.people.is_empty() && !paused).then(|| view! { <crate::platform_plans::OpenToHelp company=c.id.clone() people=d.people.clone() changed=said/> })}
                     <div class="panel">
                         <div class="section"><div class="section-title">"Activity"</div></div>
                         <AuditList rows=d.audit.clone()/>

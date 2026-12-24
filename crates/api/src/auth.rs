@@ -40,7 +40,21 @@ impl FromRequestParts<AppState> for Auth {
         open_for_staff(&tenant)?;
         let db = state.tenants.db(&tenant).await?;
         let user = auth::user_by_token(&db, token).await.map_err(|_| ApiError::unauthorized())?;
-        Ok(Auth { tenant, db: db.acting(&user.id), user, token: token.to_owned() })
+        let actor = match &user.helper {
+            Some(h) => clinicflow_store::help::acting(h),
+            None => user.id.clone(),
+        };
+        if user.helper.is_some() && parts.method != axum::http::Method::GET {
+            let path = parts.uri.path();
+            // Leaving is always allowed; the person's own password and second step never are the helper's.
+            if user.read_only && !path.ends_with("/auth/logout") {
+                return Err(ApiError::forbidden("You are only looking. Open the company again with changes allowed."));
+            }
+            if path.contains("/me/") {
+                return Err(ApiError::forbidden("Only the person can change their own account"));
+            }
+        }
+        Ok(Auth { tenant, db: db.acting(&actor), user, token: token.to_owned() })
     }
 }
 

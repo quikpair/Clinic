@@ -20,6 +20,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/login/code", post(code))
         .route("/auth/forgot", post(forgot))
         .route("/auth/reset", post(reset))
+        .route("/auth/help", post(help))
         .route("/auth/logout", post(logout))
         .route("/me", get(me))
         .route("/me/account", get(account))
@@ -108,6 +109,17 @@ async fn code(State(s): State<AppState>, h: HeaderMap, Json(b): Json<Code>) -> A
     let db = s.tenants.db(&t).await?;
     let id = b.device_id.unwrap_or_else(|| "web".into());
     let (token, user) = sign_in::finish(&db, s.tenants.sealer(), ticket, &b.code, &id, &device(&h)).await?;
+    Ok(Json(session(&t, &token, &user)))
+}
+
+#[derive(Deserialize)]
+struct Help {
+    code: String,
+}
+
+/// The link from super admin › Company › Open to help.
+async fn help(State(s): State<AppState>, Json(b): Json<Help>) -> ApiResult<Json<Value>> {
+    let (t, token, user) = clinicflow_store::help::open(&s.tenants, &b.code).await?;
     Ok(Json(session(&t, &token, &user)))
 }
 

@@ -6,6 +6,7 @@ mod live;
 mod model;
 mod pages;
 mod platform;
+mod platform_plans;
 mod platform_storage;
 mod portal;
 mod portal_push;
@@ -33,6 +34,9 @@ fn main() {
         leptos::mount::mount_to_body(move || leptos::view! { <screens::Screen kind=kind/> });
     } else if path == "/platform" || path.starts_with("/platform/") {
         leptos::mount::mount_to_body(platform::PlatformApp);
+    } else if path == "/help" {
+        // Super admin › Company › Open to help.
+        leptos::mount::mount_to_body(app::HelpApp);
     } else {
         leptos::mount::mount_to_body(app::App);
     }

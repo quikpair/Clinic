@@ -9,9 +9,10 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
+use clinicflow_store::plans;
 use clinicflow_store::repo::admin::{self, Clinic, Department, Organisation, Room, Scope, StaffInput};
 use clinicflow_store::repo::closures::{self, ClosureInput};
-use clinicflow_store::repo::{activity, price_list};
+use clinicflow_store::repo::{activity, export, price_list};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -32,6 +33,8 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/prices", get(prices).post(price_add))
         .route("/admin/prices/{id}", post(price_change))
         .route("/admin/activity", get(activity_list))
+        .route("/admin/plan/bills/{id}/pay", post(pay_bill))
+        .route("/admin/export", get(export_sets).post(export_make))
         .route("/admin/staff/{id}/two-step-off", post(two_step_off))
         .route("/admin/roles", get(roles))
         .route("/admin/roles/{key}", post(save_role))
@@ -93,13 +96,22 @@ async fn clinic(ad: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     }))
 }
 
-async fn new_clinic(ad: Admin, Json(mut c): Json<Clinic>) -> ApiResult<Json<Value>> {
+/// The plan has room for one more (nothing is checked without a plan).
+pub(super) async fn room(s: &AppState, ad: &Admin, what: &str) -> Result<(), ApiError> {
+    Ok(plans::room(s.tenants.control(), &ad.a.tenant, &ad.a.db, what).await?)
+}
+
+async fn new_clinic(State(s): State<AppState>, ad: Admin, Json(mut c): Json<Clinic>) -> ApiResult<Json<Value>> {
     c.id.clear();
+    room(&s, &ad, "clinics").await?;
     ok(admin::save_clinic(&ad.a.db, &ad.scope, &c).await?)
 }
 
-async fn save_clinic(ad: Admin, Path(id): Path<String>, Json(mut c): Json<Clinic>) -> ApiResult<Json<Value>> {
+async fn save_clinic(State(s): State<AppState>, ad: Admin, Path(id): Path<String>, Json(mut c): Json<Clinic>) -> ApiResult<Json<Value>> {
     c.id = id;
+    if c.open && !admin::clinic(&ad.a.db, &c.id).await?.open {
+        room(&s, &ad, "clinics").await?;
+    }
     ok(admin::save_clinic(&ad.a.db, &ad.scope, &c).await?)
 }
 
@@ -146,7 +158,8 @@ async fn staff(ad: Admin) -> ApiResult<Json<Value>> {
     ok(admin::staff(&ad.a.db, &ad.scope).await?)
 }
 
-async fn new_staff(ad: Admin, Json(s): Json<StaffInput>) -> ApiResult<Json<Value>> {
+async fn new_staff(State(st): State<AppState>, ad: Admin, Json(s): Json<StaffInput>) -> ApiResult<Json<Value>> {
+    room(&st, &ad, "staff").await?;
     ok(admin::save_staff(&ad.a.db, &ad.scope, &ad.a.user.id, None, &s).await?)
 }
 
@@ -159,7 +172,10 @@ struct Access {
     on: bool,
 }
 
-async fn access(ad: Admin, Path(id): Path<String>, Json(b): Json<Access>) -> ApiResult<Json<Value>> {
+async fn access(State(s): State<AppState>, ad: Admin, Path(id): Path<String>, Json(b): Json<Access>) -> ApiResult<Json<Value>> {
+    if b.on {
+        room(&s, &ad, "staff").await?;
+    }
     ok(admin::set_access(&ad.a.db, &ad.scope, &ad.a.user.id, &id, b.on).await?)
 }
 
@@ -224,15 +240,58 @@ async fn save_role(ad: Admin, Path(key): Path<String>, Json(b): Json<RoleBody>) 
     ok(admin::set_role(&ad.a.db, &ad.scope, &ad.a.user.permissions, &key, &b.permissions).await?)
 }
 
-async fn plan(ad: Admin) -> ApiResult<Json<Value>> {
+async fn plan(State(s): State<AppState>, ad: Admin) -> ApiResult<Json<Value>> {
     ad.company()?;
     let t = &ad.a.tenant;
     let modules: Vec<Value> = MODULES.iter().map(|(k, label)| json!({"key": k, "label": label, "on": t.has_module(k)})).collect();
+    s.payments.check_company_bills(Some(&t.id)).await?;
+    let c = s.tenants.control();
+    let sub = plans::of(c, t).await?;
+    // Other plans only where ClinicFlow sells them: a clinic PC knows nothing of prices.
+    let offered: Vec<_> = if sub.plan.is_some() { plans::list(c).await?.into_iter().filter(|p| p.is_public && p.is_active).collect() } else { vec![] };
     ok(json!({
+        "subscription": sub,
+        "offered": offered,
+        "bills": plans::bills(c, Some(&t.id)).await?,
+        "can_pay": s.payments.company_ready(),
         "modules": modules,
         "whatsapp_numbers_limit": t.whatsapp_numbers_limit,
         "usage": admin::usage(&ad.a.db).await?,
     }))
+}
+
+async fn pay_bill(State(s): State<AppState>, ad: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    ad.company()?;
+    if plans::bill_by_id(s.tenants.control(), &id).await?.tenant_id != ad.a.tenant.id {
+        return Err(clinicflow_store::StoreError::NotFound.into());
+    }
+    // The demo's link leads nowhere, so it is paid at once.
+    if s.payments.practice() {
+        s.payments.pretend_company(&id).await?;
+        return ok(json!({"url": null}));
+    }
+    ok(json!({"url": s.payments.company_link(&id).await?}))
+}
+
+async fn export_sets(ad: Admin) -> ApiResult<Json<Value>> {
+    ad.company()?;
+    let sets = export::SETS.iter().filter(|s| s.module.is_none_or(|m| ad.a.tenant.has_module(m)));
+    ok(sets.map(|s| json!({"key": s.key, "label": s.label})).collect::<Vec<_>>())
+}
+
+#[derive(Deserialize)]
+struct Export {
+    sets: Vec<String>,
+}
+
+/// Made now and given once by a link of its own; no copy stays on the server.
+async fn export_make(ad: Admin, Json(b): Json<Export>) -> ApiResult<Json<Value>> {
+    ad.company()?;
+    let words: Vec<&str> = export::SETS.iter().filter(|s| b.sets.iter().any(|k| k == s.key)).map(|s| s.label).collect();
+    let mut tx = ad.a.db.begin().await?;
+    tx.log("data_exports", &ad.a.user.id, "make", &json!({"detail": words.join("; ")})).await?;
+    tx.commit().await?;
+    ok(json!({"url": super::export::make(&ad.a.db, &ad.a.tenant.slug, &b.sets).await?}))
 }
 
 #[derive(Deserialize)]

@@ -201,6 +201,14 @@ pub async fn upload<T: DeserializeOwned>(path: &str, file: &web_sys::File) -> Re
     serde_json::from_value(v).map_err(|e| format!("Unexpected answer from the server ({e})"))
 }
 
+/// Download a file the API just made, by its one-time address.
+pub fn fetch_file(url: &str) {
+    if let Some(w) = web_sys::window() {
+        // The answer is a file to save, so the page itself stays.
+        let _ = w.location().assign(&format!("{}{url}", base()));
+    }
+}
+
 /// Open an address from the API (a private document link) in a new tab.
 pub fn open(url: &str) {
     if let Some(w) = web_sys::window() {
