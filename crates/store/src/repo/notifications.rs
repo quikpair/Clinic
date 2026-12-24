@@ -67,6 +67,29 @@ pub async fn notify(tx: &mut Tx, n: New<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Tell everyone holding one of these roles at this clinic (or at every clinic), each once, leaving out `except`
+/// (who did it). Returns nothing: having nobody to tell is fine.
+#[allow(clippy::too_many_arguments)]
+pub async fn notify_clinic(tx: &mut Tx, roles: &[Role], clinic_id: &str, except: Option<&str>, kind: &str, title: &str, body: &str, url: &str) -> Result<()> {
+    let mut users = std::collections::BTreeSet::new();
+    for r in roles {
+        let at: Vec<String> = sqlx::query_scalar(&tx.sql(
+            "SELECT DISTINCT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id \
+             WHERE r.key = ? AND (ur.clinic_id = ? OR ur.clinic_id IS NULL) AND u.status = 'active' AND u.deleted_at IS NULL AND ur.deleted_at IS NULL",
+        ))
+        .bind(r.as_str())
+        .bind(clinic_id)
+        .fetch_all(&mut *tx.tx)
+        .await?;
+        users.extend(at);
+    }
+    for u in users.iter().filter(|u| Some(u.as_str()) != except) {
+        let n = New { to: To::User(u), clinic_id: Some(clinic_id), kind, title: title.into(), body: body.into(), action_url: Some(url.into()), urgent: false };
+        notify(tx, n).await?;
+    }
+    Ok(())
+}
+
 pub async fn for_user(db: &Db, user_id: &str, limit: i64) -> Result<Vec<Notification>> {
     Ok(sqlx::query_as(&db.sql(
         "SELECT id, type, priority, title, body, action_url, created_at, read_at FROM app_notifications WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT ?",

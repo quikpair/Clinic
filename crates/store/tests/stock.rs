@@ -136,7 +136,7 @@ async fn receive_correct_return_and_pay() {
     assert_eq!(stock::receipts(&db, 10).await.unwrap().len(), 2);
 
     // The counter sells from the received batch.
-    let found = clinicflow_store::repo::pharmacy::search(&db, "paracetamol", 5).await.unwrap();
+    let found = clinicflow_store::repo::pharmacy::search(&db, &main, "paracetamol", 5).await.unwrap();
     assert_eq!((found[0].in_stock, found[0].mrp), (340, 210));
 
     drop(db);

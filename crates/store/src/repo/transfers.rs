@@ -4,8 +4,9 @@
 //! what is on the way, and any shortage, is on the transfer itself.
 
 use super::lab::{V, insert, update};
-use super::notifications::{self, New, To};
+use super::notifications;
 use super::stock::{counter_location, post};
+use super::stock_alerts::went_low;
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::roles::Role;
 use clinicflow_domain::{new_id, numbering};
@@ -299,36 +300,8 @@ pub async fn create(tx: &mut Tx, t: &TransferIn, who: Who<'_>) -> Result<String>
     Ok(id)
 }
 
-/// Tell everyone holding one of these roles at this clinic (or at every clinic), each once, except who did it.
 async fn tell(tx: &mut Tx, roles: &[Role], clinic_id: &str, who: Who<'_>, title: &str, body: String) -> Result<()> {
-    let mut users = BTreeSet::new();
-    for r in roles {
-        let at: Vec<String> = sqlx::query_scalar(&tx.sql(
-            "SELECT DISTINCT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id \
-             WHERE r.key = ? AND (ur.clinic_id = ? OR ur.clinic_id IS NULL) AND u.status = 'active' AND u.deleted_at IS NULL AND ur.deleted_at IS NULL",
-        ))
-        .bind(r.as_str())
-        .bind(clinic_id)
-        .fetch_all(&mut *tx.tx)
-        .await?;
-        users.extend(at);
-    }
-    for u in users.iter().filter(|u| *u != who.user_id) {
-        notifications::notify(
-            tx,
-            New {
-                to: To::User(u),
-                clinic_id: Some(clinic_id),
-                kind: "pharmacy.transfer",
-                title: title.into(),
-                body: body.clone(),
-                action_url: Some("/stock".into()),
-                urgent: false,
-            },
-        )
-        .await?;
-    }
-    Ok(())
+    notifications::notify_clinic(tx, roles, clinic_id, Some(who.user_id), "pharmacy.transfer", title, &body, "/stock").await
 }
 
 struct Head {
@@ -408,6 +381,7 @@ pub async fn send(tx: &mut Tx, id: &str, sending: &BTreeMap<String, i64>, who: W
     let mut total = 0;
     for (item, medicine_id, name, asked) in items {
         let mut left = sending.get(&item).copied().unwrap_or(asked);
+        let taking = left;
         if left < 0 || left > asked {
             return Err(StoreError::Invalid(format!("{name}: send up to {asked}")));
         }
@@ -447,6 +421,7 @@ pub async fn send(tx: &mut Tx, id: &str, sending: &BTreeMap<String, i64>, who: W
             )
             .await?;
         }
+        went_low(tx, &h.from, &loc, &medicine_id, taking).await?;
     }
     if total == 0 {
         return Err(StoreError::Invalid("Say how many are sent, or cancel the transfer".into()));

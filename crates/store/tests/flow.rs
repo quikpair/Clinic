@@ -148,7 +148,7 @@ async fn reception_bills_with_earlier_due() {
 async fn pharmacy_sells_from_prescription() {
     let (db, _d) = fresh().await;
     let clinic = encounters::clinic_ids(&db).await.unwrap().remove(0);
-    let rx = pharmacy::waiting(&db).await.unwrap();
+    let rx = pharmacy::waiting(&db, &clinic).await.unwrap();
     assert_eq!(rx.len(), 1);
     let card = &rx[0];
     assert_eq!(card.patient_name, "Sreejith P.");
@@ -160,7 +160,7 @@ async fn pharmacy_sells_from_prescription() {
     assert!(card.items[2].medicine.is_none(), "Dolo 650 was written as typed");
 
     // The pharmacist gives Paracetamol 650 for the typed Dolo 650.
-    let dolo = pharmacy::search(&db, "paracetamol", 5).await.unwrap().remove(0);
+    let dolo = pharmacy::search(&db, &clinic, "paracetamol", 5).await.unwrap().remove(0);
     let mut lines: Vec<pharmacy::SaleLine> =
         card.items.iter().filter_map(|i| i.medicine.as_ref().map(|m| pharmacy::SaleLine { medicine_id: m.id.clone(), quantity: i.quantity })).collect();
     lines.push(pharmacy::SaleLine { medicine_id: dolo.id.clone(), quantity: 10 });
@@ -182,8 +182,8 @@ async fn pharmacy_sells_from_prescription() {
     assert_eq!(moves, 3);
     let given: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM medication_dispenses").fetch_one(db.pool()).await.unwrap();
     assert_eq!(given, 3);
-    assert!(pharmacy::waiting(&db).await.unwrap().is_empty());
-    let telmi = pharmacy::search(&db, "telmisartan", 5).await.unwrap().remove(0);
+    assert!(pharmacy::waiting(&db, &clinic).await.unwrap().is_empty());
+    let telmi = pharmacy::search(&db, &clinic, "telmisartan", 5).await.unwrap().remove(0);
     assert_eq!(telmi.in_stock, 16);
 
     // Selling the same prescription twice is refused; Schedule H without a prescription too.

@@ -9,7 +9,7 @@ use clinicflow_domain::roles::Role;
 use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Event};
 use clinicflow_store::repo::notifications::{self, New, To};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
-use clinicflow_store::repo::{feedback, patient_messages, portal, reminders};
+use clinicflow_store::repo::{feedback, patient_messages, portal, reminders, stock_alerts};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -796,6 +796,9 @@ impl WhatsApp {
             if !clinicflow_store::sync::is_node(&db).await? {
                 if self.sweep_due(&t.slug) {
                     n += reminders::sweep(&db, now_ms()).await?;
+                    if t.has_module("pharmacy") {
+                        n += stock_alerts::morning(&db, now_ms()).await?;
+                    }
                     if t.has_module("patient_portal") || t.has_module("whatsapp") {
                         n += reminders::ask_feedback(&db, now_ms()).await?;
                     }

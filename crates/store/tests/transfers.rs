@@ -69,7 +69,7 @@ async fn between_clinics() {
 
     let year = clinicflow_store::today()[..4].parse::<i32>().unwrap();
     let mut tx = db.begin().await.unwrap();
-    let new = serde_json::json!({"name": "Paracetamol 650 mg", "pack_size": 10, "reorder_level": 100, "mrp_per_pack": 3_000});
+    let new = serde_json::json!({"name": "Paracetamol 650 mg", "pack_size": 10, "reorder_level": 50, "mrp_per_pack": 3_000});
     let pcm = stock::add_medicine(&mut tx, &serde_json::from_value::<NewMedicine>(new).unwrap()).await.unwrap();
     let kpd = stock::add_supplier(&mut tx, &SupplierIn { name: "Kerala Pharma".into(), gstin: None, phone: None, address: None }).await.unwrap();
     let line = |batch: &str, y: i32, packs| ReceiveLine {
@@ -130,8 +130,12 @@ async fn between_clinics() {
     assert_eq!(sent, [("SOON", 20), ("LATE", 10)]);
     assert_eq!((shelf(&db, &main, &pcm).await, shelf(&db, &branch, &pcm).await), (40, 0));
     // On the way counts as coming, so it is not ordered twice.
-    let s = purchasing::suggestions(&db).await.unwrap();
-    assert!(s.iter().all(|s| s.on_shelf + s.on_order == 70), "{s:?}");
+    let level = async |n: i64| {
+        sqlx::query(&db.sql("UPDATE medicines SET reorder_level = ?")).bind(n).execute(db.pool()).await.unwrap();
+        purchasing::suggestions(&db).await.unwrap().into_iter().map(|s| (s.on_shelf, s.on_order)).collect::<Vec<_>>()
+    };
+    assert_eq!(level(80).await, [(40, 30)]);
+    assert_eq!(level(50).await, [], "40 on the shelf alone would be low");
 
     // 4 of the later batch did not come: a reason is needed, and they are on nobody's shelf.
     let late = d.batches[1].id.clone();
@@ -171,6 +175,11 @@ async fn between_clinics() {
     transfers::cancel(&mut tx, &id, "Not needed", pharmacist(&third)).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!((shelf(&db, &main, &pcm).await, shelf(&db, &third, &pcm).await), (40, 0));
+    // The counter sees only its own clinic's shelf.
+    for (clinic, has) in [(&main, 40), (&branch, 26), (&third, 0)] {
+        assert_eq!(clinicflow_store::repo::pharmacy::search(&db, clinic, "para", 5).await.unwrap()[0].in_stock, has);
+    }
+
     // Told: Main's manager (asked, then short), the branch's pharmacist (on the way), nobody at the third clinic.
     let mut told = vec![];
     for u in &staff {
@@ -178,6 +187,9 @@ async fn between_clinics() {
         t.sort();
         told.push(t.join(", "));
     }
-    assert_eq!(told, ["Stock came short, Stock transfer to approve", "", "Stock is on the way", ""]);
+    assert_eq!(
+        told,
+        ["Paracetamol 650 mg is running low, Stock came short, Stock transfer to approve", "Paracetamol 650 mg is running low", "Stock is on the way", ""]
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

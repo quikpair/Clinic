@@ -30,9 +30,10 @@ pub struct Medicine {
     pub next_expiry: Option<String>,
 }
 
-/// Stock that can be sold: sellable locations, unexpired active batches.
+/// Stock this clinic can sell: its sellable locations, unexpired active batches. Binds the day, then the clinic.
 const SELLABLE: &str = "FROM stock s JOIN stock_batches b ON b.id = s.batch_id JOIN inventory_locations l ON l.id = s.location_id \
-    WHERE s.medicine_id = m.id AND s.qty_available > 0 AND l.is_sellable = 1 AND b.status = 'active' AND b.expiry_date > ? AND s.deleted_at IS NULL";
+    WHERE s.medicine_id = m.id AND s.qty_available > 0 AND l.is_sellable = 1 AND b.status = 'active' AND b.expiry_date > ? AND s.deleted_at IS NULL \
+    AND l.warehouse_id IN (SELECT w.id FROM warehouses w WHERE w.clinic_id = ?)";
 
 fn med_sql() -> String {
     format!(
@@ -45,20 +46,28 @@ fn med_sql() -> String {
     )
 }
 
-pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Medicine>> {
+pub async fn search(db: &Db, clinic_id: &str, q: &str, limit: i64) -> Result<Vec<Medicine>> {
     let d = today();
     let like = format!("%{}%", q.trim().to_lowercase());
     let sql = db.sql(&format!(
         "{} AND (LOWER(m.name) LIKE ? OR LOWER(COALESCE(m.generic_name, '')) LIKE ? OR LOWER(m.code) LIKE ?) ORDER BY m.name LIMIT ?",
         med_sql()
     ));
-    Ok(sqlx::query_as(&sql).bind(&d).bind(&d).bind(&d).bind(&d).bind(&like).bind(&like).bind(&like).bind(limit).fetch_all(db.pool()).await?)
+    let mut query = sqlx::query_as(&sql);
+    for _ in 0..4 {
+        query = query.bind(&d).bind(clinic_id);
+    }
+    Ok(query.bind(&like).bind(&like).bind(&like).bind(limit).fetch_all(db.pool()).await?)
 }
 
-async fn medicine(db: &Db, id: &str) -> Result<Option<Medicine>> {
+async fn medicine(db: &Db, clinic_id: &str, id: &str) -> Result<Option<Medicine>> {
     let d = today();
     let sql = db.sql(&format!("{} AND m.id = ?", med_sql()));
-    Ok(sqlx::query_as(&sql).bind(&d).bind(&d).bind(&d).bind(&d).bind(id).fetch_optional(db.pool()).await?)
+    let mut query = sqlx::query_as(&sql);
+    for _ in 0..4 {
+        query = query.bind(&d).bind(clinic_id);
+    }
+    Ok(query.bind(id).fetch_optional(db.pool()).await?)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,15 +129,16 @@ struct ItemRow {
     instructions: Option<String>,
 }
 
-/// Prescriptions waiting at the pharmacy (pending pharmacy orders), oldest first.
-pub async fn waiting(db: &Db) -> Result<Vec<RxCard>> {
-    let rows: Vec<RxRow> = sqlx::query_as(
+/// Prescriptions waiting at this clinic's pharmacy (pending pharmacy orders), oldest first.
+pub async fn waiting(db: &Db, clinic_id: &str) -> Result<Vec<RxCard>> {
+    let rows: Vec<RxRow> = sqlx::query_as(&db.sql(
         "SELECT r.id, r.prescription_no, o.id AS order_id, o.encounter_id, p.id AS patient_id, p.full_name AS patient_name, p.birth_date, p.mrn, t.token_no AS token, p.flags, \
          d.name AS practitioner_name, o.created_at \
          FROM pharmacy_orders o JOIN prescriptions r ON r.id = o.prescription_id JOIN patients p ON p.id = o.patient_id \
          LEFT JOIN practitioners d ON d.id = r.practitioner_id LEFT JOIN queue_tokens t ON t.encounter_id = o.encounter_id AND t.deleted_at IS NULL \
-         WHERE o.status IN ('pending', 'reserved') AND o.deleted_at IS NULL ORDER BY o.created_at",
-    )
+         WHERE o.clinic_id = ? AND o.status IN ('pending', 'reserved') AND o.deleted_at IS NULL ORDER BY o.created_at",
+    ))
+    .bind(clinic_id)
     .fetch_all(db.pool())
     .await?;
     let mut out = Vec::new();
@@ -142,7 +152,7 @@ pub async fn waiting(db: &Db) -> Result<Vec<RxCard>> {
         let mut list = Vec::new();
         for i in items {
             let medicine = match &i.medicine_id {
-                Some(m) => medicine(db, m).await?,
+                Some(m) => medicine(db, clinic_id, m).await?,
                 None => None,
             };
             list.push(RxItem {
@@ -405,6 +415,13 @@ pub async fn sell(tx: &mut Tx, s: &Sale, user_id: &str, clinic_id: &str, is_admi
             .await?;
             tx.log("medication_dispenses", &did, "insert", &json!({"pharmacy_order_item_id": item, "batch_id": p.batch_id, "quantity": p.qty})).await?;
         }
+    }
+    let mut taken = std::collections::BTreeMap::<&str, i64>::new();
+    for p in &picks {
+        *taken.entry(&p.medicine_id).or_default() += p.qty;
+    }
+    for (medicine, qty) in taken {
+        super::stock_alerts::went_low(tx, clinic_id, &location, medicine, qty).await?;
     }
     let mut out = InvoiceOut {
         invoice_id: invoice_id.clone(),

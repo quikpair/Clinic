@@ -10,7 +10,8 @@ use serde_json::json;
 
 const BUCKETS: [&str; 4] = ["available", "reserved", "damaged", "quarantine"];
 
-/// Change one batch's quantities at a location and record one movement per bucket changed. Refuses to go below zero.
+/// Change one batch's quantities at a location and record one movement per bucket changed. Refuses to go below zero
+/// (adding is always allowed: sync can leave a count below zero until the shelf is counted).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn post(
     tx: &mut Tx,
@@ -63,12 +64,13 @@ pub(crate) async fn post(
         let col = format!("qty_{bucket}");
         let (hlc, dev) = (tx.hlc(), tx.device());
         let left: Option<i64> = sqlx::query_scalar(&tx.sql(&format!(
-            "UPDATE stock SET {col} = {col} + ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND {col} + ? >= 0 RETURNING {col}"
+            "UPDATE stock SET {col} = {col} + ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND (? >= 0 OR {col} + ? >= 0) RETURNING {col}"
         )))
         .bind(delta)
         .bind(hlc)
         .bind(dev)
         .bind(&stock_id)
+        .bind(delta)
         .bind(delta)
         .fetch_optional(&mut *tx.tx)
         .await?;
@@ -186,6 +188,8 @@ pub struct Row {
     pub reorder_quantity: i64,
     pub on_shelf: i64,
     pub set_aside: i64,
+    /// Units past their date still on the shelf; never sold.
+    pub expired: i64,
     /// Per unit, paise.
     pub mrp: i64,
     pub value_cost: i64,
@@ -216,6 +220,7 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
         "SELECT m.id, m.code, m.name, m.generic_name, m.form, m.pack_size, m.unit, m.schedule, m.tax_rate, m.reorder_level, m.reorder_quantity, \
          CAST(COALESCE((SELECT SUM(s.qty_available) {s} AND b.status = 'active' AND b.expiry_date > ?), 0) AS BIGINT) AS on_shelf, \
          CAST(COALESCE((SELECT SUM(s.qty_damaged + s.qty_quarantine) {s}), 0) AS BIGINT) AS set_aside, \
+         CAST(COALESCE((SELECT SUM(s.qty_available) {s} AND b.expiry_date <= ?), 0) AS BIGINT) AS expired, \
          COALESCE((SELECT b.mrp {s} AND s.qty_available > 0 AND b.status = 'active' AND b.expiry_date > ? ORDER BY b.expiry_date LIMIT 1), m.default_mrp, 0) AS mrp, \
          CAST(COALESCE((SELECT SUM(s.qty_available * b.purchase_price) {s}), 0) AS BIGINT) AS value_cost, \
          CAST(COALESCE((SELECT SUM(s.qty_available * b.mrp) {s}), 0) AS BIGINT) AS value_mrp, \
@@ -232,6 +237,8 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
         .bind(&loc)
         .bind(&d)
         .bind(&loc)
+        .bind(&d)
+        .bind(&loc)
         .bind(&loc)
         .bind(&loc)
         .bind(&d)
@@ -243,7 +250,7 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
         .fetch_all(db.pool())
         .await?;
     let is_low = |r: &Row| r.on_shelf <= r.reorder_level;
-    let is_soon = |r: &Row| r.next_expiry.as_deref().is_some_and(|e| e <= soon.as_str());
+    let is_soon = |r: &Row| r.expired > 0 || r.next_expiry.as_deref().is_some_and(|e| e <= soon.as_str());
     let (low, expiring) = (rows.iter().filter(|r| is_low(r)).count() as i64, rows.iter().filter(|r| is_soon(r)).count() as i64);
     let (value_cost, value_mrp) = rows.iter().fold((0, 0), |(c, m), r| (c + r.value_cost, m + r.value_mrp));
     let medicines = rows.len() as i64;
@@ -253,7 +260,7 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
         _ => rows,
     };
     if filter == "expiring" {
-        rows.sort_by(|a, b| a.next_expiry.cmp(&b.next_expiry));
+        rows.sort_by(|a, b| (a.expired == 0, &a.next_expiry).cmp(&(b.expired == 0, &b.next_expiry)));
     }
     Ok(Shelf { rows, medicines, low, expiring, value_cost, value_mrp })
 }

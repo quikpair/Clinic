@@ -26,6 +26,8 @@ pub(crate) struct Row {
     pub(crate) reorder_level: i64,
     pub(crate) on_shelf: i64,
     pub(crate) set_aside: i64,
+    #[serde(default)]
+    expired: i64,
     pub(crate) mrp: i64,
     #[serde(default)]
     pub(crate) next_batch: Option<String>,
@@ -263,6 +265,7 @@ pub fn Stock() -> impl IntoView {
                                                         <div class="sub">{format!("{} · {} of {} · {} on shelf", r.form, pack_word(&r.form), r.pack_size, r.on_shelf)}</div>
                                                         <div class="sub">{r.next_batch.clone().map(|b| format!("{b} · {} · {} a {}", month(r.next_expiry.as_deref().unwrap_or("")), rs(r.mrp), r.unit)).unwrap_or_else(|| "No stock".into())}</div>
                                                     </span>
+                                                    {(r.expired > 0).then(|| view! { <Badge tone="bad">{format!("{} expired", r.expired)}</Badge> })}
                                                     {if r.on_shelf == 0 {
                                                         view! { <Badge tone="bad">"Out"</Badge> }.into_any()
                                                     } else if low {
@@ -437,11 +440,13 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
 #[component]
 fn Correct(batch: Batch, close: Callback<bool>) -> impl IntoView {
     let can_return = manager() && batch.supplier_id.is_some();
+    // An expired batch is there to be taken off the shelf, all of it.
+    let gone = batch.expiry_date <= today() && batch.available > 0;
+    let action = RwSignal::new(if gone { "expired" } else { "damage" }.to_string());
+    let qty = RwSignal::new(if gone { batch.available.to_string() } else { String::new() });
     let b = StoredValue::new(batch);
-    let action = RwSignal::new("damage".to_string());
-    let qty = RwSignal::new(String::new());
     let fewer = RwSignal::new(true);
-    let reason = RwSignal::new(String::new());
+    let reason = RwSignal::new(if gone { "Expired".to_string() } else { String::new() });
     let from = RwSignal::new("available".to_string());
     let note = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -476,7 +481,7 @@ fn Correct(batch: Batch, close: Callback<bool>) -> impl IntoView {
                         <option value="release">"Release from quarantine"</option>
                         <option value="count">"Stock count differs"</option>
                         <option value="write_off">"Write off damaged"</option>
-                        <option value="expired">"Write off expired"</option>
+                        <option value="expired" selected=gone>"Write off expired"</option>
                         {can_return.then(|| view! { <option value="return">"Return to supplier"</option> })}
                     </select></div>
                 <div class="field"><label for="st-qty">"Units"</label>

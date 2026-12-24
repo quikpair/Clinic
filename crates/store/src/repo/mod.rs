@@ -32,6 +32,7 @@ pub mod reports;
 pub mod sale_returns;
 pub mod setup;
 pub mod stock;
+pub mod stock_alerts;
 pub mod transfers;
 pub mod whatsapp;
 
