@@ -620,7 +620,7 @@ fn system_label(s: &str) -> &str {
     match s {
         "mrn" => "Earlier MRN",
         "local_legacy" => "Old file no.",
-        "abha" => "ABHA number",
+        "abha_number" => "ABHA number",
         "abha_address" => "ABHA address",
         "aadhaar_last4" => "Aadhaar (last 4)",
         other => other,
@@ -630,6 +630,8 @@ fn system_label(s: &str) -> &str {
 #[component]
 fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, error: RwSignal<Option<String>>) -> impl IntoView {
     let pid = r.patient.id.clone();
+    let pid_abha = pid.clone();
+    let abdm = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("abdm")));
     let address = ["line1", "city", "district", "postal_code"].iter().filter_map(|k| r.address.get(*k).cloned()).collect::<Vec<_>>().join(", ");
     let birth = r.patient.birth_date.clone().map(|b| if r.patient.birth_date_estimated == 1 { format!("{b} (estimated)") } else { b });
     let lang = LANGS.iter().find(|(k, _)| *k == r.patient.preferred_language).map(|(_, l)| *l).unwrap_or("English");
@@ -680,7 +682,7 @@ fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, erro
                 <span class="section-title">"Other numbers and contacts"</span>
                 {o.can_edit.then(|| view! { <button class="btn small" on:click=move |_| sheet.set(Open::Contact)><Icon name="plus"/>"Add"</button> })}
             </div>
-            {if r.contacts.is_empty() && r.identifiers.is_empty() {
+            {if r.contacts.is_empty() && !r.identifiers.iter().any(|i| i.system != "not_duplicate_of" && !(abdm && i.system.starts_with("abha"))) {
                 view! { <p class="section muted">"None yet."</p> }.into_any()
             } else {
                 let pid = r.patient.id.clone();
@@ -698,13 +700,14 @@ fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, erro
                                 </div>
                             }
                         }).collect_view()}
-                        {r.identifiers.iter().filter(|i| i.system != "not_duplicate_of").map(|i| view! {
+                        {r.identifiers.iter().filter(|i| i.system != "not_duplicate_of" && !(abdm && i.system.starts_with("abha"))).map(|i| view! {
                             <div class="li"><span class="grow mono">{i.value.clone()}<div class="sub">{system_label(&i.system).to_owned()}</div></span></div>
                         }).collect_view()}
                     </div>
                 }.into_any()
             }}
         </div>
+        {abdm.then(|| view! { <super::abdm::AbhaCard patient_id=pid_abha.clone() can_edit=o.can_edit reload=reload/> })}
     }
 }
 

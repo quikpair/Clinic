@@ -1,5 +1,6 @@
 //! Repositories, one per module. Each write goes through a [`crate::Tx`] and the change log.
 
+pub mod abdm;
 pub mod admin;
 pub mod approvals;
 pub mod auth;

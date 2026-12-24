@@ -7,6 +7,7 @@ pub(crate) const CONTROL: &[(&str, &str)] = &[
     ("control_0002_platform", include_str!("../migrations/control_0002_platform.sql")),
     ("control_0003_storage", include_str!("../migrations/control_0003_storage.sql")),
     ("control_0004_push_keys", include_str!("../migrations/control_0004_push_keys.sql")),
+    ("control_0005_abdm", include_str!("../migrations/control_0005_abdm.sql")),
 ];
 
 pub(crate) const TENANT: &[(&str, &str)] = &[
@@ -31,6 +32,7 @@ pub(crate) const TENANT: &[(&str, &str)] = &[
     ("tenant_0019_fhir_keys", include_str!("../migrations/tenant_0019_fhir_keys.sql")),
     ("tenant_0020_feedback_push", include_str!("../migrations/tenant_0020_feedback_push.sql")),
     ("tenant_0021_sync_columns", include_str!("../migrations/tenant_0021_sync_columns.sql")),
+    ("tenant_0022_abdm", include_str!("../migrations/tenant_0022_abdm.sql")),
 ];
 
 pub(crate) async fn run(db: &Db, set: &[(&str, &str)]) -> Result<()> {

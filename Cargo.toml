@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/store", "crates/notify", "crates/api", "apps/server", "crates/ui-kit", "apps/clinic-ui"]
+members = ["crates/domain", "crates/store", "crates/notify", "crates/abdm", "crates/api", "apps/server", "crates/ui-kit", "apps/clinic-ui"]
 # The Tauri shell is built on its own (desktop/mobile toolchains), see apps/clinic/README.md.
 exclude = ["apps/clinic/src-tauri"]
 
@@ -13,6 +13,7 @@ license = "UNLICENSED"
 clinicflow-domain = { path = "crates/domain" }
 clinicflow-store = { path = "crates/store" }
 clinicflow-notify = { path = "crates/notify" }
+clinicflow-abdm = { path = "crates/abdm" }
 clinicflow-api = { path = "crates/api" }
 clinicflow-ui-kit = { path = "crates/ui-kit" }
 

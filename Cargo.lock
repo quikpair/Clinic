@@ -342,10 +342,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "clinicflow-abdm"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "clinicflow-domain",
+ "clinicflow-store",
+ "hex",
+ "md-5",
+ "num-bigint",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "clinicflow-api"
 version = "2.0.0-alpha.1"
 dependencies = [
  "axum",
+ "clinicflow-abdm",
  "clinicflow-domain",
  "clinicflow-notify",
  "clinicflow-store",
@@ -416,6 +437,7 @@ name = "clinicflow-server"
 version = "2.0.0-alpha.1"
 dependencies = [
  "axum",
+ "clinicflow-abdm",
  "clinicflow-api",
  "clinicflow-domain",
  "clinicflow-notify",
@@ -1632,6 +1654,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
 ]
 
 [[package]]

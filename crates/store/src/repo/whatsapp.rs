@@ -249,11 +249,12 @@ pub async fn inbox_insert(db: &Db, external_id: &str, kind: &str, payload: &Valu
 }
 
 pub async fn inbox_claim(db: &Db, limit: i64) -> Result<Vec<InboxRow>> {
-    let rows: Vec<InboxRow> =
-        sqlx::query_as(&db.sql("SELECT id, kind, payload, attempts FROM webhook_inbox WHERE status IN ('pending', 'retry') ORDER BY received_at LIMIT ?"))
-            .bind(limit)
-            .fetch_all(db.pool())
-            .await?;
+    let rows: Vec<InboxRow> = sqlx::query_as(&db.sql(
+        "SELECT id, kind, payload, attempts FROM webhook_inbox WHERE provider = 'whatsapp' AND status IN ('pending', 'retry') ORDER BY received_at, id LIMIT ?",
+    ))
+    .bind(limit)
+    .fetch_all(db.pool())
+    .await?;
     let mut out = Vec::new();
     for r in rows {
         let u = sqlx::query(&db.sql("UPDATE webhook_inbox SET status = 'processing', attempts = attempts + 1 WHERE id = ? AND status IN ('pending', 'retry')"))

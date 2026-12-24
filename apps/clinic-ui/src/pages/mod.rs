@@ -1,3 +1,4 @@
+pub mod abdm;
 pub mod billing;
 pub mod bills;
 pub mod bookings;

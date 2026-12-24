@@ -1,5 +1,6 @@
 //! ClinicFlow server as a library: the `clinicflow-server` binary and the desktop app (clinic hub) both call [`run`].
 
+use clinicflow_abdm::Abdm;
 use clinicflow_api::{AppState, router};
 use clinicflow_notify::whatsapp::WhatsApp;
 use clinicflow_notify::{Config, Driver, FakeGraph, Graph, MetaGraph};
@@ -99,7 +100,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
                         Some(server) => clinicflow_store::tenants::create_postgres_database(&server, "clinicflow_t_demo").await.expect("create demo database"),
                         None => format!("sqlite://{}/tenant-demo.db", a.data.display()),
                     },
-                    "booking,reception,billing,pharmacy,laboratory,radiology,whatsapp,patient_portal,interoperability",
+                    "booking,reception,billing,pharmacy,laboratory,radiology,whatsapp,patient_portal,interoperability,abdm",
                     2,
                 )
                 .await
@@ -107,7 +108,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
         };
         // Demo clinics made before a module existed get it (laboratory came in port step 6).
         let mut t = t;
-        for m in ["laboratory", "radiology", "patient_portal", "interoperability"] {
+        for m in ["laboratory", "radiology", "patient_portal", "interoperability", "abdm"] {
             if !t.has_module(m) {
                 t = tenants.add_module(&t, m).await.expect("add a module to the demo");
             }
@@ -141,6 +142,28 @@ pub async fn run(a: Options) -> std::io::Result<()> {
         }
     });
 
+    // ABDM (port step 9f): the demo talks to a stand-in unless ABDM_DRIVER says otherwise.
+    let driver = env("ABDM_DRIVER").unwrap_or_else(|| if a.demo { "fake" } else { "v3" }.into());
+    let abdm = Abdm::new(
+        match driver.as_str() {
+            "fake" => {
+                tracing::warn!("ABDM is in practice mode (nothing reaches ABDM). Set ABDM_DRIVER=v3 for the real gateway.");
+                Arc::new(clinicflow_abdm::Fake::from_env())
+            }
+            _ => Arc::new(clinicflow_abdm::Http::default()),
+        },
+        tenants.clone(),
+    );
+    let worker = abdm.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = worker.tick().await {
+                tracing::warn!(error = %e, "ABDM tick failed");
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+
     // Desktop app: keep a connected clinic PC in step with ClinicFlow online (doc 03).
     if a.first_run_setup {
         tokio::spawn(clinicflow_api::sync::forever(tenants.clone()));
@@ -150,6 +173,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
     let app = router(AppState {
         tenants,
         whatsapp,
+        abdm,
         max_discount_pct,
         ui_dir: a.ui,
         first_run_setup: a.first_run_setup,

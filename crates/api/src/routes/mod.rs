@@ -1,3 +1,4 @@
+mod abdm;
 pub(crate) mod admin;
 mod billing;
 pub(crate) mod bills;
@@ -64,6 +65,7 @@ pub fn router(state: AppState) -> Router {
         .merge(reports::routes())
         .merge(imports::routes())
         .merge(fhir::routes())
+        .merge(abdm::routes())
         .merge(bills::routes())
         .merge(cash::routes())
         .merge(payouts::routes());

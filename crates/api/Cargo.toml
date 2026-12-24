@@ -9,6 +9,7 @@ license.workspace = true
 clinicflow-domain.workspace = true
 clinicflow-store.workspace = true
 clinicflow-notify.workspace = true
+clinicflow-abdm.workspace = true
 axum.workspace = true
 reqwest.workspace = true
 tower-http.workspace = true

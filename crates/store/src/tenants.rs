@@ -207,6 +207,50 @@ impl Tenants {
     }
 }
 
+/// ABDM (port step 9f): one callback address for every company.
+impl Tenants {
+    /// Keep the health facility ids a company uses. One that another company uses is refused.
+    pub async fn abdm_register(&self, tenant_id: &str, environment: &str, facilities: &[String]) -> Result<()> {
+        let mut tx = self.control.pool().begin().await?;
+        sqlx::query(&self.control.sql("DELETE FROM abdm_facilities WHERE tenant_id = ?")).bind(tenant_id).execute(&mut *tx).await?;
+        for f in facilities {
+            let q = self
+                .control
+                .sql("INSERT INTO abdm_facilities (facility_id, tenant_id, environment, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (facility_id) DO NOTHING");
+            let r = sqlx::query(&q).bind(f).bind(tenant_id).bind(environment).bind(now_ms()).execute(&mut *tx).await?;
+            if r.rows_affected() == 0 {
+                return Err(StoreError::Conflict(format!("Facility id {f} is already used by another company")));
+            }
+        }
+        Ok(tx.commit().await?)
+    }
+
+    /// Remember who asked, so the answer finds its company. Kept for a week.
+    pub async fn abdm_asked(&self, request_id: &str, tenant_id: &str, environment: &str) -> Result<()> {
+        let c = &self.control;
+        sqlx::query(&c.sql("DELETE FROM abdm_requests WHERE created_at < ?")).bind(now_ms() - 7 * 86_400_000).execute(c.pool()).await?;
+        let q = c.sql("INSERT INTO abdm_requests (request_id, tenant_id, environment, created_at) VALUES (?, ?, ?, ?)");
+        sqlx::query(&q).bind(request_id).bind(tenant_id).bind(environment).bind(now_ms()).execute(c.pool()).await?;
+        Ok(())
+    }
+
+    /// The company a callback is for, with the environment it must come from.
+    pub async fn abdm_company(&self, facility: Option<&str>, answers: Option<&str>) -> Result<Option<(String, String)>> {
+        let c = &self.control;
+        for (q, v) in [
+            ("SELECT tenant_id, environment FROM abdm_facilities WHERE facility_id = ?", facility),
+            ("SELECT tenant_id, environment FROM abdm_requests WHERE request_id = ?", answers),
+        ] {
+            if let Some(v) = v
+                && let Some(hit) = sqlx::query_as(&c.sql(q)).bind(v).fetch_optional(c.pool()).await?
+            {
+                return Ok(Some(hit));
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// URL of a Postgres server's database `name` (same user, host and options as `server`).
 pub fn postgres_database_url(server: &str, name: &str) -> String {
     let (base, query) = match server.split_once('?') {

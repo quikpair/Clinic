@@ -76,12 +76,17 @@ async fn caller(s: &AppState, h: &HeaderMap) -> Result<Caller, ApiError> {
     Ok(Caller { db, org: Org { slug: t.slug, name: t.name }, who })
 }
 
-/// Where the caller reached us, for links in the answer.
-fn base(h: &HeaderMap) -> String {
+/// Where the caller reached us.
+pub(super) fn origin(h: &HeaderMap) -> String {
     let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).filter(|v| v.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)));
     let host = get("host").unwrap_or("localhost");
     let local = host.starts_with("localhost") || host.starts_with("127.0.0.1");
-    format!("{}://{host}/api/fhir/r4", get("x-forwarded-proto").unwrap_or(if local { "http" } else { "https" }))
+    format!("{}://{host}", get("x-forwarded-proto").unwrap_or(if local { "http" } else { "https" }))
+}
+
+/// For links in the answer.
+fn base(h: &HeaderMap) -> String {
+    format!("{}/api/fhir/r4", origin(h))
 }
 
 fn known(kind: &str) -> Result<(), ApiError> {

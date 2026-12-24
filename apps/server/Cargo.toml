@@ -16,6 +16,7 @@ path = "src/main.rs"
 clinicflow-domain.workspace = true
 clinicflow-api.workspace = true
 clinicflow-notify.workspace = true
+clinicflow-abdm.workspace = true
 clinicflow-store.workspace = true
 axum.workspace = true
 tokio.workspace = true

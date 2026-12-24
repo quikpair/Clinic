@@ -23,6 +23,7 @@ enum Part {
     Messages,
     Import,
     Sharing,
+    Abdm,
     Plan,
     Sync,
 }
@@ -39,6 +40,7 @@ impl Part {
             Part::Messages => "Patient messages",
             Part::Import => "Import data",
             Part::Sharing => "Data sharing",
+            Part::Abdm => "ABHA (ABDM)",
             Part::Plan => "Plan",
             Part::Sync => "Cloud sync",
         }
@@ -70,14 +72,16 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Messages,
             Part::Import,
             Part::Sharing,
+            Part::Abdm,
             Part::Plan,
             Part::Sync,
         ]
     } else {
         vec![Part::Clinics, Part::Doctors, Part::Staff, Part::Roles, Part::Devices, Part::Messages, Part::Import, Part::Sync]
     };
-    let shares = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("interoperability")));
-    let parts: Vec<Part> = parts.into_iter().filter(|p| *p != Part::Sharing || shares).collect();
+    let has = |module: &str| expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has(module)));
+    let (shares, abdm) = (has("interoperability"), has("abdm"));
+    let parts: Vec<Part> = parts.into_iter().filter(|p| (*p != Part::Sharing || shares) && (*p != Part::Abdm || abdm)).collect();
     let part = RwSignal::new(parts[0]);
     view! {
         <div class="settings">
@@ -99,6 +103,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Messages => view! { <super::messages::MessagesPart/> }.into_any(),
                     Part::Import => view! { <super::imports::ImportPart/> }.into_any(),
                     Part::Sharing => view! { <super::sharing::SharingPart/> }.into_any(),
+                    Part::Abdm => view! { <super::abdm::AbdmPart/> }.into_any(),
                     Part::Plan => view! { <PlanPart/> }.into_any(),
                     Part::Sync => view! { <super::sync::CloudSync/> }.into_any(),
                 }}

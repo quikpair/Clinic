@@ -52,6 +52,7 @@ async fn files_find_a_place() {
     let t = tenants.by_slug("alshifa").await.unwrap();
     let app = AppState {
         whatsapp: WhatsApp::new(Config::fake(), Arc::new(FakeGraph::default()), tenants.clone()),
+        abdm: clinicflow_abdm::Abdm::new(Arc::new(clinicflow_abdm::Fake::default()), tenants.clone()),
         tenants: tenants.clone(),
         max_discount_pct: 20,
         ui_dir: None,

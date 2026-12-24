@@ -24,6 +24,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("whatsapp", "WhatsApp"),
     ("patient_portal", "Patient portal"),
     ("interoperability", "Data sharing (FHIR)"),
+    ("abdm", "ABHA and health records (ABDM)"),
     ("hrm", "HRM"),
     ("expenses", "Expenses"),
 ];

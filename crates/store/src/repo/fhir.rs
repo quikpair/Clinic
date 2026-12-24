@@ -461,6 +461,144 @@ pub async fn everything(db: &Db, org: &Org, patient: &str, who: &str) -> Result<
     Ok(out)
 }
 
+// ---------------------------------------------------------------- a visit as one document (port step 9f)
+
+const NRCES: &str = "https://nrces.in/ndhm/fhir/r4/StructureDefinition";
+
+/// Most resources in one document.
+const DOCUMENT: usize = 300;
+
+fn references(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(o) => {
+            out.extend(o.get("reference").and_then(Value::as_str).map(String::from));
+            o.values().for_each(|v| references(v, out));
+        }
+        Value::Array(a) => a.iter().for_each(|v| references(v, out)),
+        _ => {}
+    }
+}
+
+/// Keep the words of a reference that leads nowhere inside the document, not the link.
+fn unlink(v: &mut Value, inside: &BTreeSet<String>) {
+    match v {
+        Value::Object(o) => {
+            if o.get("reference").and_then(Value::as_str).is_some_and(|r| !inside.contains(r)) {
+                o.remove("reference");
+            }
+            o.values_mut().for_each(|v| unlink(v, inside));
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| unlink(v, inside)),
+        _ => {}
+    }
+}
+
+fn words(text: &str) -> Value {
+    let safe = text.trim().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\n', "<br/>");
+    json!({"status": "generated", "div": format!("<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>{safe}</p></div>")})
+}
+
+/// The signed consultation of a visit as an NRCeS "OP consultation" document: the note first, then everything it points
+/// at, so it can be read on its own. `NotFound` when no note was signed.
+pub async fn consultation(db: &Db, org: &Org, encounter_id: &str) -> Result<Value> {
+    let q = db.sql(
+        "SELECT id, patient_id, encounter_id, practitioner_id, chief_complaint, history, examination, assessment, plan, advice, note_version, finalized_at, updated_at \
+         FROM clinical_notes WHERE encounter_id = ? AND status = 'final' AND deleted_at IS NULL ORDER BY note_version DESC LIMIT 1",
+    );
+    let note = R(sqlx::query(&q).bind(encounter_id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)?);
+    let patient = note.t("patient_id").ok_or(StoreError::NotFound)?;
+
+    let of_visit = Search { encounter: Some(encounter_id.into()), count: 100, ..Default::default() };
+    let of_patient = Search { patient: Some(patient.clone()), count: 100, ..Default::default() };
+    let mut found: Vec<Value> = Vec::new();
+    let mut links = std::collections::BTreeMap::new();
+    for (kind, search) in [("Condition", &of_visit), ("AllergyIntolerance", &of_patient), ("Observation", &of_visit), ("MedicationRequest", &of_visit)] {
+        let mut list = fetch(db, org, kind, search).await?.0.resources;
+        match kind {
+            // The lab's values go in the lab's own report.
+            "Observation" => list.retain(|o| o["category"][0]["coding"][0]["code"] == "vital-signs"),
+            "AllergyIntolerance" => list.retain(|a| a["clinicalStatus"]["coding"][0]["code"] == "active"),
+            "MedicationRequest" => list.retain(|m| m["status"] != "cancelled"),
+            _ => {}
+        }
+        links.insert(kind, list.iter().map(|r| reference(kind, r["id"].as_str(), None)).collect::<Vec<_>>());
+        found.extend(list);
+    }
+    let q = db.sql(
+        "SELECT i.display FROM lab_order_items i JOIN lab_orders o ON o.id = i.lab_order_id WHERE o.encounter_id = ? AND o.status NOT IN ('draft', 'cancelled') \
+            AND i.status <> 'cancelled' AND i.deleted_at IS NULL AND o.deleted_at IS NULL \
+         UNION ALL \
+         SELECT s.name FROM scan_exams e JOIN scan_orders o ON o.id = e.scan_order_id JOIN radiology_services s ON s.id = e.radiology_service_id \
+            WHERE o.encounter_id = ? AND e.status <> 'cancelled' AND e.deleted_at IS NULL AND o.deleted_at IS NULL",
+    );
+    let tests: Vec<String> = sqlx::query_scalar(&q).bind(encounter_id).bind(encounter_id).fetch_all(db.pool()).await?;
+
+    let section = |code: &str, title: &str, text: Option<String>, kind: &str| {
+        let entry = links.get(kind).cloned().unwrap_or_default();
+        (text.is_some() || !entry.is_empty())
+            .then(|| json!({"title": title, "code": concept(SNOMED, Some(code), Some(title), Some(title)), "text": text.as_deref().map(words), "entry": entry}))
+    };
+    let plan = [note.t("assessment"), note.t("plan"), note.t("advice")].into_iter().flatten().collect::<Vec<_>>().join("\n");
+    let author = if note.t("practitioner_id").is_some() { note.link("Practitioner", "practitioner_id", "") } else { org.itself() };
+    let id = note.t("id").unwrap_or_default();
+    let composition = clean(json!({
+        "resourceType": "Composition", "id": id,
+        "meta": {"profile": [format!("{NRCES}/OPConsultRecord")], "lastUpdated": note.n("updated_at").map(|h| instant(h >> 16))},
+        "identifier": org.number("consultation", Some(id.clone())), "status": if note.n("note_version").unwrap_or(1) > 1 { "amended" } else { "final" },
+        "type": concept(SNOMED, Some("371530004"), Some("Clinical consultation report"), Some("Clinical consultation report")),
+        "subject": note.patient(), "encounter": note.visit(), "date": note.at("finalized_at").or_else(|| note.n("updated_at").map(|h| instant(h >> 16))),
+        "author": [author], "title": "Consultation note", "custodian": org.itself(),
+        "section": [
+            section("422843007", "Chief complaints", note.t("chief_complaint"), ""),
+            section("371529009", "Medical history", note.t("history"), "Condition"),
+            section("722446000", "Allergies", None, "AllergyIntolerance"),
+            section("425044008", "Physical examination", note.t("examination"), "Observation"),
+            section("721963009", "Investigation advice", (!tests.is_empty()).then(|| tests.join("\n")), ""),
+            section("721912009", "Medications", None, "MedicationRequest"),
+            section("736271009", "Assessment and plan", (!plan.is_empty()).then_some(plan), ""),
+        ],
+    }));
+
+    // Follow what each resource points at until nothing new is named.
+    let name = |r: &Value| format!("{}/{}", r["resourceType"].as_str().unwrap_or(""), r["id"].as_str().unwrap_or(""));
+    let mut inside: BTreeSet<String> = found.iter().map(name).collect();
+    inside.insert(name(&composition));
+    let mut asked = inside.clone();
+    let mut all = vec![composition];
+    all.extend(found);
+    let mut i = 0;
+    while i < all.len() && all.len() < DOCUMENT {
+        let mut named = vec![];
+        references(&all[i], &mut named);
+        i += 1;
+        for r in named {
+            let Some((kind, id)) = r.split_once('/') else { continue };
+            if !asked.insert(r.clone()) || !TYPES.contains(&kind) {
+                continue;
+            }
+            if let Some(x) = fetch(db, org, kind, &Search { id: Some(id.into()), count: 1, ..Default::default() }).await?.0.resources.pop() {
+                inside.insert(r);
+                all.push(x);
+            }
+        }
+    }
+    if !inside.contains(&format!("Patient/{patient}")) {
+        return Err(StoreError::Invalid("The visit's patient record is missing".into()));
+    }
+    let base = format!("https://clinicflow.invalid/{}", org.slug);
+    let entries: Vec<Value> = all
+        .into_iter()
+        .map(|mut r| {
+            unlink(&mut r, &inside);
+            json!({"fullUrl": format!("{base}/{}", name(&r)), "resource": clean(r)})
+        })
+        .collect();
+    Ok(json!({
+        "resourceType": "Bundle", "id": clinicflow_domain::new_id(), "meta": {"profile": [format!("{NRCES}/DocumentBundle")]}, "type": "document",
+        "identifier": {"system": org.system("document"), "value": clinicflow_domain::new_id()}, "timestamp": instant(now_ms()), "entry": entries,
+    }))
+}
+
 // ---------------------------------------------------------------- access keys
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]

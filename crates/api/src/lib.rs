@@ -9,6 +9,7 @@ pub mod sync;
 pub use auth::Auth;
 pub use error::ApiError;
 
+use clinicflow_abdm::Abdm;
 use clinicflow_notify::whatsapp::WhatsApp;
 use clinicflow_store::Tenants;
 
@@ -16,6 +17,8 @@ use clinicflow_store::Tenants;
 pub struct AppState {
     pub tenants: Tenants,
     pub whatsapp: WhatsApp,
+    /// Port step 9f.
+    pub abdm: Abdm,
     /// Non-administrators may give up to this discount (organisation setting; default 20 %).
     pub max_discount_pct: i64,
     /// Where the built web UI lives (served at `/`), if any.
