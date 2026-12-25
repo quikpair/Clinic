@@ -225,8 +225,8 @@ pub fn PayOnline(bill: String, paid: Callback<()>) -> impl IntoView {
                                 _ => ("", "Cancelled"),
                             };
                             view! {
-                                <li><span class="grow"><b>{format!("{} · {}", if r.kind == "link" { "Link" } else { "UPI QR" }, rs(r.amount))}</b>
-                                        <div class="sub">{format!("{}{}", ago(r.created_at), r.receipt_no.clone().map(|n| format!(" · {n}")).unwrap_or_default())}</div>
+                                <li><span class="grow"><b>{format!("{}, {}", if r.kind == "link" { "Link" } else { "UPI QR" }, rs(r.amount))}</b>
+                                        <div class="sub">{format!("{}{}", ago(r.created_at), r.receipt_no.clone().map(|n| format!(", {n}")).unwrap_or_default())}</div>
                                         {r.url.clone().filter(|_| open).map(|u| view! { <div class="sub mono wrap">{u}</div> })}
                                         {(r.excess > 0).then(|| view! { <div class="sub late">{format!("{} was too much: refund it in Razorpay", rs(r.excess))}</div> })}
                                         {r.image_url.clone().filter(|_| open).map(|u| view! { <img class="pay-qr" src=u alt="UPI QR code for this bill"/> })}

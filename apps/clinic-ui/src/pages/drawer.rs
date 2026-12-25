@@ -74,9 +74,9 @@ pub fn DrawerPage() -> impl IntoView {
     view! {
         <div class="page">
             {all.then(|| view! {
-                <div class="chips no-print" role="radiogroup" aria-label="Show">
+                <div class="tabs no-print" role="radiogroup" aria-label="Show">
                     {[("mine", "My drawer"), ("all", "All drawers"), ("accounts", "Accounts")].into_iter().filter(|(k, _)| *k != "accounts" || billing).map(|(k, label)| view! {
-                        <button class="chip" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
+                        <button class="tab" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
                     }).collect_view()}
                 </div>
             })}
@@ -138,7 +138,7 @@ fn MyDrawer() -> impl IntoView {
         };
         save("/cash/drawer/close".into(), json!({"counted": paise, "reason": reason.get_untracked()}), busy, error, move |v| {
             let d = v["difference"].as_i64().unwrap_or(0);
-            closed.set(Some(format!("Drawer closed · counted {} · {}", rs(v["counted"].as_i64().unwrap_or(0)), diff_text(d))));
+            closed.set(Some(format!("Drawer closed, counted {}, {}", rs(v["counted"].as_i64().unwrap_or(0)), diff_text(d))));
             closing.set(false);
             counted.set(String::new());
             reason.set(String::new());
@@ -166,14 +166,14 @@ fn MyDrawer() -> impl IntoView {
                         <p class="muted">{format!("Open since {}", clock(d.shift.opened_at))}</p>
                         <Show when=move || !closing.get()><button class="btn primary" on:click=move |_| closing.set(true)>"Close drawer…"</button></Show>
                     </div>
-                    <div class="stock-sum big-sum">
-                        <span><b>{rs(d.shift.opening_float)}</b>" float"</span>
-                        <span><b>{rs(d.cash_in)}</b>{format!(" cash taken · {} receipt{}", d.receipts, if d.receipts == 1 { "" } else { "s" })}</span>
-                        <span><b>{format!("− {}", rs(d.given_back))}</b>" given back"</span>
-                        <span><b>{format!("− {}", rs(d.petty))}</b>" petty cash"</span>
-                        <span><b>{rs(d.expected)}</b>" should be in the drawer"</span>
-                    </div>
                 </div>
+                <dl class="strip">
+                    <div><dt>"Float"</dt><dd class="num">{rs(d.shift.opening_float)}</dd></div>
+                    <div><dt>{format!("Cash taken, {} receipt{}", d.receipts, if d.receipts == 1 { "" } else { "s" })}</dt><dd class="num">{rs(d.cash_in)}</dd></div>
+                    <div><dt>"Given back"</dt><dd class="num">{format!("− {}", rs(d.given_back))}</dd></div>
+                    <div><dt>"Petty cash"</dt><dd class="num">{format!("− {}", rs(d.petty))}</dd></div>
+                    <div><dt>"Should be in the drawer"</dt><dd class="num">{rs(d.expected)}</dd></div>
+                </dl>
                 <Show when=move || closing.get()>
                     <div class="panel section"><div class="correct">
                         <h3>"Close drawer"</h3>
@@ -196,7 +196,7 @@ fn MyDrawer() -> impl IntoView {
                     <div class="panel">
                         <div class="section">
                             <h3>"Petty cash"</h3>
-                            <div class="fields">
+                            <div class="form-3">
                                 <div class="field"><label for="pc-amt">"Amount"</label>
                                     <input id="pc-amt" class="input" inputmode="decimal" prop:value=move || amount.get() on:input=move |ev| amount.set(event_target_value(&ev))/></div>
                                 <div class="field"><label for="pc-for">"For"</label>
@@ -209,7 +209,7 @@ fn MyDrawer() -> impl IntoView {
                             <div class="row-end"><button class="btn" disabled=move || busy.get() on:click=spend>"Add"</button></div>
                         </div>
                         {d.expenses.into_iter().map(|e| view! {
-                            <div class="li"><span class="grow">{e.category.clone()}<div class="sub">{format!("{}{}", e.note.clone().map(|n| format!("{n} · ")).unwrap_or_default(), clock(e.spent_at))}</div></span>
+                            <div class="li"><span class="grow">{e.category.clone()}<div class="sub">{format!("{}{}", e.note.clone().map(|n| format!("{n}, ")).unwrap_or_default(), clock(e.spent_at))}</div></span>
                                 <b class="mono">{rs(e.amount)}</b></div>
                         }).collect_view()}
                     </div>
@@ -222,7 +222,7 @@ fn MyDrawer() -> impl IntoView {
                                 let back = m.kind == "back";
                                 view! {
                                     <div class="li"><span class="grow"><span class="mono">{m.number.clone()}</span>
-                                        <div class="sub">{format!("{}{} · {}", if back { "Given back · " } else { "" }, m.who.clone().filter(|w| !w.is_empty()).unwrap_or_else(|| "Walk-in".into()), clock(m.at))}</div></span>
+                                        <div class="sub">{format!("{}{}, {}", if back { "Given back, " } else { "" }, m.who.clone().filter(|w| !w.is_empty()).unwrap_or_else(|| "Walk-in".into()), clock(m.at))}</div></span>
                                         <b class="mono" class:neg=back>{if back { format!("− {}", rs(m.amount)) } else { rs(m.amount) }}</b></div>
                                 }
                             }).collect_view().into_any()

@@ -7,7 +7,7 @@ use crate::api::{self, Data, q};
 use crate::app::Ctx;
 use crate::model::Patient;
 use crate::util::clock;
-use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, rs};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, initials, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -123,7 +123,7 @@ fn who(c: &Card) -> String {
     format!(
         "{}{}{}",
         c.patient_name,
-        c.age.map(|a| format!(" · {a} y")).unwrap_or_default(),
+        c.age.map(|a| format!(", {a} y")).unwrap_or_default(),
         c.gender.as_deref().and_then(|g| g.chars().next()).map(|g| format!(" {}", g.to_ascii_uppercase())).unwrap_or_default()
     )
 }
@@ -194,40 +194,40 @@ fn LabWork(on_lists: Callback<()>) -> impl IntoView {
                 <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New lab order"</button>
             </div>
             <ErrorNote error=error/>
-            <div class="chips stages" role="radiogroup" aria-label="Stage">
+            <div class="tabs stages" role="radiogroup" aria-label="Stage">
                 {move || stages.get().into_iter().map(|s| {
                     let key = s.key.clone();
                     let k2 = s.key.clone();
                     view! {
-                        <button class="chip" role="radio" aria-checked=move || (stage.get() == key).to_string() class:on=move || stage.get() == k2
+                        <button class="tab" role="radio" aria-checked=move || (stage.get() == key).to_string() class:on=move || stage.get() == k2
                             on:click=move |_| { search.set(String::new()); open.set(None); stage.set(s.key.clone()); }>
                             {s.label.clone()}<span class="count">{s.count}</span>
                         </button>
                     }
                 }).collect_view()}
             </div>
-            <div class="lab-split" class:has-open=move || open.get().is_some()>
+            <div class="lab-split" style="--cols:76px minmax(180px,1.6fr) minmax(140px,1fr) minmax(200px,2.4fr) 120px" class:has-open=move || open.get().is_some()>
                 <div class="panel lab-list">
                     {move || match cards.get() {
                         None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                         Some(list) if list.is_empty() => view! { <Empty title="Nothing here" hint="Orders move here as their work moves on."/> }.into_any(),
                         Some(list) => view! {
+                            <div class="thead" aria-hidden="true"><span>"In at"</span><span>"Patient"</span><span>"Order"</span><span>"Tests"</span><span></span></div>
                             <div class="list" role="list">
                                 {list.into_iter().map(|c| {
                                     let id = c.id.clone();
                                     let id2 = c.id.clone();
                                     view! {
-                                        <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                        <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                            <span class="x mono">{clock(c.created_at)}</span>
+                                            <span class="who-cell grow"><span class="avatar" aria-hidden="true">{initials(&who(&c))}</span>
                                             <span class="grow">
                                                 <strong>{who(&c)}</strong>
-                                                <div class="sub mono">{c.accession.clone().unwrap_or_else(|| c.order_no.clone())}</div>
-                                                <div class="sub">{c.tests.clone().unwrap_or_default()}</div>
-                                            </span>
-                                            {if c.priority == "urgent" {
-                                                view! { <Badge tone="bad">"Urgent"</Badge> }.into_any()
-                                            } else {
-                                                view! { <span class="muted small">{clock(c.created_at)}</span> }.into_any()
-                                            }}
+                                                <div class="sub side">{c.tests.clone().unwrap_or_default()}</div>
+                                            </span></span>
+                                            <span class="x mono">{c.accession.clone().unwrap_or_else(|| c.order_no.clone())}</span>
+                                            <span class="x">{c.tests.clone().unwrap_or_default()}</span>
+                                            <span class="pair"><span class="sub side">{clock(c.created_at)}</span>{(c.priority == "urgent").then(|| view! { <Badge tone="bad">"Urgent"</Badge> })}</span>
                                         </button>
                                     }
                                 }).collect_view()}
@@ -350,7 +350,7 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                 let reported = status == "reported";
                 let bill = match (o.bill_status.as_deref(), o.bill_balance, o.bill_total) {
                     (Some("void"), ..) => "Bill made void".to_owned(),
-                    (Some("draft"), _, Some(t)) => format!("On the visit bill · {}", rs(t)),
+                    (Some("draft"), _, Some(t)) => format!("On the visit bill, {}", rs(t)),
                     (_, Some(0), Some(t)) => format!("Paid {}", rs(t)),
                     (_, Some(b), Some(_)) => format!("{} due", rs(b)),
                     _ => String::new(),
@@ -362,9 +362,9 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                         <div class="spread">
                             <div>
                                 <h2>{who(&o.card)}</h2>
-                                <p class="muted small">{format!("{} · {} · {}{}", o.card.mrn, o.card.order_no,
+                                <p class="muted small">{format!("{}, {}, {}{}", o.card.mrn, o.card.order_no,
                                     o.card.doctor.clone().map(|d| if o.source == "doctor" { format!("Dr. {}", d.trim_start_matches("Dr. ")) } else { format!("Sent by {d}") }).unwrap_or_else(|| "Self".into()),
-                                    if bill.is_empty() { String::new() } else { format!(" · {bill}") })}</p>
+                                    if bill.is_empty() { String::new() } else { format!(", {bill}") })}</p>
                                 {o.clinical_notes.clone().map(|n| view! { <p class="small">{n}</p> })}
                             </div>
                             {(status != "cancelled").then(|| view! { <ol class="steps" aria-label="Progress">
@@ -391,8 +391,8 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                                     let can_reject = s.status == "collected" && editable;
                                     view! {
                                         <li class="spread">
-                                            <span><strong class="mono">{s.accession_no.clone()}</strong>{format!(" · {} · {}", s.container.clone().unwrap_or_else(|| s.specimen_type.clone()), clock(s.collected_at))}
-                                                {s.rejection_reason.clone().map(|r| view! { <span class="hi">{format!(" · Rejected: {r}")}</span> })}</span>
+                                            <span><strong class="mono">{s.accession_no.clone()}</strong>{format!(", {}, {}", s.container.clone().unwrap_or_else(|| s.specimen_type.clone()), clock(s.collected_at))}
+                                                {s.rejection_reason.clone().map(|r| view! { <span class="hi">{format!(", Rejected: {r}")}</span> })}</span>
                                             {can_reject.then(|| view! { <button class="btn small ghost" on:click=move |_| rejecting.set(Some(sid.clone()))>"Reject"</button> })}
                                         </li>
                                         <Show when=move || rejecting.get().as_deref() == Some(sid2.as_str())>
@@ -522,8 +522,8 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                                             {o.reports.iter().map(|r| view! {
                                                 <li>
                                                     <strong>{format!("Version {}", r.report_version)}</strong>
-                                                    {format!(" · {} · {}", match r.status.as_str() { "superseded" => "replaced", "amended" => "amended", _ => "given" }, clock(r.released_at))}
-                                                    {r.amendment_reason.clone().map(|a| format!(" · {a}"))}
+                                                    {format!(", {}, {}", match r.status.as_str() { "superseded" => "replaced", "amended" => "amended", _ => "given" }, clock(r.released_at))}
+                                                    {r.amendment_reason.clone().map(|a| format!(", {a}"))}
                                                     {r.conclusion.clone().map(|c| view! { <div class="muted">{c}</div> })}
                                                 </li>
                                             }).collect_view()}
@@ -597,7 +597,7 @@ pub fn TestPicker(
             {move || chosen.get().into_iter().map(|t| {
                 let id = t.id.clone();
                 view! {
-                    <span class="tag">{t.name.clone()}{t.price.map(|p| format!(" · {}", rs(p)))}
+                    <span class="tag">{t.name.clone()}{t.price.map(|p| format!(", {}", rs(p)))}
                         <button class="tag-x" aria-label=format!("Remove {}", t.name) on:click=move |_| chosen.update(|c| c.retain(|x| x.id != id))>"×"</button>
                     </span>
                 }
@@ -610,7 +610,7 @@ pub fn TestPicker(
                 let t2 = t.clone();
                 view! {
                     <button class="li" on:click=move |_| { chosen.update(|c| c.push(t2.clone())); text.set(String::new()); }>
-                        <span class="grow">{t.name.clone()}<span class="muted small">{t.category.clone().map(|c| format!(" · {}", modality_label(&c))).unwrap_or_default()}</span></span>
+                        <span class="grow">{t.name.clone()}<span class="muted small">{t.category.clone().map(|c| format!(", {}", modality_label(&c))).unwrap_or_default()}</span></span>
                         <span class="muted">{t.price.map(rs).unwrap_or_default()}</span>
                     </button>
                 }

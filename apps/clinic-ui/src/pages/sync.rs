@@ -107,7 +107,7 @@ fn OnThisPc(s: Status, status: RwSignal<Option<Status>>) -> impl IntoView {
         <div class="panel">
             <div class="section">
                 <div class="spread">
-                    <span><Badge tone=tone>{word}</Badge>" "<span class="muted">{format!("{last} · checks every {} seconds", s.every_seconds)}</span></span>
+                    <span><Badge tone=tone>{word}</Badge>" "<span class="muted">{format!("{last}, checks every {} seconds", s.every_seconds)}</span></span>
                     <button class="btn primary" on:click=sync_now disabled=move || busy.get()>
                         <Icon name="activity"/>{move || if busy.get() { "Syncing…" } else { "Sync now" }}
                     </button>
@@ -137,7 +137,7 @@ fn OnThisPc(s: Status, status: RwSignal<Option<Status>>) -> impl IntoView {
                                     <div class="li">
                                         <span class="grow">
                                             <strong>{format!("{} {}", i.table_name.replace('_', " "), i.row_key)}</strong>
-                                            <div class="sub">{format!("{} · {}", i.problem, ago_text(i.at))}</div>
+                                            <div class="sub">{format!("{}, {}", i.problem, ago_text(i.at))}</div>
                                         </span>
                                         <button class="btn" on:click=move |_| {
                                             let id = id.clone();
@@ -194,7 +194,7 @@ fn ConnectedPcs() -> impl IntoView {
                             view! {
                                 <div class="li">
                                     <span class="grow">
-                                        <strong>{format!("{} · {}", pc.code, pc.name)}</strong>
+                                        <strong>{format!("{}, {}", pc.code, pc.name)}</strong>
                                         <div class="sub">{seen}</div>
                                     </span>
                                     {if active {

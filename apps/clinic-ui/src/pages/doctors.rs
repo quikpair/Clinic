@@ -51,7 +51,7 @@ impl Doctor {
         if let Some(r) = &self.registration_no {
             p.push(format!("Reg. {}{r}", self.registration_council.clone().map(|c| format!("{c} ")).unwrap_or_default()));
         }
-        p.join(" · ")
+        p.join(", ")
     }
 }
 
@@ -115,14 +115,14 @@ fn kind_label(k: &str) -> &'static str {
     }
 }
 
-/// "Leave · 2 Jan – 4 Jan" or "Blocked · 27 Dec, 9:00 am–11:00 am"
+/// "Leave, 2 Jan – 4 Jan" or "Blocked, 27 Dec, 9:00 am–11:00 am"
 fn period(kind: &str, a: &str, b: &str) -> String {
     let (da, db) = (&a[..10.min(a.len())], &b[..10.min(b.len())]);
     let dates = if da == db { day(da) } else { format!("{} – {}", day(da), day(db)) };
     if kind == "leave" {
-        format!("{} · {dates}", kind_label(kind))
+        format!("{}, {dates}", kind_label(kind))
     } else {
-        format!("{} · {dates}, {}–{}", kind_label(kind), time(a.get(11..).unwrap_or("")), time(b.get(11..).unwrap_or("")))
+        format!("{}, {dates}, {}–{}", kind_label(kind), time(a.get(11..).unwrap_or("")), time(b.get(11..).unwrap_or("")))
     }
 }
 
@@ -171,7 +171,7 @@ pub fn DoctorsPart() -> impl IntoView {
                         <div class="section"><span class="section-title">{format!("Time off requests ({})", pending.get().len())}</span></div>
                         <div class="list">{pending.get().into_iter().map(|r| view! {
                             <div class="li"><span class="grow"><strong>{r.doctor_name.clone()}</strong>
-                                <div class="sub">{format!("{} · {} · asked {}", period(&r.kind, &r.starts_at, &r.ends_at), r.clinic_name.clone().unwrap_or_else(|| "All clinics".into()), ago_text(r.created_at))}</div></span>
+                                <div class="sub">{format!("{}, {}, asked {}", period(&r.kind, &r.starts_at, &r.ends_at), r.clinic_name.clone().unwrap_or_else(|| "All clinics".into()), ago_text(r.created_at))}</div></span>
                                 <ReviewButton r=r on_done=Callback::new(move |_| reload())/>
                             </div>
                         }).collect_view()}</div>
@@ -187,17 +187,24 @@ pub fn DoctorsPart() -> impl IntoView {
                         Some(ds) if ds.is_empty() => view! { <Empty title="No doctors yet" hint="Add a doctor, then where they consult and their hours."/> }.into_any(),
                         Some(ds) => {
                             let s = search.get().to_lowercase();
-                            view! { <div class="list">{ds.into_iter().filter(|d| s.is_empty() || d.name.to_lowercase().contains(&s) || d.speciality.clone().unwrap_or_default().to_lowercase().contains(&s)).map(|d| {
+                            view! { <div style="--cols:minmax(220px,1.4fr) minmax(150px,1fr) minmax(200px,2fr) 110px">
+                            <div class="thead" aria-hidden="true"><span>"Doctor"</span><span>"Speciality"</span><span>"Clinics and fees"</span><span></span></div>
+                            <div class="list">{ds.into_iter().filter(|d| s.is_empty() || d.name.to_lowercase().contains(&s) || d.speciality.clone().unwrap_or_default().to_lowercase().contains(&s)).map(|d| {
                                 let id = d.id.clone();
-                                let fees = d.clinics.iter().map(|c| format!("{} {}", c.clinic_name, c.consultation_fee.map(rs).unwrap_or_else(|| "—".into()))).collect::<Vec<_>>().join(" · ");
+                                let fees = d.clinics.iter().map(|c| format!("{} {}", c.clinic_name, c.consultation_fee.map(rs).unwrap_or_else(|| "—".into()))).collect::<Vec<_>>().join(", ");
+                                let fees = if fees.is_empty() { "No clinic yet".to_owned() } else { fees };
                                 view! {
-                                    <button class="li" on:click=move |_| open.set(Some(id.clone()))>
-                                        <span class="grow"><strong>{d.full_name()}</strong>
-                                            <div class="sub">{[d.speciality.clone().unwrap_or_default(), if fees.is_empty() { "No clinic yet".into() } else { fees }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")}</div></span>
+                                    <button class="li trow" on:click=move |_| open.set(Some(id.clone()))>
+                                        <span class="who-cell grow"><span class="avatar" aria-hidden="true">{clinicflow_ui_kit::initials(&d.full_name())}</span>
+                                            <span class="grow"><strong>{d.full_name()}</strong>
+                                                <div class="sub side">{d.speciality.clone()}</div>
+                                                <div class="sub side">{fees.clone()}</div></span></span>
+                                        <span class="x">{d.speciality.clone()}</span>
+                                        <span class="x">{fees}</span>
                                         {(d.status != "active").then(|| view! { <Badge tone="muted">"Not in use"</Badge> })}
                                     </button>
                                 }
-                            }).collect_view()}</div> }.into_any()
+                            }).collect_view()}</div></div> }.into_any()
                         }
                     }}
                 </div>
@@ -291,7 +298,7 @@ fn DoctorSheet(who: Option<Doctor>, on_close: Callback<Option<String>>) -> impl 
             v.extend(
                 d.data
                     .iter()
-                    .filter_map(|s| Some((s["id"].as_str()?.to_owned(), format!("{} · {}", s["name"].as_str()?, s["email"].as_str().unwrap_or_default())))),
+                    .filter_map(|s| Some((s["id"].as_str()?.to_owned(), format!("{}, {}", s["name"].as_str()?, s["email"].as_str().unwrap_or_default())))),
             );
             staff.set(v);
         }
@@ -355,12 +362,12 @@ fn ClinicsFees(d: Doctor, reload: Callback<()>) -> impl IntoView {
                     view! {
                         <div class="li">
                             <span class="grow"><strong>{c.clinic_name.clone()}</strong>
-                                <div class="sub">{format!("{} · Fee {} · Follow-up {} within {} days{}",
+                                <div class="sub">{format!("{}, Fee {}, Follow-up {} within {} days{}",
                                     c.department_name.clone().unwrap_or_else(|| "No department".into()),
                                     c.consultation_fee.map(rs).unwrap_or_else(|| "—".into()),
                                     c.follow_up_fee.map(rs).unwrap_or_else(|| "—".into()),
                                     c.follow_up_days.unwrap_or(0),
-                                    c.token_prefix.clone().map(|p| format!(" · Tokens {p}-01")).unwrap_or_default())}</div></span>
+                                    c.token_prefix.clone().map(|p| format!(", Tokens {p}-01")).unwrap_or_default())}</div></span>
                             {if c.is_bookable_online == 1 { view! { <Badge tone="ok">"Bookable online"</Badge> } } else { view! { <Badge tone="muted">"Desk only"</Badge> } }}
                             <button class="btn small" on:click=move |_| editing.set(Some(Some(c2.clone())))>"Edit"</button>
                             <button class="btn small ghost" on:click=move |_| {
@@ -490,9 +497,9 @@ fn session_line(s: &Session) -> String {
     let span = format!("{} – {}", time(&s.start_time), time(&s.end_time));
     if s.booking_mode == "token" {
         let part = if s.start_time.as_str() < "12:00" { ("Morning", 'M') } else { ("Evening", 'E') };
-        format!("{span} · {} token session{} · Tokens {}1, {}2…", part.0, s.max_bookings.map(|m| format!(" · up to {m}")).unwrap_or_default(), part.1, part.1)
+        format!("{span}, {} token session{}, Tokens {}1, {}2…", part.0, s.max_bookings.map(|m| format!(", up to {m}")).unwrap_or_default(), part.1, part.1)
     } else {
-        format!("{span} · Time slots · {} min each", s.slot_minutes)
+        format!("{span}, Time slots, {} min each", s.slot_minutes)
     }
 }
 
@@ -662,7 +669,7 @@ fn TimeOffTab(d: Doctor, time_off: Vec<TimeOff>, requests: Vec<Request>, reload:
                 <div class="section"><span class="section-title">"Requests"</span></div>
                 <div class="list">{waiting.into_iter().map(|r| view! {
                     <div class="li"><span class="grow"><strong>{period(&r.kind, &r.starts_at, &r.ends_at)}</strong>
-                        <div class="sub">{format!("{} · Asked {}", r.clinic_name.clone().unwrap_or_else(|| "All clinics".into()), ago_text(r.created_at))}</div></span>
+                        <div class="sub">{format!("{}, Asked {}", r.clinic_name.clone().unwrap_or_else(|| "All clinics".into()), ago_text(r.created_at))}</div></span>
                         <Badge tone="warn">"Waiting for approval"</Badge>
                         <ReviewButton r=r on_done=reload/>
                     </div>
@@ -676,7 +683,7 @@ fn TimeOffTab(d: Doctor, time_off: Vec<TimeOff>, requests: Vec<Request>, reload:
                     let (did, tid) = (did.clone(), t.id.clone());
                     view! {
                         <div class="li"><span class="grow"><strong>{period(&t.kind, &t.starts_at, &t.ends_at)}</strong>
-                            <div class="sub">{format!("{}{}", t.clinic_name.clone().unwrap_or_else(|| "All clinics".into()), t.reason.clone().map(|r| format!(" · {r}")).unwrap_or_default())}</div></span>
+                            <div class="sub">{format!("{}{}", t.clinic_name.clone().unwrap_or_else(|| "All clinics".into()), t.reason.clone().map(|r| format!(", {r}")).unwrap_or_default())}</div></span>
                             <button class="btn small ghost" on:click=move |_| {
                                 let busy = RwSignal::new(false);
                                 save(format!("/admin/doctors/{did}/time-off/{tid}/remove"), json!({}), busy, error, move |_| reload.run(()));
@@ -760,7 +767,7 @@ fn ReviewSheet(r: Request, on_close: Callback<bool>) -> impl IntoView {
             <div class="sheet-body">
                 <div>
                     <p>{format!("{} asks for", r.doctor_name)}</p>
-                    <p><strong>{format!("{} · {}", period(&r.kind, &r.starts_at, &r.ends_at), r.clinic_name.clone().unwrap_or_else(|| "All clinics".into()))}</strong></p>
+                    <p><strong>{format!("{}, {}", period(&r.kind, &r.starts_at, &r.ends_at), r.clinic_name.clone().unwrap_or_else(|| "All clinics".into()))}</strong></p>
                     {r.reason.clone().map(|x| view! { <p class="muted">{format!("Reason: {x}")}</p> })}
                 </div>
                 <div>
@@ -825,7 +832,7 @@ pub fn MyTimeOff() -> impl IntoView {
                                     let sub = match (&r.status[..], &r.decided_by_name) {
                                         ("approved", Some(n)) => format!("Approved by {n}{}", r.decision_note.clone().map(|x| format!(" — {x}")).unwrap_or_default()),
                                         ("rejected", Some(n)) => format!("Declined by {n}{}", r.decision_note.clone().map(|x| format!(" — {x}")).unwrap_or_default()),
-                                        _ => format!("{} · Asked {}", r.clinic_name.clone().unwrap_or_else(|| "All clinics".into()), ago_text(r.created_at)),
+                                        _ => format!("{}, Asked {}", r.clinic_name.clone().unwrap_or_else(|| "All clinics".into()), ago_text(r.created_at)),
                                     };
                                     view! {
                                         <div class="li"><span class="grow"><strong>{period(&r.kind, &r.starts_at, &r.ends_at)}</strong><div class="sub">{sub}</div></span>

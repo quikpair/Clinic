@@ -84,6 +84,14 @@ impl Page {
     }
 }
 
+/// The menu, in the order of the day: the desk, the money, the departments, then the office.
+const GROUPS: [(&str, &[Page]); 4] = [
+    ("Front desk", &[Page::Today, Page::Queue, Page::Vitals, Page::Consult, Page::Bookings, Page::Patients]),
+    ("Money", &[Page::Billing, Page::Bills, Page::Drawer, Page::Payouts]),
+    ("Departments", &[Page::Lab, Page::Scans, Page::Pharmacy, Page::Stock]),
+    ("Office", &[Page::Reports, Page::WhatsApp, Page::Tasks, Page::TimeOff, Page::Settings]),
+];
+
 /// Pages this person may open (role and the clinic's plan).
 pub fn pages_for(s: &Session) -> Vec<Page> {
     let mut v = Vec::new();
@@ -302,23 +310,40 @@ fn Shell(session: Session) -> impl IntoView {
         }
     });
 
-    let nav = {
+    // Phone: every page that does not fit at the bottom, as a full-screen list.
+    let more = RwSignal::new(false);
+    let item = move |p: Page| {
+        view! {
+            <button class="nav" class:on=move || page.get() == p on:click=move |_| { more.set(false); page.set(p); } aria-current=move || (page.get() == p).then_some("page")>
+                <Icon name=p.icon()/>
+                <span>{p.label()}</span>
+                {move || (p == Page::Tasks && due.get() > 0).then(|| view! { <span class="dot" aria-label=format!("{} due", due.get())>{due.get()}</span> })}
+            </button>
+        }
+    };
+    let few = allowed.len() <= 5;
+    let menu = {
         let allowed = allowed.clone();
         move || {
-            allowed
+            GROUPS
                 .iter()
-                .map(|&p| {
-                    view! {
-                        <button class="nav" class:on=move || page.get() == p on:click=move |_| page.set(p) aria-current=move || (page.get() == p).then_some("page")>
-                            <Icon name=p.icon()/>
-                            <span>{p.label()}</span>
-                            {move || (p == Page::Tasks && due.get() > 0).then(|| view! { <span class="dot" aria-label=format!("{} due", due.get())>{due.get()}</span> })}
-                        </button>
-                    }
+                .filter_map(|(name, pages)| {
+                    let mine: Vec<Page> = pages.iter().copied().filter(|p| allowed.contains(p)).collect();
+                    (!mine.is_empty()).then(|| {
+                        view! {
+                            <div class="nav-group">
+                                {(!few).then(|| view! { <p class="nav-head">{*name}</p> })}
+                                {mine.into_iter().map(item).collect_view()}
+                            </div>
+                        }
+                    })
                 })
                 .collect_view()
         }
     };
+    let bottom: Vec<Page> = allowed.iter().copied().take(if few { 5 } else { 4 }).collect();
+    let on_bottom = bottom.clone();
+    let menu2 = menu.clone();
 
     let who = format!("{} ({})", session.user.name, role_label(&session.user.role));
     let short = initials(&session.user.name);
@@ -333,10 +358,13 @@ fn Shell(session: Session) -> impl IntoView {
     view! {
         <div class="shell">
             <nav class="rail" aria-label="Main">
-                <Logo/>
-                {nav()}
+                <div class="rail-brand"><Logo/><span>"ClinicFlow"</span></div>
+                <div class="rail-list">{menu()}</div>
                 <div class="rail-end">
-                    <button class="me" title=who.clone() aria-label="My account" on:click=move |_| page.set(Page::Account)><span class="avatar">{short}</span></button>
+                    <button class="me" title=who aria-label="My account" on:click=move |_| page.set(Page::Account)>
+                        <span class="avatar">{short}</span>
+                        <span class="me-who"><b class="clip">{session.user.name.clone()}</b><span class="clip">{role_label(&session.user.role)}</span></span>
+                    </button>
                     <button class="nav" on:click=sign_out>
                         <Icon name="logout"/>
                         <span>"Sign out"</span>
@@ -427,12 +455,16 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Settings => view! { <pages::settings::Settings company_admin=company_admin/> }.into_any(),
                 }}
             </main>
-            <footer class="status">
-                <span class="conn" class:off=move || !online.get()>{conn}</span>
-                <span>{who}</span>
-                <span class="end">"ClinicFlow"</span>
-            </footer>
-            <nav class="tabs-bottom" aria-label="Main">{nav()}</nav>
+            {move || more.get().then(|| view! { <nav class="more-menu" aria-label="All pages">{menu2()}</nav> })}
+            <nav class="tabs-bottom" aria-label="Main">
+                {bottom.into_iter().map(item).collect_view()}
+                {(!few).then(|| view! {
+                    <button class="nav" class:on=move || more.get() || !on_bottom.contains(&page.get()) aria-expanded=move || more.get().to_string() on:click=move |_| more.update(|m| *m = !*m)>
+                        <Icon name="more"/>
+                        <span>"More"</span>
+                    </button>
+                })}
+            </nav>
         </div>
     }
 }

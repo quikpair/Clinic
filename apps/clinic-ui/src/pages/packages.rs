@@ -6,7 +6,7 @@ use super::settings::save;
 use super::stock::get;
 use crate::model::Service;
 use clinicflow_domain::billing::split_price;
-use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Stepper, parse_rupees, rs};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, Stepper, parse_rupees, rs};
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -50,24 +50,24 @@ pub fn PackagesPart() -> impl IntoView {
             <button class="btn primary" on:click=move |_| open.set(Some(None))>"New package"</button>
         </div>
         <ErrorNote error=error/>
-        <div class="lab-split" class:has-open=move || open.get().is_some()>
+        <div class="lab-split" style="--cols:minmax(180px,1.2fr) minmax(240px,3fr) 120px 120px 100px" class:has-open=move || open.get().is_some()>
             <div class="panel lab-list">
                 {move || match data.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                     Some(v) if v.is_empty() => view! { <Empty title="No packages yet" hint="A package bills several services at one price, like a health check."/> }.into_any(),
                     Some(v) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Package"</span><span>"What is in it"</span><span class="end">"One by one"</span><span class="end">"Price"</span><span></span></div>
                         <div class="list" role="list">
                             {v.into_iter().map(|p| {
+                                let inside = p.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>().join(", ");
                                 let (pick, id2) = (p.clone(), p.id.clone());
                                 view! {
-                                    <button class="li" role="listitem" class:sel=move || open.get().flatten().is_some_and(|o| o.id == id2) on:click=move |_| open.set(Some(Some(pick.clone())))>
+                                    <button class="li trow" role="listitem" class:sel=move || open.get().flatten().is_some_and(|o| o.id == id2) on:click=move |_| open.set(Some(Some(pick.clone())))>
                                         <span class="grow" class:muted=!p.is_active><strong>{p.name.clone()}</strong>
-                                            <div class="sub">{p.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>().join(" · ")}</div></span>
-                                        {if p.is_active {
-                                            view! { <span class="bill-side"><b class="mono">{rs(p.price)}</b><span class="sub">{format!("list {}", rs(p.list_total))}</span></span> }.into_any()
-                                        } else {
-                                            view! { <Badge tone="">"Stopped"</Badge> }.into_any()
-                                        }}
+                                            <div class="sub side">{inside.clone()}</div></span>
+                                        <span class="x">{inside}</span>
+                                        <span class="x end num">{rs(p.list_total)}</span>
+                                        <span class="pair"><b class="end num">{rs(p.price)}</b>{(!p.is_active).then(|| view! { <Badge tone="">"Stopped"</Badge> })}</span>
                                     </button>
                                 }
                             }).collect_view()}
@@ -139,7 +139,7 @@ fn Editor(
     };
     view! {
         <div class="panel lab-order">
-            <button class="btn small ghost only-phone" on:click=move |_| close.run(())>"← All packages"</button>
+            <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"All packages"</button>
             <div class="section"><h2>{title}</h2></div>
             <ErrorNote error=error/>
             <div class="section">

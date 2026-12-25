@@ -6,7 +6,7 @@ use super::bookings::{Closure, day_text, time_text};
 use crate::api::{self, Data};
 use crate::app::Ctx;
 use crate::util::ago_text;
-use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, initials};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -402,8 +402,8 @@ fn ClinicsPart(company_admin: bool) -> impl IntoView {
                                     view! {
                                         <button class="li" on:click=move |_| open.set(Some(id.clone()))>
                                             <span class="grow">
-                                                <strong>{format!("{} · {}", c.code, c.name)}</strong>
-                                                <div class="sub">{format!("{} departments · {} rooms{}", c.departments, c.rooms, c.city.map(|a| format!(" · {a}")).unwrap_or_default())}</div>
+                                                <strong>{format!("{}, {}", c.code, c.name)}</strong>
+                                                <div class="sub">{format!("{} departments, {} rooms{}", c.departments, c.rooms, c.city.map(|a| format!(", {a}")).unwrap_or_default())}</div>
                                             </span>
                                             {if c.open { view! { <Badge tone="ok">"Open"</Badge> } } else { view! { <Badge tone="muted">"Closed"</Badge> } }}
                                         </button>
@@ -570,7 +570,7 @@ fn ClinicDetail(id: String, open: RwSignal<Option<String>>, on_saved: Callback<(
                         let ds = depts.get();
                         view! { <div class="list">{rs.into_iter().map(|r| {
                             let dept = r.department_id.as_ref().and_then(|d| ds.iter().find(|x| &x.id == d)).map(|d| d.name.clone());
-                            let sub = [r.floor.clone(), dept].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                            let sub = [r.floor.clone(), dept].into_iter().flatten().collect::<Vec<_>>().join(", ");
                             let v = json!({"id": r.id, "name": r.name, "floor": r.floor, "department_id": r.department_id.clone().unwrap_or_default(), "status": r.status});
                             view! {
                                 <button class="li" on:click=move |_| sheet.set(Some(("room", v.clone())))>
@@ -619,7 +619,7 @@ fn ClosuresPanel(clinic_id: String) -> impl IntoView {
                 Some(l) if l.is_empty() => view! { <Empty title="No closed days coming up" hint="E.g. Onam, Eid, a power cut. Nobody can book on those days."/> }.into_any(),
                 Some(l) => view! { <div class="list">{l.into_iter().map(|c| {
                     let id = StoredValue::new(c.id.clone());
-                    let cancelled = match c.cancelled_count { 0 => String::new(), 1 => " · 1 booking cancelled".into(), n => format!(" · {n} bookings cancelled") };
+                    let cancelled = match c.cancelled_count { 0 => String::new(), 1 => ", 1 booking cancelled".into(), n => format!(", {n} bookings cancelled") };
                     view! {
                         <div class="li">
                             <span class="grow"><strong>{c.when()}</strong><div class="sub">{format!("{}{cancelled}", c.reason)}</div></span>
@@ -860,22 +860,26 @@ fn StaffPart(company_admin: bool) -> impl IntoView {
                 if rows.is_empty() {
                     return view! { <Empty title="Nobody here" hint="Add staff so they can sign in."/> }.into_any();
                 }
-                view! { <div class="list">{rows.into_iter().map(|s| {
-                    let where_ = s.roles.iter().map(|g| format!("{} · {}", role_label(&g.role), clinic_name(&g.clinic_id))).collect::<Vec<_>>().join(", ");
+                view! { <div style="--cols:minmax(230px,1.6fr) minmax(200px,1.8fr) minmax(130px,1fr) 110px;--cols-m:minmax(200px,1.4fr) minmax(170px,1.4fr) 110px">
+                <div class="thead" aria-hidden="true"><span>"Name"</span><span>"Works as"</span><span class="lg">"Last here"</span><span></span></div>
+                <div class="list">{rows.into_iter().map(|s| {
+                    let where_ = s.roles.iter().map(|g| format!("{}, {}", role_label(&g.role), clinic_name(&g.clinic_id))).collect::<Vec<_>>().join("; ");
+                    let where_ = if where_.is_empty() { "No roles yet".to_owned() } else { where_ };
                     let seen = s.last_login_at.map(|t| format!("Signed in {}", ago_text(t))).unwrap_or_else(|| "Not signed in yet".into());
                     let off = s.status != "active";
                     let row = s.clone();
                     view! {
-                        <button class="li" on:click=move |_| sheet.set(Some(Some(row.clone())))>
-                            <span class="grow">
-                                <strong>{s.name.clone()}</strong>
-                                <div class="sub">{if where_.is_empty() { "No roles yet".to_owned() } else { where_ }}</div>
-                                <div class="sub">{format!("{} · {seen}", s.email)}</div>
-                            </span>
+                        <button class="li trow" on:click=move |_| sheet.set(Some(Some(row.clone())))>
+                            <span class="who-cell grow"><span class="avatar" aria-hidden="true">{initials(&s.name)}</span>
+                                <span class="grow"><strong>{s.name.clone()}</strong>
+                                    <div class="sub clip">{s.email.clone()}</div>
+                                    <div class="sub side">{where_.clone()}</div></span></span>
+                            <span class="x">{where_}</span>
+                            <span class="x lg">{seen}</span>
                             {off.then(|| view! { <Badge tone="warn">"Access off"</Badge> })}
                         </button>
                     }
-                }).collect_view()}</div> }.into_any()
+                }).collect_view()}</div></div> }.into_any()
             }}
         </div>
         {move || sheet.get().map(|who| view! {

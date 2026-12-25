@@ -6,7 +6,7 @@ use super::settings::save;
 use super::stock::get;
 use crate::app::Ctx;
 use crate::util::{ago, clock};
-use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, parse_rupees, rs};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, initials, parse_rupees, rs};
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -232,7 +232,7 @@ fn status_badge(r: &Row) -> AnyView {
         _ if r.balance > 0 && r.account_name.is_some() => ("warn", "Account owes"),
         _ if r.balance > 0 && r.amount_paid > 0 => ("warn", "Part paid"),
         _ if r.balance > 0 => ("bad", "Due"),
-        _ if r.amount_refunded > 0 => ("ok", "Paid · part refunded"),
+        _ if r.amount_refunded > 0 => ("ok", "Paid, part refunded"),
         _ => ("ok", "Paid"),
     };
     view! { <Badge tone=tone>{text}</Badge> }.into_any()
@@ -247,12 +247,12 @@ pub fn BillsPage() -> impl IntoView {
     let tab = RwSignal::new("bills");
     view! {
         <div class="page">
-            <div class="chips" role="radiogroup" aria-label="Show">
+            <div class="tabs" role="radiogroup" aria-label="Show">
                 {[("bills", "Bills"), ("owed", "Owed"), ("collections", "Collections"), ("packages", "Packages"), ("approvals", "Approvals")]
                     .into_iter()
                     .filter(|(k, _)| *k != "approvals" || role(&["accountant"]))
                     .map(|(k, label)| view! {
-                    <button class="chip" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
+                    <button class="tab" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
                 }).collect_view()}
             </div>
             {move || match tab.get() {
@@ -305,31 +305,37 @@ fn BillsPart() -> impl IntoView {
                 <button class="chip" role="radio" aria-checked=move || (status.get() == k).to_string() class:on=move || status.get() == k on:click=move |_| { open.set(None); status.set(k); }>{label}</button>
             }).collect_view()}
         </div>
-        <div class="lab-split" class:has-open=move || open.get().is_some()>
+        {move || data.get().map(|b| view! {
+            <dl class="strip">
+                <div><dt>"Bills"</dt><dd>{b.rows.len()}</dd></div>
+                <div><dt>"Billed"</dt><dd class="num">{rs(b.billed)}</dd></div>
+                <div><dt>"Received"</dt><dd class="num">{rs(b.received)}</dd></div>
+                <div><dt>"Due"</dt><dd class="num" class:bad={b.due > 0}>{rs(b.due)}</dd></div>
+            </dl>
+        })}
+        <div class="lab-split" style="--cols:minmax(180px,2fr) minmax(150px,1.3fr) minmax(90px,.8fr) minmax(90px,.8fr) minmax(120px,1.2fr) 110px 110px 150px;--cols-m:minmax(150px,2fr) 100px 100px 100px 130px" class:has-open=move || open.get().is_some()>
             <div class="panel lab-list">
-                {move || data.get().map(|b| view! {
-                    <div class="section stock-sum">
-                        <span><b>{rs(b.billed)}</b>" billed"</span>
-                        <span><b>{rs(b.received)}</b>" received"</span>
-                        <span><b>{rs(b.due)}</b>" due"</span>
-                    </div>
-                })}
                 {move || match data.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                     Some(b) if b.rows.is_empty() => view! { <Empty title="No bills" hint="Change the dates or the search."/> }.into_any(),
                     Some(b) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Patient"</span><span class="lg">"Bill no."</span><span>"Date"</span><span class="lg">"For"</span><span class="lg">"Billed to"</span><span class="end">"Total"</span><span class="end">"Due"</span><span>"Status"</span></div>
                         <div class="list" role="list">
                             {b.rows.into_iter().map(|r| {
                                 let (id, id2) = (r.id.clone(), r.id.clone());
                                 view! {
-                                    <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                    <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                        <span class="who-cell grow"><span class="avatar" aria-hidden="true">{initials(&who(&r))}</span>
                                         <span class="grow">
                                             <strong>{who(&r)}</strong>
-                                            <div class="sub mono">{r.invoice_no.clone().unwrap_or_default()}</div>
-                                            <div class="sub">{format!("{} · {}{}", day_text(&r.visit_date), module_label(&r.source_module),
-                                                r.account_name.clone().filter(|_| r.patient_name.is_some()).map(|a| format!(" · {a}")).unwrap_or_default())}</div>
-                                        </span>
-                                        <span class="bill-side"><b class="mono">{rs(r.total)}</b>{status_badge(&r)}</span>
+                                            <div class="sub side">{format!("{}, {}", day_text(&r.visit_date), module_label(&r.source_module))}</div>
+                                            <div class="sub side mono">{r.invoice_no.clone().unwrap_or_default()}</div>
+                                        </span></span>
+                                        <span class="x mono lg">{r.invoice_no.clone().unwrap_or_default()}</span>
+                                        <span class="x">{day_text(&r.visit_date)}</span>
+                                        <span class="x lg">{module_label(&r.source_module)}</span>
+                                        <span class="x lg">{r.account_name.clone().filter(|_| r.patient_name.is_some())}</span>
+                                        <span class="pair"><b class="num end">{rs(r.total)}</b><span class="x end num">{(r.balance > 0 && r.status != "void").then(|| rs(r.balance))}</span>{status_badge(&r)}</span>
                                     </button>
                                 }
                             }).collect_view()}
@@ -419,7 +425,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
     };
     view! {
         <div class="panel lab-order bill-panel">
-            <button class="btn small ghost only-phone" on:click=move |_| close.run(())>"← All bills"</button>
+            <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"All bills"</button>
             <ErrorNote error=error/>
             {move || data.get().map(|b| {
                 let r = b.row.clone();
@@ -429,7 +435,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                         <div class="spread">
                             <div>
                                 <h2 class="mono">{r.invoice_no.clone().unwrap_or_default()}</h2>
-                                <p class="muted">{format!("{}{} · {} · {}", who(&r), r.mrn.clone().map(|m| format!(" · {m}")).unwrap_or_default(), day_text(&r.visit_date), module_label(&r.source_module))}</p>
+                                <p class="muted">{format!("{}{}, {}, {}", who(&r), r.mrn.clone().map(|m| format!(", {m}")).unwrap_or_default(), day_text(&r.visit_date), module_label(&r.source_module))}</p>
                                 {r.account_name.clone().filter(|_| r.patient_name.is_some()).map(|a| view! { <p class="muted">{format!("Billed to {a}")}</p> })}
                             </div>
                             {status_badge(&r)}
@@ -448,7 +454,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                                     </tr>
                                 }).collect_view()}
                                 {(b.discount_total > 0).then(|| view! { <tr><td colspan="3" class="hide-sm">"Discount"</td><td class="num">{format!("− {}", rs(b.discount_total))}</td></tr> })}
-                                <tr class="total-row"><td colspan="3"><b>"Total"</b><span class="muted small">{format!(" · GST {} included · before tax {}", rs(b.tax_total), rs(b.subtotal))}</span></td><td class="num"><b>{rs(r.total)}</b></td></tr>
+                                <tr class="total-row"><td colspan="3"><b>"Total"</b><span class="muted small">{format!(", GST {} included, before tax {}", rs(b.tax_total), rs(b.subtotal))}</span></td><td class="num"><b>{rs(r.total)}</b></td></tr>
                                 {(r.balance > 0).then(|| view! { <tr><td colspan="3"><b>"Still due"</b></td><td class="num"><b class="bad">{rs(r.balance)}</b></td></tr> })}
                             </tbody>
                         </table></div>
@@ -463,8 +469,8 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                                 <ul class="moves">
                                     {b.payments.into_iter().map(|p| view! {
                                         <li><span class="grow"><b class="mono">{p.receipt_no.clone()}</b>
-                                            <div class="sub">{format!("{}{} · {}{}", method_label(&p.method_code), p.reference.clone().map(|r| format!(" · ref {r}")).unwrap_or_default(),
-                                                ago(p.paid_at), p.collected_by.clone().map(|u| format!(" · {u}")).unwrap_or_default())}</div></span>
+                                            <div class="sub">{format!("{}{}, {}{}", method_label(&p.method_code), p.reference.clone().map(|r| format!(", ref {r}")).unwrap_or_default(),
+                                                ago(p.paid_at), p.collected_by.clone().map(|u| format!(", {u}")).unwrap_or_default())}</div></span>
                                             <span class="bill-side"><b class="mono">{rs(p.amount)}</b>{(p.refunded > 0).then(|| view! { <span class="sub">{format!("{} given back", rs(p.refunded))}</span> })}</span></li>
                                     }).collect_view()}
                                 </ul>
@@ -475,7 +481,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                             <ul class="moves">
                                 {b.refunds.clone().into_iter().map(|f| view! {
                                     <li><span class="grow"><b class="mono">{f.refund_no.clone()}</b>
-                                        <div class="sub">{format!("{} · {} · {}{}", method_label(&f.method_code), f.reason, ago(f.refunded_at), f.refunded_by.clone().map(|u| format!(" · {u}")).unwrap_or_default())}</div></span>
+                                        <div class="sub">{format!("{}, {}, {}{}", method_label(&f.method_code), f.reason, ago(f.refunded_at), f.refunded_by.clone().map(|u| format!(", {u}")).unwrap_or_default())}</div></span>
                                         <b class="mono neg">{format!("− {}", rs(f.amount))}</b></li>
                                 }).collect_view()}
                             </ul>
@@ -491,10 +497,10 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                                     let (id1, id2) = (ap.id.clone(), ap.id.clone());
                                     let st = ap.status.clone();
                                     view! {
-                                        <li><span class="grow"><b class="mono">{format!("{} · {}", rs(ap.amount), method_label(&ap.method_code))}</b>
-                                            <div class="sub">{format!("{} · asked by {} {}{}{}", ap.reason, ap.requested_by_name.clone().unwrap_or_default(), ago(ap.requested_at),
-                                                ap.decided_by_name.clone().map(|d| format!(" · {} by {d}", if st == "rejected" { "rejected" } else { "approved" })).unwrap_or_default(),
-                                                ap.decision_note.clone().map(|n| format!(" · {n}")).unwrap_or_default())}</div></span>
+                                        <li><span class="grow"><b class="mono">{format!("{}, {}", rs(ap.amount), method_label(&ap.method_code))}</b>
+                                            <div class="sub">{format!("{}, asked by {} {}{}{}", ap.reason, ap.requested_by_name.clone().unwrap_or_default(), ago(ap.requested_at),
+                                                ap.decided_by_name.clone().map(|d| format!(", {} by {d}", if st == "rejected" { "rejected" } else { "approved" })).unwrap_or_default(),
+                                                ap.decision_note.clone().map(|n| format!(", {n}")).unwrap_or_default())}</div></span>
                                             <span class="row-end">
                                                 {approval_badge(&st)}
                                                 {(can_refund && st == "approved").then(|| view! { <button class="btn primary small" disabled=move || busy.get() on:click=move |_| act(id1.clone(), "complete")>"Give back"</button> })}
@@ -564,32 +570,46 @@ fn OwedPart() -> impl IntoView {
         <ErrorNote error=error/>
         <div class="chips" role="radiogroup" aria-label="Who owes">
             <button class="chip" role="radio" aria-checked=move || (kind.get() == "accounts").to_string() class:on=move || kind.get() == "accounts"
-                on:click=move |_| { open.set(None); kind.set("accounts"); }>{move || format!("Insurance & companies · {}", rs(totals().1))}</button>
+                on:click=move |_| { open.set(None); kind.set("accounts"); }>{move || format!("Insurance and companies {}", rs(totals().1))}</button>
             <button class="chip" role="radio" aria-checked=move || (kind.get() == "patients").to_string() class:on=move || kind.get() == "patients"
-                on:click=move |_| { open.set(None); kind.set("patients"); }>{move || format!("Patients · {}", rs(totals().0))}</button>
+                on:click=move |_| { open.set(None); kind.set("patients"); }>{move || format!("Patients {}", rs(totals().0))}</button>
         </div>
-        <div class="lab-split" class:has-open=move || open.get().is_some()>
+        <div class="lab-split" class:has-open=move || open.get().is_some()
+            style=move || if kind.get() == "accounts" { "--cols:minmax(180px,2fr) 110px 70px repeat(4,minmax(90px,1fr)) 120px;--cols-m:minmax(180px,2fr) 100px 60px 120px" } else { "--cols:minmax(180px,2fr) 70px repeat(4,minmax(80px,1fr)) 110px minmax(130px,1.2fr) 100px;--cols-m:minmax(180px,2fr) 60px 110px 120px 100px" }>
             <div class="panel lab-list">
                 {move || match data.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
-                    Some(d) if d.rows.is_empty() => view! { <Empty title="Nobody owes anything"/> }.into_any(),
+                    Some(d) if d.rows.is_empty() => view! { <Empty title=if kind.get_untracked() == "accounts" { "No insurance or company owes anything" } else { "No patient owes anything" }/> }.into_any(),
                     Some(d) => view! {
+                        <div class="thead" aria-hidden="true">
+                            {if kind.get_untracked() == "accounts" {
+                                view! { <span>"Name"</span><span>"Type"</span><span class="end">"Bills"</span><span class="end lg">"0–30 days"</span><span class="end lg">"31–60 days"</span><span class="end lg">"61–90 days"</span><span class="end lg">"Over 90 days"</span><span class="end">"Owes"</span> }.into_any()
+                            } else {
+                                view! { <span>"Patient"</span><span class="end">"Bills"</span><span class="end lg">"0–30 days"</span><span class="end lg">"31–60 days"</span><span class="end lg">"61–90 days"</span><span class="end lg">"Over 90 days"</span><span class="end">"Owes"</span><span>"Last reminder"</span><span></span> }.into_any()
+                            }}
+                        </div>
                         <div class="list" role="list">
                             {d.rows.into_iter().map(|o| {
                                 let (id, id2) = (o.id.clone(), o.id.clone());
                                 let accounts = kind.get_untracked() == "accounts";
                                 let ages: Vec<String> = ["0–30 d", "31–60 d", "61–90 d", "90+ d"].iter().zip(o.ageing).filter(|(_, v)| *v > 0).map(|(k, v)| format!("{k} {}", rs(v))).collect();
+                                let aged = o.ageing.into_iter().map(|v| view! { <span class="x end num lg">{if v > 0 { rs(v) } else { "—".into() }}</span> }).collect_view();
+                                let bills = format!("{} bill{}", o.bills, if o.bills == 1 { "" } else { "s" });
                                 if !accounts {
+                                    let reminded = o.reminded_at.map(|at| if o.reminded_today { "Today".to_owned() } else { day_text(&day_of(at)) });
                                     return view! {
-                                        <div class="li" role="listitem">
+                                        <div class="li trow" role="listitem">
                                             <span class="grow">
                                                 <strong>{o.name.clone()}</strong>
-                                                <div class="sub">{format!("{} · {} bill{}", o.detail.clone().unwrap_or_default(), o.bills, if o.bills == 1 { "" } else { "s" })}</div>
-                                                <div class="sub">{ages.join(" · ")}</div>
-                                                {o.reminded_at.map(|at| view! { <div class="sub">{if o.reminded_today { "Reminded today".to_owned() } else { format!("Last reminded {}", day_text(&day_of(at))) }}</div> })}
+                                                <div class="sub">{o.detail.clone().unwrap_or_default()}</div>
+                                                <div class="sub side">{format!("{bills}, {}", ages.join(", "))}</div>
+                                                {reminded.clone().map(|d| view! { <div class="sub side">{format!("Last reminder: {d}")}</div> })}
                                                 {o.not_sent.clone().map(|why| view! { <div class="sub late">{format!("Reminder not sent: {why}")}</div> })}
                                             </span>
-                                            <b class="mono">{rs(o.owed)}</b>
+                                            <span class="x end num">{o.bills}</span>
+                                            {aged}
+                                            <b class="num end">{rs(o.owed)}</b>
+                                            <span class="x">{reminded.unwrap_or_else(|| "Not yet".into())}</span>
                                             {if o.has_phone {
                                                 view! { <button class="btn small" disabled=move || o.reminded_today || busy.get() aria-label=format!("Remind {}", o.name)
                                                     on:click=move |_| save(format!("/billing/outstanding/{id}/remind"), json!({}), busy, error, move |_| load())>"Remind"</button> }.into_any()
@@ -600,14 +620,16 @@ fn OwedPart() -> impl IntoView {
                                     }.into_any();
                                 }
                                 view! {
-                                    <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str())
+                                    <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str())
                                         on:click=move |_| open.set(Some(id.clone()))>
                                         <span class="grow">
                                             <strong>{o.name.clone()}</strong>
-                                            <div class="sub">{format!("{}{} bill{}", o.detail.clone().map(|d| format!("{} · ", kind_word(&d))).unwrap_or_default(), o.bills, if o.bills == 1 { "" } else { "s" })}</div>
-                                            <div class="sub">{ages.join(" · ")}</div>
+                                            <div class="sub side">{format!("{}{bills}", o.detail.clone().map(|d| format!("{}, ", kind_word(&d))).unwrap_or_default())}</div>
                                         </span>
-                                        <b class="mono">{rs(o.owed)}</b>
+                                        <span class="x">{o.detail.clone().map(|d| kind_word(&d))}</span>
+                                        <span class="x end num">{o.bills}</span>
+                                        {aged}
+                                        <b class="num end">{rs(o.owed)}</b>
                                     </button>
                                 }.into_any()
                             }).collect_view()}
@@ -664,7 +686,7 @@ fn AccountPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl I
     };
     view! {
         <div class="panel lab-order">
-            <button class="btn small ghost only-phone" on:click=move |_| close.run(())>"← Everyone"</button>
+            <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"Everyone"</button>
             <ErrorNote error=error/>
             {move || data.get().map(|a| {
                 let owed = a.owed;
@@ -672,11 +694,11 @@ fn AccountPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl I
                     <div class="section">
                         <div class="spread">
                             <div><h2>{a.name.clone()}</h2>
-                                <p class="muted">{format!("{} · {} days credit{}", kind_word(&a.kind), a.credit_days,
-                                    if a.credit_limit > 0 { format!(" · limit {}", rs(a.credit_limit)) } else { String::new() })}</p></div>
+                                <p class="muted">{format!("{}, {} days credit{}", kind_word(&a.kind), a.credit_days,
+                                    if a.credit_limit > 0 { format!(", limit {}", rs(a.credit_limit)) } else { String::new() })}</p></div>
                             <div class="stock-big"><b>{rs(owed)}</b><span>"owed"</span></div>
                         </div>
-                        {move || done.get().map(|r| view! { <p class="note-ok"><Icon name="check"/>{format!(" Recorded · receipt {r}")}</p> })}
+                        {move || done.get().map(|r| view! { <p class="note-ok"><Icon name="check"/>{format!(" Recorded, receipt {r}")}</p> })}
                         {(can_settle && owed > 0 && !paying.get()).then(|| view! {
                             <div class="row-end"><button class="btn primary" on:click=move |_| { amount.set(rs(owed).replace('₹', "")); done.set(None); paying.set(true); }>"Record payment"</button></div>
                         })}
@@ -711,7 +733,7 @@ fn AccountPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl I
                                     <thead><tr><th>"Bill"</th><th>"Patient"</th><th class="num">"Total"</th><th class="num">"Owed"</th></tr></thead>
                                     <tbody>
                                         {a.bills.into_iter().map(|b| view! {
-                                            <tr><td><span class="mono">{b.invoice_no.clone().unwrap_or_default()}</span><div class="sub">{format!("{} · {}", day_text(&b.visit_date), module_label(&b.source_module))}</div></td>
+                                            <tr><td><span class="mono">{b.invoice_no.clone().unwrap_or_default()}</span><div class="sub">{format!("{}, {}", day_text(&b.visit_date), module_label(&b.source_module))}</div></td>
                                                 <td>{b.patient_name.clone().unwrap_or_default()}</td><td class="num">{rs(b.total)}</td><td class="num">{rs(b.balance)}</td></tr>
                                         }).collect_view()}
                                     </tbody>
@@ -751,14 +773,14 @@ fn CollectionsPart() -> impl IntoView {
         </div>
         <ErrorNote error=error/>
         {move || data.get().map(|c| view! {
-            <div class="panel section stock-sum big-sum">
-                <span><b>{rs(c.received)}</b>" received"</span>
-                <span><b>{rs(c.refunded)}</b>" given back"</span>
-                <span><b>{rs(c.net)}</b>" net"</span>
-                <span><b>{rs(c.cash_in_hand)}</b>" cash in hand"</span>
-                {(c.fees > 0).then(|| view! { <span><b>{rs(c.fees)}</b>" kept by the bank and Razorpay"</span> })}
-                <span><b>{rs(c.billed)}</b>{format!(" billed on {} bill{}", c.bills, if c.bills == 1 { "" } else { "s" })}</span>
-            </div>
+            <dl class="strip">
+                <div><dt>{format!("Billed on {} bill{}", c.bills, if c.bills == 1 { "" } else { "s" })}</dt><dd class="num">{rs(c.billed)}</dd></div>
+                <div><dt>"Received"</dt><dd class="num">{rs(c.received)}</dd></div>
+                <div><dt>"Given back"</dt><dd class="num">{rs(c.refunded)}</dd></div>
+                <div><dt>"Received, less given back"</dt><dd class="num">{rs(c.net)}</dd></div>
+                {(c.fees > 0).then(|| view! { <div><dt>"Kept by the bank and Razorpay"</dt><dd class="num">{rs(c.fees)}</dd></div> })}
+                <div><dt>"Cash in hand"</dt><dd class="num">{rs(c.cash_in_hand)}</dd></div>
+            </dl>
             <div class="collect-grid">
                 {block("By method", c.by_method.clone())}
                 {block("By department", c.by_department.clone())}
@@ -769,7 +791,7 @@ fn CollectionsPart() -> impl IntoView {
                     <div class="section"><h3>"Given back"</h3></div>
                     {c.refunds.clone().into_iter().map(|f| view! {
                         <div class="li"><span class="grow"><b class="mono">{f.refund_no.clone()}</b>
-                            <div class="sub">{format!("{} · {} · {}{}", method_label(&f.method_code), f.reason, clock(f.refunded_at), f.refunded_by.clone().map(|u| format!(" · {u}")).unwrap_or_default())}</div></span>
+                            <div class="sub">{format!("{}, {}, {}{}", method_label(&f.method_code), f.reason, clock(f.refunded_at), f.refunded_by.clone().map(|u| format!(", {u}")).unwrap_or_default())}</div></span>
                             <b class="mono neg">{format!("− {}", rs(f.amount))}</b></div>
                     }).collect_view()}
                 </div>
@@ -831,11 +853,11 @@ fn ApprovalsPart() -> impl IntoView {
                         let pending = ap.status == "pending";
                         view! {
                             <div class="li approval">
-                                <span class="grow"><strong>{format!("{} · {}", rs(ap.amount), ap.patient_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "Walk-in".into()))}</strong>
-                                    <div class="sub">{format!("{} · {} · {} · asked by {} {}", ap.invoice_no.clone().unwrap_or_default(), method_label(&ap.method_code), ap.reason,
+                                <span class="grow"><strong>{format!("{}, {}", rs(ap.amount), ap.patient_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "Walk-in".into()))}</strong>
+                                    <div class="sub">{format!("{}, {}, {}, asked by {} {}", ap.invoice_no.clone().unwrap_or_default(), method_label(&ap.method_code), ap.reason,
                                         ap.requested_by_name.clone().unwrap_or_default(), ago(ap.requested_at))}</div>
                                     {(!pending).then(|| view! { <div class="sub">{format!("{}{}{}", ap.decided_by_name.clone().map(|d| format!("Decided by {d}")).unwrap_or_default(),
-                                        ap.decision_note.clone().map(|n| format!(" · {n}")).unwrap_or_default(), ap.refund_no.clone().map(|n| format!(" · given back {n}")).unwrap_or_default())}</div> })}
+                                        ap.decision_note.clone().map(|n| format!(", {n}")).unwrap_or_default(), ap.refund_no.clone().map(|n| format!(", given back {n}")).unwrap_or_default())}</div> })}
                                     <Show when=move || rejecting.get().as_deref() == Some(r2.as_str())>
                                         <div class="bill-filters reject-row">
                                             <input class="input grow" aria-label="Why it is rejected" placeholder="Why it is rejected" prop:value=move || note.get() on:input=move |ev| note.set(event_target_value(&ev))/>

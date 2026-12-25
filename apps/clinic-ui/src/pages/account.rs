@@ -36,7 +36,7 @@ pub fn Account() -> impl IntoView {
     let load = move || get("/me/account".into(), data, error);
     load();
     view! {
-        <div class="page narrow">
+        <div class="page">
         <ErrorNote error=error/>
         {move || match data.get() {
             None => loading(),
@@ -44,6 +44,7 @@ pub fn Account() -> impl IntoView {
                 let others = d.devices.len() > 1;
                 view! {
                     <p class="muted">{format!("{}, {}", d.name, d.email)}</p>
+                    <div class="two-up">
                     <PasswordPart/>
                     <TwoStep on=d.two_step changed=Callback::new(move |_| load())/>
                     <super::my_notifications::MyNotifications/>
@@ -56,6 +57,7 @@ pub fn Account() -> impl IntoView {
                     {expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| {
                         s.has("ai_connectors") && !s.is_admin() && s.user.permissions.iter().any(|p| p == "ai.connect")
                     })).then(|| view! { <super::assistants::AssistantsPart/> })}
+                    </div>
                 }.into_any()
             }
         }}

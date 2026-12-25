@@ -63,10 +63,10 @@ struct Mine {
     doctor: String,
 }
 
-/// "Available", "On break · back 11:30", "Running 20 min late", "Gone for the day".
+/// "Available", "On break, back 11:30", "Running 20 min late", "Gone for the day".
 pub fn doctor_status_text(status: &str, delay: Option<i64>, note: Option<&str>) -> (&'static str, String) {
     match status {
-        "break" => ("", note.map(|n| format!("On break · {n}")).unwrap_or_else(|| "On break".into())),
+        "break" => ("", note.map(|n| format!("On break, {n}")).unwrap_or_else(|| "On break".into())),
         "late" => ("warn", format!("Running {} min late", delay.unwrap_or(0))),
         "done" => ("", "Gone for the day".into()),
         _ => ("ok", "Available".into()),
@@ -84,10 +84,10 @@ fn minutes_text(m: i64) -> String {
 fn person(t: &Token) -> String {
     let mut s = t.patient_name.clone();
     if let Some(a) = t.age {
-        s.push_str(&format!(" · {a} y"));
+        s.push_str(&format!(", {a} y"));
     }
     if let Some(g) = t.gender.as_deref().and_then(|g| g.chars().next()) {
-        s.push_str(&format!(" · {}", g.to_ascii_uppercase()));
+        s.push_str(&format!(", {}", g.to_ascii_uppercase()));
     }
     s
 }
@@ -152,7 +152,7 @@ pub fn Queue(doctor_view: bool) -> impl IntoView {
         <div class="page">
             <p class="muted small">
                 {move || if doctor_view {
-                    format!("{} · your patients today. Patients see the same tokens on the TV.", mine_name.get())
+                    format!("{}, your patients today. Patients see the same tokens on the TV.", mine_name.get())
                 } else {
                     "Today's tokens by doctor. Patients see the same on the TV.".to_owned()
                 }}
@@ -215,7 +215,7 @@ fn Column(q: DoctorQueue, can_call: bool, doctor_view: bool, run: Callback<(Stri
             <header class="qcol-head">
                 <div>
                     <strong>{q.doctor_name.clone()}</strong>
-                    {q.room.clone().map(|r| view! { <span class="muted small">{format!(" · {r}")}</span> })}
+                    {q.room.clone().map(|r| view! { <span class="muted small">{format!(", {r}")}</span> })}
                 </div>
                 <button class="btn small ghost" disabled=!can_call on:click=move |_| changing.update(|c| *c = !*c) aria-expanded=move || changing.get().to_string()>
                     <Badge tone=tone>{status}</Badge>
@@ -238,9 +238,9 @@ fn Column(q: DoctorQueue, can_call: bool, doctor_view: bool, run: Callback<(Stri
                     <span class="small">
                         <strong>{person(t)}</strong>
                         <span class="muted">{match (t.status.as_str(), t.called_at) {
-                            ("in_consultation", _) => " · with the doctor".to_owned(),
-                            (_, Some(at)) if t.called_count > 1 => format!(" · called {} times, last {}", t.called_count, ago_text(at)),
-                            (_, Some(at)) => format!(" · called {}", ago_text(at)),
+                            ("in_consultation", _) => ", with the doctor".to_owned(),
+                            (_, Some(at)) if t.called_count > 1 => format!(", called {} times, last {}", t.called_count, ago_text(at)),
+                            (_, Some(at)) => format!(", called {}", ago_text(at)),
                             _ => String::new(),
                         }}</span>
                     </span>
@@ -260,10 +260,10 @@ fn Column(q: DoctorQueue, can_call: bool, doctor_view: bool, run: Callback<(Stri
             </Show>
             <p class="muted small">
                 {format!(
-                    "Waiting {n_waiting}{} · done {}{}",
-                    if n_waiting > 0 { format!(" · {}", minutes_text(q.wait_minutes)) } else { String::new() },
+                    "Waiting {n_waiting}{}, done {}{}",
+                    if n_waiting > 0 { format!(", {}", minutes_text(q.wait_minutes)) } else { String::new() },
                     q.done,
-                    if q.pay_first > 0 { format!(" · {} paying first at billing", q.pay_first) } else { String::new() },
+                    if q.pay_first > 0 { format!(", {} paying first at billing", q.pay_first) } else { String::new() },
                 )}
             </p>
             <div role="list" class="qlist">

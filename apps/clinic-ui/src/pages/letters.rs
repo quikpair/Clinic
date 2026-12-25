@@ -243,7 +243,7 @@ pub(super) fn WriteReferral(p: Patient, printing: RwSignal<Option<Letter>>, on_c
                                     <option value="">"Pick a doctor"</option>
                                     {move || doctors.get().unwrap_or_default().into_iter().map(|d| {
                                         let on = to.get_untracked() == d.id;
-                                        view! { <option value=d.id selected=on>{format!("{}{}", d.name, d.speciality.map(|s| format!(" · {s}")).unwrap_or_default())}</option> }
+                                        view! { <option value=d.id selected=on>{format!("{}{}", d.name, d.speciality.map(|s| format!(", {s}")).unwrap_or_default())}</option> }
                                     }).collect_view()}
                                 </select>
                                 <span class="muted small">{move || {
@@ -297,7 +297,7 @@ pub(super) fn LetterList(l: Letters, printing: RwSignal<Option<Letter>>, reload:
         let live = cancelled.is_none();
         view! {
             <li>
-                <strong>{day_text(&day)}</strong>{format!(" · {title}")}
+                <strong>{day_text(&day)}</strong>{format!(", {title}")}
                 <div class="muted">{under}</div>
                 {cancelled.map(|c| view! { <div class="hi">{format!("Cancelled: {c}")}</div> })}
                 {live.then(|| view! {
@@ -322,7 +322,7 @@ pub(super) fn LetterList(l: Letters, printing: RwSignal<Option<Letter>>, reload:
             <ErrorNote error=error/>
             <ul class="plain small">
                 {l.referrals.into_iter().map(|r| {
-                    let state = match r.status.as_str() { "seen" => " · Seen", _ if r.urgency == "urgent" => " · Urgent", _ => "" };
+                    let state = match r.status.as_str() { "seen" => ", Seen", _ if r.urgency == "urgent" => ", Urgent", _ => "" };
                     let from = r.head.doctor.clone().map(|d| format!("{d}: ")).unwrap_or_default();
                     row(r.issued_day.clone(), format!("To {}{state}", r.to_name), format!("{from}{}", r.reason), r.cancel_reason.clone(), Letter::Referral(r.clone()), r.status == "sent")
                 }).collect_view()}

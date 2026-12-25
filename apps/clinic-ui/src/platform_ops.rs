@@ -107,7 +107,7 @@ pub fn BackupsPage(on_error: Callback<String>) -> impl IntoView {
         });
     };
     view! {
-        <div class="page narrow">
+        <div class="page">
             <ErrorNote error=error/>
             {move || match data.get() {
                 None => loading(),

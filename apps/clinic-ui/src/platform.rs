@@ -309,10 +309,11 @@ fn Shell(me: Me) -> impl IntoView {
     view! {
         <div class="shell pf">
             <nav class="rail" aria-label="Super admin">
-                <Logo/>
-                {nav()}
+                <div class="rail-brand"><Logo/><span>"ClinicFlow"</span></div>
+                <div class="rail-list">{nav()}</div>
                 <div class="rail-end">
-                    <span class="avatar" title=who.clone()>{initials(&me.admin.name)}</span>
+                    <span class="me" title=who><span class="avatar">{initials(&me.admin.name)}</span>
+                        <span class="me-who"><b class="clip">{me.admin.name.clone()}</b><span class="clip">"Super admin"</span></span></span>
                     <button class="nav" on:click=sign_out>
                         <Icon name="logout"/>
                         <span>"Sign out"</span>
@@ -340,10 +341,6 @@ fn Shell(me: Me) -> impl IntoView {
                     View::Activity => view! { <Activity/> }.into_any(),
                 }}
             </main>
-            <footer class="status">
-                <span>{who}</span>
-                <span class="end">"ClinicFlow super admin"</span>
-            </footer>
             <nav class="tabs-bottom" aria-label="Super admin">{nav()}</nav>
         </div>
     }
@@ -418,7 +415,7 @@ fn Companies() -> impl IntoView {
                 <button class="btn primary" on:click=move |_| pf.view.set(View::New)><Icon name="plus"/>"New company"</button>
             </div>
             <ErrorNote error=error/>
-            <div class="panel">
+            <div class="panel" style="--cols:minmax(240px,1.6fr) minmax(200px,2fr) minmax(150px,1fr) 120px">
                 {move || {
                     let Some(all) = list.get() else { return view! { <p class="section muted">"Loading…"</p> }.into_any() };
                     let q = search.get().to_lowercase();
@@ -427,19 +424,20 @@ fn Companies() -> impl IntoView {
                         return view! { <Empty title="No companies yet" hint="Add the first company with New company."/> }.into_any();
                     }
                     view! {
+                        <div class="thead" aria-hidden="true"><span>"Company"</span><span>"Plan and use"</span><span>"Data kept in"</span><span>"Status"</span></div>
                         <div class="list">
                             {rows.into_iter().map(|c| {
                                 let id = c.id.clone();
                                 let place_tone = if c.database_kind == "shared" { "info" } else { "wa" };
-                                let (place, status, label) = (c.place(), c.status.clone(), format!("{} · {}", c.slug, c.label()));
+                                let (place, status, label) = (c.place(), c.status.clone(), c.label());
                                 view! {
-                                    <button class="li" on:click=move |_| pf.view.set(View::Company(id.clone()))>
-                                        <span class="avatar">{initials(&c.name)}</span>
-                                        <span class="grow clip">
-                                            <strong>{c.name.clone()}</strong>
-                                            <div class="sub clip">{label}</div>
-                                        </span>
-                                        <Badge tone=place_tone>{place}</Badge>
+                                    <button class="li trow" on:click=move |_| pf.view.set(View::Company(id.clone()))>
+                                        <span class="who-cell grow"><span class="avatar" aria-hidden="true">{initials(&c.name)}</span>
+                                            <span class="grow"><strong>{c.name.clone()}</strong>
+                                                <div class="sub">{c.slug.clone()}</div>
+                                                <div class="sub side">{label.clone()}</div></span></span>
+                                        <span class="x">{label}</span>
+                                        <span class="x"><Badge tone=place_tone>{place}</Badge></span>
                                         {status_badge(&status)}
                                     </button>
                                 }
@@ -693,7 +691,7 @@ fn CompanyPage(id: String, places: Places) -> impl IntoView {
     };
 
     view! {
-        <div class="page narrow">
+        <div class="page">
             <button class="btn ghost small" style="justify-self:start" on:click=move |_| pf.view.set(View::Companies)><Icon name="back"/>"Companies"</button>
             <ErrorNote error=error/>
             {move || done.get().map(|m| view! { <p class="note ok" role="status">{m}</p> })}
@@ -703,10 +701,11 @@ fn CompanyPage(id: String, places: Places) -> impl IntoView {
                 let paused = c.status == "paused";
                 let has_old = c.old_schema_name.clone();
                 let where_text = match (&c.schema_name, shared) {
-                    (Some(s), true) => format!("Common database · schema {s}"),
+                    (Some(s), true) => format!("Common database, schema {s}"),
                     _ => c.label(),
                 };
                 view! {
+                    <div class="two-up">
                     <div class="panel">
                         <div class="section">
                             <div class="spread">
@@ -765,6 +764,7 @@ fn CompanyPage(id: String, places: Places) -> impl IntoView {
                         <div class="section"><div class="section-title">"Activity"</div></div>
                         <AuditList rows=d.audit.clone()/>
                     </div>
+                    </div>
                 }
             })}
         </div>
@@ -785,7 +785,7 @@ fn AuditList(rows: Vec<AuditRow>) -> impl IntoView {
                             <strong>{action_text(&a.action)}</strong>
                             <div class="sub">{a.detail.clone().filter(|d| !d.is_empty()).unwrap_or_default()}</div>
                         </span>
-                        <span class="muted small">{format!("{} · {}", a.admin_name.clone().unwrap_or_else(|| "System".into()), ago_text(a.at))}</span>
+                        <span class="muted small">{format!("{}, {}", a.admin_name.clone().unwrap_or_else(|| "System".into()), ago_text(a.at))}</span>
                     </div>
                 }
             }).collect_view()}
@@ -809,7 +809,7 @@ fn Activity() -> impl IntoView {
         }
     });
     view! {
-        <div class="page narrow">
+        <div class="page">
             <ErrorNote error=error/>
             <div class="panel">{move || rows.get().map(|r| view! { <AuditList rows=r/> })}</div>
         </div>

@@ -191,9 +191,9 @@ fn Tv(on_unpaired: Callback<()>) -> impl IntoView {
                         view! {
                             <section class="tv-col" class:flash=move || flash.with(|f| f.contains(&name))>
                                 <h2>{c.doctor_name.clone()}</h2>
-                                <p class="tv-st">{c.room.clone().map(|r| format!("{r} · ")).unwrap_or_default()}{status}</p>
+                                <p class="tv-st">{c.room.clone().map(|r| format!("{r}, ")).unwrap_or_default()}{status}</p>
                                 <p class="tv-now">{c.now.clone().unwrap_or_else(|| "—".into())}</p>
-                                <p class="tv-next">{if c.next.is_empty() { "No one waiting".to_owned() } else { format!("Next: {}", c.next.join(" · ")) }}</p>
+                                <p class="tv-next">{if c.next.is_empty() { "No one waiting".to_owned() } else { format!("Next: {}", c.next.join(", ")) }}</p>
                                 {(c.waiting > c.next.len()).then(|| view! { <p class="tv-st">{format!("{} waiting", c.waiting)}</p> })}
                             </section>
                         }
@@ -608,7 +608,7 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
                                     view! {
                                         <label class="li radio" class:on=move || pick.get() == id>
                                             <input type="radio" name="booking" prop:checked=move || pick.get() == id2.clone() on:change={let id = b.id.clone(); move |_| pick.set(id.clone())}/>
-                                            <span class="grow"><strong>{b.patient_name.clone()}</strong><div class="sub">{format!("{} · {when}", b.doctor_name)}</div></span>
+                                            <span class="grow"><strong>{b.patient_name.clone()}</strong><div class="sub">{format!("{}, {when}", b.doctor_name)}</div></span>
                                         </label>
                                     }
                                 }).collect_view()}
@@ -633,11 +633,11 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
                     <section class="panel section">
                         <h2>{if walk_in.get_untracked() { "Your token" } else { "You're checked in" }}</h2>
                         <p class="kiosk-token mono">{p.token.clone()}</p>
-                        <p>{format!("{}{}", p.doctor_name, p.room.clone().map(|r| format!(" · {r}")).unwrap_or_default())}</p>
+                        <p>{format!("{}{}", p.doctor_name, p.room.clone().map(|r| format!(", {r}")).unwrap_or_default())}</p>
                         <p class="muted">{match p.ahead {
                             0 => "You are next.".to_owned(),
-                            1 => format!("1 ahead of you · about {} min", p.wait_minutes),
-                            n => format!("{n} ahead of you · about {} min", p.wait_minutes),
+                            1 => format!("1 ahead of you, about {} min", p.wait_minutes),
+                            n => format!("{n} ahead of you, about {} min", p.wait_minutes),
                         }}</p>
                         <p>"Please take a seat. Watch the TV for your token."</p>
                         {slips().then(|| view! { <button class="btn" on:click=move |_| { if let Some(w) = web_sys::window() { let _ = w.print(); } }>"Print slip"</button> })}

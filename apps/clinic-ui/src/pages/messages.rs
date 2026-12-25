@@ -180,13 +180,13 @@ pub fn MessagesPart() -> impl IntoView {
                         {v.into_iter().map(|m| view! {
                             <div class="li" role="listitem" data-id=m.id.clone()>
                                 <span class="grow">
-                                    <strong>{m.patient_name.clone().unwrap_or_default()}</strong>" · "{label_of(&m.event)}
+                                    <strong>{m.patient_name.clone().unwrap_or_default()}</strong>", "{label_of(&m.event)}
                                     <div class="sub">{
                                         let mut bits = vec![m.detail.clone()];
                                         if let Some(p) = &m.to_phone { bits.push(phone(p)); }
                                         if let Some(r) = &m.mrn { bits.push(r.clone()); }
                                         bits.push(ago(m.created_at));
-                                        bits.join(" · ")
+                                        bits.join(", ")
                                     }</div>
                                     {(m.status == "failed").then(|| m.error.clone().map(|e| view! { <div class="sub note-bad">{e}</div> }))}
                                 </span>

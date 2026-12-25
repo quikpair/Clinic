@@ -69,7 +69,7 @@ pub fn ActivityPart() -> impl IntoView {
         <div class="panel">
             <div class="section">
                 <span class="section-title">"Who changed what"</span>
-                <div class="bill-filters">
+                <div class="form-3">
                     <input class="input" type="date" aria-label="Day" prop:value=move || day.get() on:change=move |ev| day.set(event_target_value(&ev))/>
                     <select class="input" aria-label="Staff" on:change=move |ev| user.set(event_target_value(&ev))>
                         <option value="">"Everyone"</option>
@@ -96,9 +96,11 @@ pub fn ActivityPart() -> impl IntoView {
                         last = d;
                         view! {
                             {head}
-                            <div class="li"><span class="grow"><strong>{e.who.unwrap_or_else(|| "ClinicFlow".into())}</strong>" "{e.what}
-                                {(!e.detail.is_empty()).then(|| view! { <div class="sub">{e.detail}</div> })}</span>
-                                <span class="muted small">{clock(e.at)}</span></div>
+                            <div class="li trow" style="--cols:minmax(120px,.7fr) minmax(180px,1fr) minmax(240px,2.6fr) 60px">
+                                <span class="grow"><strong>{e.who.unwrap_or_else(|| "ClinicFlow".into())}</strong><div class="side">{e.what.clone()}</div><div class="sub side">{e.detail.clone()}</div></span>
+                                <span class="x">{crate::util::cap(&e.what)}</span>
+                                <span class="x small">{e.detail}</span>
+                                <span class="muted small end num">{clock(e.at)}</span></div>
                         }
                     }).collect_view().into_any()
                 }
