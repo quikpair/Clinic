@@ -1,0 +1,10 @@
+# Super admin's "Back up now": the app leaves data/backup-request, and backup.sh removes it. Installed by install.sh.
+[Unit]
+Description=ClinicFlow 2 backup when asked for
+
+[Path]
+PathExists=/var/www/clinicflow2/data/backup-request
+Unit=clinicflow2-backup.service
+
+[Install]
+WantedBy=multi-user.target

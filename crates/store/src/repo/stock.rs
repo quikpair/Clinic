@@ -4,6 +4,7 @@
 
 use super::central::{LEVEL, REFILL};
 use super::lab::{V, insert, update};
+use super::pharmacy::BARCODE;
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::{new_id, numbering};
 use serde::{Deserialize, Serialize};
@@ -225,12 +226,12 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
          CAST(COALESCE((SELECT SUM(s.qty_damaged + s.qty_quarantine) {s}), 0) AS BIGINT) AS set_aside, \
          CAST(COALESCE((SELECT SUM(s.qty_available) {s} AND b.expiry_date <= ?), 0) AS BIGINT) AS expired, \
          COALESCE((SELECT b.mrp {s} AND s.qty_available > 0 AND b.status = 'active' AND b.expiry_date > ? ORDER BY b.expiry_date LIMIT 1), m.default_mrp, 0) AS mrp, \
-         CAST(COALESCE((SELECT SUM(s.qty_available * b.purchase_price) {s}), 0) AS BIGINT) AS value_cost, \
-         CAST(COALESCE((SELECT SUM(s.qty_available * b.mrp) {s}), 0) AS BIGINT) AS value_mrp, \
+         CAST(COALESCE((SELECT SUM((s.qty_available + s.qty_reserved) * b.purchase_price) {s}), 0) AS BIGINT) AS value_cost, \
+         CAST(COALESCE((SELECT SUM((s.qty_available + s.qty_reserved) * b.mrp) {s}), 0) AS BIGINT) AS value_mrp, \
          (SELECT b.batch_no {s} AND s.qty_available > 0 AND b.status = 'active' AND b.expiry_date > ? ORDER BY b.expiry_date LIMIT 1) AS next_batch, \
          (SELECT b.expiry_date {s} AND s.qty_available > 0 AND b.status = 'active' AND b.expiry_date > ? ORDER BY b.expiry_date LIMIT 1) AS next_expiry \
          FROM medicines m WHERE m.is_active = 1 AND m.deleted_at IS NULL \
-         AND (LOWER(m.name) LIKE ? OR LOWER(COALESCE(m.generic_name, '')) LIKE ? OR LOWER(m.code) LIKE ?) ORDER BY m.name"
+         AND (LOWER(m.name) LIKE ? OR LOWER(COALESCE(m.generic_name, '')) LIKE ? OR LOWER(m.code) LIKE ? OR {BARCODE}) ORDER BY m.name"
     ));
     let like = format!("%{}%", q.trim().to_lowercase());
     let rows: Vec<Row> = sqlx::query_as(&sql)
@@ -252,6 +253,7 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
         .bind(&like)
         .bind(&like)
         .bind(&like)
+        .bind(q.trim())
         .fetch_all(db.pool())
         .await?;
     let is_low = |r: &Row| r.on_shelf <= r.reorder_level;
@@ -305,6 +307,7 @@ pub struct Movement {
 #[derive(Debug, Clone, Serialize)]
 pub struct MedicineStock {
     pub medicine: Row,
+    pub barcodes: Vec<String>,
     pub batches: Vec<BatchRow>,
     pub movements: Vec<Movement>,
 }
@@ -335,7 +338,12 @@ pub async fn medicine(db: &Db, clinic_id: &str, id: &str) -> Result<MedicineStoc
     .bind(&loc)
     .fetch_all(db.pool())
     .await?;
-    Ok(MedicineStock { medicine, batches, movements })
+    let barcodes =
+        sqlx::query_scalar(&db.sql("SELECT barcode FROM medicine_barcodes WHERE medicine_id = ? AND deleted_at IS NULL ORDER BY created_at, barcode"))
+            .bind(id)
+            .fetch_all(db.pool())
+            .await?;
+    Ok(MedicineStock { medicine, barcodes, batches, movements })
 }
 
 // ---------------------------------------------------------------- catalog
@@ -364,6 +372,9 @@ pub struct NewMedicine {
     pub mrp_per_pack: Option<i64>,
     #[serde(default)]
     pub hsn_code: Option<String>,
+    /// As printed on the pack; a medicine can have several.
+    #[serde(default)]
+    pub barcodes: Vec<String>,
 }
 fn tablet() -> String {
     "tablet".into()
@@ -421,7 +432,47 @@ pub async fn add_medicine(tx: &mut Tx, m: &NewMedicine) -> Result<String> {
         ],
     )
     .await?;
+    if !m.barcodes.is_empty() {
+        set_barcodes(tx, &id, &m.barcodes).await?;
+    }
     Ok(id)
+}
+
+/// The barcodes of a medicine, all of them: ones left out are taken off. One barcode belongs to one medicine.
+pub async fn set_barcodes(tx: &mut Tx, medicine_id: &str, barcodes: &[String]) -> Result<()> {
+    let known: Option<String> =
+        sqlx::query_scalar(&tx.sql("SELECT id FROM medicines WHERE id = ? AND deleted_at IS NULL")).bind(medicine_id).fetch_optional(&mut *tx.tx).await?;
+    known.ok_or(StoreError::NotFound)?;
+    let mut want: Vec<&str> = vec![];
+    for b in barcodes.iter().map(|b| b.trim()).filter(|b| !b.is_empty()) {
+        if b.len() > 64 || !b.chars().all(|c| c.is_ascii_graphic()) {
+            return Err(StoreError::Invalid(format!("{b} is not a barcode")));
+        }
+        if !want.contains(&b) {
+            want.push(b);
+        }
+    }
+    let have: Vec<(String, String)> = sqlx::query_as(&tx.sql("SELECT id, barcode FROM medicine_barcodes WHERE medicine_id = ? AND deleted_at IS NULL"))
+        .bind(medicine_id)
+        .fetch_all(&mut *tx.tx)
+        .await?;
+    for (id, _) in have.iter().filter(|(_, b)| !want.contains(&b.as_str())) {
+        update(tx, "medicine_barcodes", id, &[("deleted_at", V::N(Some(now_ms())))]).await?;
+    }
+    for b in want.into_iter().filter(|b| !have.iter().any(|h| h.1 == *b)) {
+        let other: Option<String> = sqlx::query_scalar(&tx.sql(
+            "SELECT m.name FROM medicine_barcodes c JOIN medicines m ON m.id = c.medicine_id WHERE c.barcode = ? AND c.deleted_at IS NULL AND m.deleted_at IS NULL LIMIT 1",
+        ))
+        .bind(b)
+        .fetch_optional(&mut *tx.tx)
+        .await?;
+        if let Some(name) = other {
+            return Err(StoreError::Conflict(format!("Barcode {b} is already on {name}")));
+        }
+        let cols = [("medicine_id", V::T(Some(medicine_id))), ("barcode", V::T(Some(b))), ("created_at", V::N(Some(now_ms())))];
+        insert(tx, "medicine_barcodes", &new_id(), &cols).await?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- suppliers

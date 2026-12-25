@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use clinicflow_notify::push;
 use clinicflow_store::Db;
 use clinicflow_store::repo::patient_messages as pm;
-use clinicflow_store::repo::{feedback, patients, pay_online, portal, prescription};
+use clinicflow_store::repo::{feedback, patient_record, patients, pay_online, portal, prescription};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -27,6 +27,8 @@ pub fn routes() -> Router<AppState> {
         .route("/portal/{slug}/people/{id}/reports/{kind}/{report}", get(report))
         .route("/portal/{slug}/people/{id}/visits/{visit}/prescription", post(prescription_pdf))
         .route("/portal/{slug}/bookings/{id}/cancel", post(cancel))
+        .route("/portal/{slug}/bookings/{id}/check-in", post(check_in))
+        .route("/portal/{slug}/people/{id}/documents/{doc}", post(document))
         .route("/portal/{slug}/visits/{id}/feedback", post(rate))
         .route("/portal/{slug}/manifest", get(manifest))
         .route("/portal/{slug}/messages", get(choices).post(set_choices))
@@ -164,6 +166,12 @@ async fn overview(State(s): State<AppState>, Path((slug, id)): Path<(String, Str
     let payable = if pay { pay_online::due_of(&db, &id).await? } else { 0 };
     let mut v = json!(o);
     v["payable"] = json!(payable);
+    // Checking in needs the queue.
+    if !t.has_module("reception") {
+        for b in v["upcoming"].as_array_mut().into_iter().flatten() {
+            b["can_check_in"] = json!(false);
+        }
+    }
     v["pay_fee"] = json!(pay_online::patient_fee(&db, payable).await?);
     ok(v)
 }
@@ -200,6 +208,24 @@ async fn cancel(State(s): State<AppState>, Path((slug, id)): Path<(String, Strin
     let (db, phone) = patient(&s, &slug, &h).await?;
     portal::cancel(&db, &phone, &id).await?;
     ok(true)
+}
+
+async fn check_in(State(s): State<AppState>, Path((slug, id)): Path<(String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (db, phone) = patient(&s, &slug, &h).await?;
+    if !s.tenants.by_slug(&slug).await?.has_module("reception") {
+        return Err(ApiError::invalid("Please check in at the front desk"));
+    }
+    let place = portal::check_in(&db, &phone, &id).await?;
+    ok(json!({"pay_first": place.is_none(), "place": place}))
+}
+
+/// A link to a paper the clinic shared, good for five minutes.
+async fn document(State(s): State<AppState>, Path((slug, id, doc)): Path<(String, String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (db, phone) = patient(&s, &slug, &h).await?;
+    portal::allowed(&db, &phone, &id).await?;
+    let (d, path) = patient_record::open_portal_document(&db, &id, &doc).await?;
+    let t = s.tenants.by_slug(&slug).await?;
+    super::patients::file_link(&s, &t.slug, db.device_id(), d, path, "The clinic has not put this file online yet. Please ask them for it.").await
 }
 
 #[derive(Deserialize)]

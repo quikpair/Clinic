@@ -6,7 +6,7 @@
 use crate::api;
 use crate::pages::bookings::time_text;
 use crate::pages::queue::doctor_status_text;
-use clinicflow_ui_kit::{CSS, ErrorNote, Logo};
+use clinicflow_ui_kit::{CSS, ErrorNote, Logo, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -209,6 +209,33 @@ fn Tv(on_unpaired: Callback<()>) -> impl IntoView {
 #[derive(Clone, Debug, Deserialize)]
 struct KioskInfo {
     clinic: String,
+    #[serde(default)]
+    rules: Rules,
+}
+
+/// Settings › Devices, for this kiosk.
+#[derive(Clone, Debug, Default, Deserialize)]
+struct Rules {
+    walk_ins: bool,
+    register: bool,
+    slips: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Someone {
+    id: String,
+    name: String,
+    age: Option<i64>,
+    gender: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Doctor {
+    id: String,
+    name: String,
+    speciality: Option<String>,
+    fee: Option<i64>,
+    waiting: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -225,6 +252,8 @@ struct Booking {
 struct Verified {
     ticket: String,
     bookings: Vec<Booking>,
+    #[serde(default)]
+    people: Vec<Someone>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -247,9 +276,14 @@ struct CheckedIn {
 
 #[derive(Clone, PartialEq)]
 enum Step {
+    Welcome,
     Phone,
     Code,
     Pick,
+    /// Walk-in: who the visit is for, someone new, and the doctor.
+    Who,
+    New,
+    Doctor,
     Done(Option<Place>),
 }
 
@@ -294,6 +328,13 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
     let pick = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let err = RwSignal::new(None::<String>);
+    let walk_in = RwSignal::new(false);
+    // Empty: someone new.
+    let person = RwSignal::new(None::<String>);
+    let new = RwSignal::new((String::new(), String::new(), String::new()));
+    let doctors = RwSignal::new(None::<Vec<Doctor>>);
+    let doctor = RwSignal::new(String::new());
+    let first = move || if info.with_untracked(|i| i.as_ref().is_some_and(|i| i.rules.walk_ins)) { Step::Welcome } else { Step::Phone };
     let fail = move |e: String| {
         if e == api::UNPAIRED {
             on_unpaired.run(());
@@ -302,7 +343,12 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
         }
     };
     let restart = move || {
-        step.set(Step::Phone);
+        step.set(first());
+        walk_in.set(false);
+        person.set(None);
+        new.set(Default::default());
+        doctors.set(None);
+        doctor.set(String::new());
         phone.set(String::new());
         code.set(String::new());
         test_code.set(None);
@@ -310,20 +356,42 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
         pick.set(String::new());
         err.set(None);
     };
-    spawn_local(async move {
-        match api::device_get::<KioskInfo>("/device/kiosk").await {
-            Ok(i) => info.set(Some(i)),
-            Err(e) => fail(e),
+    // Asked again every minute, so a change in Settings reaches the kiosk; only at the start screen, never mid-way.
+    let learn = move || {
+        spawn_local(async move {
+            match api::device_get::<KioskInfo>("/device/kiosk").await {
+                Ok(i) => {
+                    let idle = step.get_untracked() == first() && phone.with_untracked(String::is_empty);
+                    info.set(Some(i));
+                    if idle && step.get_untracked() != first() {
+                        step.set(first());
+                    }
+                }
+                Err(e) if e == api::UNPAIRED => fail(e),
+                Err(e) if info.with_untracked(Option::is_none) => fail(e),
+                Err(_) => {}
+            }
+        });
+    };
+    learn();
+    let again = set_interval_with_handle(learn, std::time::Duration::from_secs(60)).ok();
+    on_cleanup(move || {
+        if let Some(t) = again {
+            t.clear();
         }
     });
-    // Back to the start 30 seconds after the last step, or after 2 idle minutes anywhere.
+    // Counts the steps shown, so an old timer never ends a newer step.
+    let turn = StoredValue::new(0_u32);
+    // Back to the start 60 seconds after the last step, or after 2 idle minutes anywhere.
     Effect::new(move |_| {
         let s = step.get();
-        let wait = if matches!(s, Step::Done(_)) { 30 } else { 120 };
-        if s != Step::Phone {
+        let wait = if matches!(s, Step::Done(_)) { 60 } else { 120 };
+        turn.update_value(|t| *t += 1);
+        let mine = turn.get_value();
+        if s != first() {
             set_timeout(
                 move || {
-                    if step.get_untracked() == s {
+                    if turn.try_get_value() == Some(mine) {
                         restart()
                     }
                 },
@@ -352,8 +420,14 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
             match api::device_post::<Verified>("/device/kiosk/verify", json!({"phone": phone.get_untracked(), "code": code.get_untracked()})).await {
                 Ok(v) => {
                     pick.set(v.bookings.first().map(|b| b.id.clone()).unwrap_or_default());
+                    // Someone who booked and pressed "no booking" still gets their booking.
+                    if walk_in.get_untracked() && v.bookings.is_empty() {
+                        person.set(v.people.first().map(|p| p.id.clone()));
+                        step.set(Step::Who);
+                    } else {
+                        step.set(Step::Pick);
+                    }
                     verified.set(Some(v));
-                    step.set(Step::Pick);
                 }
                 Err(e) => fail(e),
             }
@@ -374,17 +448,130 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
             busy.set(false);
         });
     };
+    let ask_doctor = move |_| {
+        err.set(None);
+        step.set(Step::Doctor);
+        spawn_local(async move {
+            match api::device_get::<api::Data<Vec<Doctor>>>("/device/kiosk/doctors").await {
+                Ok(d) => {
+                    if d.data.len() == 1 {
+                        doctor.set(d.data[0].id.clone());
+                    }
+                    doctors.set(Some(d.data));
+                }
+                Err(e) => fail(e),
+            }
+        });
+    };
+    let take_token = move |_| {
+        let Some(v) = verified.get_untracked() else { return };
+        let (name, age, gender) = new.get_untracked();
+        busy.set(true);
+        err.set(None);
+        let body = json!({
+            "ticket": v.ticket, "practitioner_id": doctor.get_untracked(), "patient_id": person.get_untracked().filter(|p| !p.is_empty()),
+            "name": name, "age": age.trim().parse::<i64>().ok(), "gender": Some(gender).filter(|g| !g.is_empty()),
+        });
+        spawn_local(async move {
+            match api::device_post::<CheckedIn>("/device/kiosk/walk-in", body).await {
+                Ok(c) if c.pay_first => step.set(Step::Done(None)),
+                Ok(c) => step.set(Step::Done(c.place)),
+                Err(e) if e == api::CODE_EXPIRED => restart(),
+                Err(e) => fail(e),
+            }
+            busy.set(false);
+        });
+    };
+    let new_ok = move || new.with(|(n, a, g)| n.trim().chars().count() >= 2 && a.trim().parse::<i64>().is_ok_and(|a| (0..=120).contains(&a)) && !g.is_empty());
+    let slips = move || info.with(|i| i.as_ref().is_some_and(|i| i.rules.slips));
+    let clinic = move || info.with(|i| i.as_ref().map(|i| i.clinic.clone()).unwrap_or_default());
     view! {
         <main class="public kiosk">
             <header class="public-head"><Logo/><h1>{move || info.get().map(|i| format!("Welcome to {}", i.clinic)).unwrap_or_else(|| "Welcome".into())}</h1></header>
             <ErrorNote error=err/>
             {move || match step.get() {
+                Step::Welcome => view! {
+                    <section class="panel section">
+                        <button class="btn primary kiosk-big" on:click=move |_| { walk_in.set(false); step.set(Step::Phone); }>"I have a booking"</button>
+                        <button class="btn kiosk-big" on:click=move |_| { walk_in.set(true); step.set(Step::Phone); }>"I have no booking"</button>
+                        <p class="muted">"Then your mobile number and the code we send you."</p>
+                    </section>
+                }.into_any(),
+                Step::Who => {
+                    let v = verified.get().map(|v| v.people).unwrap_or_default();
+                    let register = info.with_untracked(|i| i.as_ref().is_some_and(|i| i.rules.register));
+                    if v.is_empty() && !register {
+                        return view! {
+                            <section class="panel section">
+                                <h2>"This number is not registered yet"</h2>
+                                <p>"Please see the front desk."</p>
+                                <button class="btn primary" on:click=move |_| restart()>"Done"</button>
+                            </section>
+                        }.into_any();
+                    }
+                    let mut rows: Vec<(String, String, String)> = v.into_iter().map(|p| {
+                        let sub = [p.age.map(|a| a.to_string()), p.gender].into_iter().flatten().collect::<Vec<_>>().join(", ");
+                        (p.id, p.name, sub)
+                    }).collect();
+                    if register {
+                        rows.push((String::new(), "Someone new".into(), "Name, age, male or female".into()));
+                    }
+                    view! {
+                        <section class="panel section">
+                            <h2>"Who is the visit for?"</h2>
+                            <div class="kiosk-picks" role="radiogroup" aria-label="Who is the visit for?">{rows.into_iter().map(|(id, name, sub)| {
+                                let (a, b) = (id.clone(), id.clone());
+                                view! { <button class="place" role="radio" class:on=move || person.get().as_ref() == Some(&a) aria-checked=move || (person.get().as_ref() == Some(&b)).to_string()
+                                    on:click=move |_| person.set(Some(id.clone()))><span><strong>{name}</strong><span class="muted">{sub}</span></span></button> }
+                            }).collect_view()}</div>
+                            <div class="toolbar">
+                                <button class="btn" on:click=move |_| restart()>"Start again"</button>
+                                <button class="btn primary" disabled=move || person.get().is_none()
+                                    on:click=move |ev| if person.get_untracked().is_some_and(|p| p.is_empty()) { step.set(Step::New) } else { ask_doctor(ev) }>"Next"</button>
+                            </div>
+                        </section>
+                    }.into_any()
+                }
+                Step::New => view! {
+                    <section class="panel section">
+                        <h2>"Someone new"</h2>
+                        <label class="field"><span>"Full name"</span><input class="input" autocomplete="off" maxlength="100" prop:value=move || new.with(|n| n.0.clone()) on:input=move |ev| new.update(|n| n.0 = event_target_value(&ev))/></label>
+                        <label class="field"><span>"Age in years"</span><input class="input" autocomplete="off" inputmode="numeric" maxlength="3" prop:value=move || new.with(|n| n.1.clone()) on:input=move |ev| new.update(|n| n.1 = event_target_value(&ev))/></label>
+                        <div class="kiosk-two" role="radiogroup" aria-label="Male or female">{[("male", "Male"), ("female", "Female")].map(|(k, t)| view! {
+                            <button class="place" role="radio" class:on=move || new.with(|n| n.2 == k) aria-checked=move || new.with(|n| n.2 == k).to_string() on:click=move |_| new.update(|n| n.2 = k.into())><span><strong>{t}</strong></span></button>
+                        }).collect_view()}</div>
+                        <div class="toolbar">
+                            <button class="btn" on:click=move |_| step.set(Step::Who)>"Back"</button>
+                            <button class="btn primary" disabled=move || !new_ok() on:click=ask_doctor>"Next"</button>
+                        </div>
+                    </section>
+                }.into_any(),
+                Step::Doctor => view! {
+                    <section class="panel section">
+                        <h2>"Which doctor?"</h2>
+                        {move || match doctors.get() {
+                            None => view! { <p class="muted">"Loading…"</p> }.into_any(),
+                            Some(v) if v.is_empty() => view! { <p>"No doctor is taking patients now. Please see the front desk."</p> }.into_any(),
+                            Some(v) => view! { <div class="kiosk-picks" role="radiogroup" aria-label="Which doctor?">{v.into_iter().map(|d| {
+                                let (id, a, b) = (d.id.clone(), d.id.clone(), d.id.clone());
+                                let sub = [d.speciality, d.fee.filter(|f| *f > 0).map(|f| rs(f).trim_end_matches(".00").to_owned()), Some(if d.waiting == 0 { "nobody waiting".into() } else { format!("{} waiting", d.waiting) })];
+                                view! { <button class="place" role="radio" class:on=move || doctor.get() == a aria-checked=move || (doctor.get() == b).to_string() on:click=move |_| doctor.set(id.clone())>
+                                    <span><strong>{d.name}</strong><span class="muted">{sub.into_iter().flatten().collect::<Vec<_>>().join(", ")}</span></span></button> }
+                            }).collect_view()}</div> }.into_any(),
+                        }}
+                        <div class="toolbar">
+                            <button class="btn" on:click=move |_| restart()>"Start again"</button>
+                            <button class="btn primary" disabled=move || busy.get() || doctor.get().is_empty() on:click=take_token>"Get my token"</button>
+                        </div>
+                    </section>
+                }.into_any(),
                 Step::Phone => view! {
                     <section class="panel section">
-                        <h2>"Check in for today's appointment"</h2>
+                        <h2>{if walk_in.get_untracked() { "Your mobile number" } else { "Check in for today's appointment" }}</h2>
                         <p class="kiosk-value mono" class:empty=move || phone.get().is_empty()>{move || if phone.get().is_empty() { "Your mobile number".to_owned() } else { phone.get() }}</p>
                         <Keypad value=phone max=10/>
                         <button class="btn primary" disabled=move || busy.get() || phone.get().len() != 10 on:click=send>"Send code"</button>
+                        {(first() == Step::Welcome).then(|| view! { <button class="btn" on:click=move |_| restart()>"Back"</button> })}
                     </section>
                 }.into_any(),
                 Step::Code => view! {
@@ -435,14 +622,16 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
                 }
                 Step::Done(None) => view! {
                     <section class="panel section">
-                        <h2>"Almost done"</h2>
-                        <p>"Please see the front desk to pay. Your token is given there."</p>
+                        <h2>"Please pay at the front desk"</h2>
+                        <p>"Your token is given there."</p>
                         <button class="btn primary" on:click=move |_| restart()>"Done"</button>
                     </section>
                 }.into_any(),
-                Step::Done(Some(p)) => view! {
+                Step::Done(Some(p)) => {
+                    let slip = p.clone();
+                    view! {
                     <section class="panel section">
-                        <h2>"You're checked in"</h2>
+                        <h2>{if walk_in.get_untracked() { "Your token" } else { "You're checked in" }}</h2>
                         <p class="kiosk-token mono">{p.token.clone()}</p>
                         <p>{format!("{}{}", p.doctor_name, p.room.clone().map(|r| format!(" · {r}")).unwrap_or_default())}</p>
                         <p class="muted">{match p.ahead {
@@ -451,9 +640,19 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
                             n => format!("{n} ahead of you · about {} min", p.wait_minutes),
                         }}</p>
                         <p>"Please take a seat. Watch the TV for your token."</p>
+                        {slips().then(|| view! { <button class="btn" on:click=move |_| { if let Some(w) = web_sys::window() { let _ = w.print(); } }>"Print slip"</button> })}
                         <button class="btn primary" on:click=move |_| restart()>"Done"</button>
                     </section>
-                }.into_any(),
+                    {slips().then(|| view! {
+                        <article class="rx-print rx-letter rx-slip" aria-hidden="true">
+                            <style>"@page{size:80mm 90mm;margin:2mm}"</style>
+                            <b>{clinic()}</b><hr/>
+                            <p>"Your token"</p><h2 class="rx-token">{slip.token}</h2>
+                            <p><b>{slip.doctor_name}</b>{slip.room.map(|r| view! { <br/>{r} })}</p>
+                            <p>{crate::util::today_text()}", "{crate::util::clock(crate::util::now_ms())}</p>
+                        </article>
+                    })}
+                }.into_any() }
             }}
         </main>
     }

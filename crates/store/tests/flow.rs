@@ -1,7 +1,7 @@
 //! End to end on a real SQLite database: demo clinic → reception billing → pharmacy sale.
 
 use clinicflow_domain::billing::Method;
-use clinicflow_store::repo::{auth, billing, demo, encounters, patients, pharmacy, whatsapp};
+use clinicflow_store::repo::{auth, billing, demo, encounters, patients, pharmacy, reservations, whatsapp};
 use clinicflow_store::{Db, Sealer, Tenants, outbox};
 
 async fn fresh() -> (Db, tempdir::Dir) {
@@ -210,6 +210,74 @@ async fn pharmacy_sells_from_prescription() {
         payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
     };
     assert!(pharmacy::sell(&mut tx, &too_many, "user", &clinic, false, 20).await.is_err());
+}
+
+#[tokio::test]
+async fn medicines_kept_aside() {
+    let (db, _d) = fresh().await;
+    let clinic = encounters::clinic_ids(&db).await.unwrap().remove(0);
+    let card = pharmacy::waiting(&db, &clinic).await.unwrap().remove(0);
+    let (order, telmi) = (card.pharmacy_order_id.clone(), card.items[0].medicine.clone().unwrap());
+    let buckets = || async {
+        let q = db.sql("SELECT CAST(SUM(qty_available) AS BIGINT), CAST(SUM(qty_reserved) AS BIGINT) FROM stock WHERE medicine_id = ?");
+        sqlx::query_as::<_, (i64, i64)>(&q).bind(&telmi.id).fetch_one(db.pool()).await.unwrap()
+    };
+    assert_eq!((telmi.in_stock, buckets().await), (46, (46, 0)));
+
+    // Kept: gone from the shelf for everyone else, still there for this patient, at the same price.
+    let mut tx = db.begin().await.unwrap();
+    assert!(reservations::reserve(&mut tx, "another-clinic", &order, "u1").await.is_err());
+    tx.rollback().await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    assert_eq!(reservations::reserve(&mut tx, &clinic, &order, "u1").await.unwrap(), 90);
+    tx.commit().await.unwrap();
+    assert_eq!(buckets().await, (16, 30));
+    assert_eq!(pharmacy::search(&db, &clinic, "telmisartan", 5).await.unwrap()[0].in_stock, 16);
+    let kept = pharmacy::waiting(&db, &clinic).await.unwrap().remove(0);
+    let mine = kept.items[0].medicine.clone().unwrap();
+    assert!(kept.held_until.is_some());
+    assert_eq!((mine.in_stock, mine.mrp, mine.next_batch), (46, telmi.mrp, telmi.next_batch.clone()));
+    let mut tx = db.begin().await.unwrap();
+    assert!(reservations::reserve(&mut tx, &clinic, &order, "u1").await.is_err(), "kept once");
+    tx.rollback().await.unwrap();
+
+    // Not before its time; then everything is back and the prescription waits again, once.
+    let now = clinicflow_store::now_ms();
+    assert_eq!(reservations::release_expired(&db, now).await.unwrap(), 0);
+    assert_eq!(reservations::release_expired(&db, now + reservations::HOLD_MS + 1).await.unwrap(), 1);
+    assert_eq!(reservations::release_expired(&db, now + reservations::HOLD_MS + 1).await.unwrap(), 0);
+    assert_eq!(buckets().await, (46, 0));
+    assert!(pharmacy::waiting(&db, &clinic).await.unwrap()[0].held_until.is_none());
+
+    // Put back by hand.
+    let mut tx = db.begin().await.unwrap();
+    reservations::reserve(&mut tx, &clinic, &order, "u1").await.unwrap();
+    reservations::release(&mut tx, &clinic, &order, "u1").await.unwrap();
+    assert!(reservations::release(&mut tx, &clinic, &order, "u1").await.is_err());
+    tx.commit().await.unwrap();
+    assert_eq!(buckets().await, (46, 0));
+
+    // Sold from what was kept, though it takes more than the shelf alone has; fewer than kept puts the rest back.
+    let mut tx = db.begin().await.unwrap();
+    reservations::reserve(&mut tx, &clinic, &order, "u1").await.unwrap();
+    tx.commit().await.unwrap();
+    let sale = pharmacy::Sale {
+        patient_id: Some(card.patient_id.clone()),
+        prescription_id: Some(card.id.clone()),
+        lines: vec![pharmacy::SaleLine { medicine_id: telmi.id.clone(), quantity: 20 }],
+        discount_pct: 0,
+        payment: Some(billing::PaymentIn { method: Method::Cash, amount: None, tendered: None, reference: None }),
+    };
+    let mut tx = db.begin().await.unwrap();
+    pharmacy::sell(&mut tx, &sale, "u1", &clinic, false, 20).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(buckets().await, (26, 0));
+    assert_eq!(reservations::release_expired(&db, now + 2 * reservations::HOLD_MS).await.unwrap(), 0, "used up");
+    // The counts are what the movements say, so another device arrives at the same ones.
+    for (bucket, count) in [("available", 26 - 46), ("reserved", 0)] {
+        let q = db.sql("SELECT CAST(COALESCE(SUM(quantity), 0) AS BIGINT) FROM stock_movements WHERE medicine_id = ? AND bucket = ? AND type IN ('reserve', 'release', 'dispense')");
+        assert_eq!(sqlx::query_scalar::<_, i64>(&q).bind(&telmi.id).bind(bucket).fetch_one(db.pool()).await.unwrap(), count, "{bucket}");
+    }
 }
 
 #[tokio::test]

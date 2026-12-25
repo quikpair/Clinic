@@ -12,7 +12,7 @@ use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Eve
 use clinicflow_store::repo::notifications::{self, New, To};
 use clinicflow_store::repo::patient_messages::{Choices, Timing};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
-use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, report_email, staff_push, stock_alerts};
+use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, report_email, reservations, staff_push, stock_alerts};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1080,6 +1080,10 @@ impl WhatsApp {
         for t in self.tenants.all_active().await? {
             let db = self.tenants.db(&t).await?;
             n += self.process_inbox(&db).await?;
+            // Each device puts back what it kept aside itself, online or in the clinic.
+            if t.has_module("pharmacy") && self.due(&format!("kept:{}", t.slug), SWEEP_EVERY_MS) {
+                n += reservations::release_expired(&db, now_ms()).await?;
+            }
             // A clinic PC hands its WhatsApp jobs to ClinicFlow online with each sync (doc 03 §10).
             if !clinicflow_store::sync::is_node(&db).await? {
                 if self.due(&format!("templates:{}", t.slug), TEMPLATES_EVERY_MS)

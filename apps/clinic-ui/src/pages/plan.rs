@@ -54,6 +54,29 @@ pub struct Subscription {
     pub trial_until: Option<String>,
     pub period_end: Option<String>,
     pub next: Option<Agreed>,
+    #[serde(default)]
+    pub addons: Vec<Extra>,
+    /// The plan's limits with the add-ons on top.
+    #[serde(default)]
+    pub limits: Limits,
+    #[serde(default)]
+    pub monthly: i64,
+}
+
+/// An add-on the company has.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Extra {
+    pub id: String,
+    pub name: String,
+    pub price: i64,
+    pub quantity: i64,
+    pub ends_on: Option<String>,
+}
+
+impl Extra {
+    pub fn words(&self) -> String {
+        if self.quantity > 1 { format!("{} × {}", self.name, self.quantity) } else { self.name.clone() }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -80,6 +103,8 @@ struct Offered {
 struct Plan {
     subscription: Subscription,
     offered: Vec<Offered>,
+    #[serde(default)]
+    extras: Vec<Offered>,
     bills: Vec<Bill>,
     can_pay: bool,
     modules: Vec<ModuleRow>,
@@ -148,17 +173,19 @@ pub fn PlanPart() -> impl IntoView {
             None => loading(),
             Some(p) => {
                 let s = p.subscription.clone();
-                let limits = s.plan.as_ref().map(|a| a.limits.clone()).unwrap_or(Limits { whatsapp: Some(p.whatsapp_numbers_limit), ..Default::default() });
+                let limits = s.plan.as_ref().map(|_| s.limits.clone()).unwrap_or(Limits { whatsapp: Some(p.whatsapp_numbers_limit), ..Default::default() });
                 let now = s.plan.clone().map(|a| {
                     let when = match (&s.trial_until, &s.period_end) {
                         (Some(t), _) if *t > crate::util::today_iso() => format!("Free until {}", day_text(t)),
-                        (_, Some(e)) if a.price > 0 => format!("Next bill {}", day_text(e)),
+                        (_, Some(e)) if s.monthly > 0 => format!("Next bill {}", day_text(e)),
                         _ => String::new(),
                     };
                     let next = s.next.as_ref().zip(s.period_end.as_ref()).map(|(n, e)| format!("Changes to {} on {}", n.name, day_text(e)));
                     view! {
                         <div class="section">
                             <div class="spread"><strong>{a.name}</strong>{(a.price > 0).then(|| view! { <strong>{format!("{} a month", rs(a.price))}</strong> })}</div>
+                            {s.addons.iter().map(|x| view! { <div class="spread"><span>{x.words()}{x.ends_on.as_ref().map(|d| view! { <span class="muted">{format!(", ends {}", day_text(d))}</span> })}</span><span>{format!("{} a month", rs(x.price * x.quantity))}</span></div> }).collect_view()}
+                            {(!s.addons.is_empty()).then(|| view! { <div class="spread"><strong>"Together"</strong><strong>{format!("{} a month", rs(s.monthly))}</strong></div> })}
                             {(!when.is_empty()).then(|| view! { <p class="muted">{when}</p> })}
                             {next.map(|n| view! { <p class="muted">{n}</p> })}
                         </div>
@@ -206,6 +233,18 @@ pub fn PlanPart() -> impl IntoView {
                             <div class="section"><div class="section-title">"Other plans"</div></div>
                             <div class="list">{others.into_iter().map(|o| {
                                 let want = format!("Please move us to the {} plan.", o.name);
+                                view! {
+                                    <div class="li"><span class="grow"><strong>{o.name}</strong><div class="sub">{format!("{} a month", rs(o.price))}</div></span>
+                                        <button class="btn small" on:click=move |_| { sent.set(false); note.set(want.clone()); }>"Ask for this"</button></div>
+                                }
+                            }).collect_view()}</div>
+                        </div>
+                    })}
+                    {(!p.extras.is_empty()).then(|| view! {
+                        <div class="panel">
+                            <div class="section"><div class="section-title">"Add-ons"</div></div>
+                            <div class="list">{p.extras.into_iter().map(|o| {
+                                let want = format!("Please add {} to our plan.", o.name);
                                 view! {
                                     <div class="li"><span class="grow"><strong>{o.name}</strong><div class="sub">{format!("{} a month", rs(o.price))}</div></span>
                                         <button class="btn small" on:click=move |_| { sent.set(false); note.set(want.clone()); }>"Ask for this"</button></div>

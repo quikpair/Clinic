@@ -38,6 +38,8 @@ struct Upcoming {
     doctor_name: String,
     clinic_name: String,
     can_cancel: bool,
+    #[serde(default)]
+    can_check_in: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -93,11 +95,24 @@ struct ToRate {
     doctor: Option<String>,
 }
 
+/// A paper the clinic shared.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Paper {
+    id: String,
+    title: String,
+    day: String,
+    pdf: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Overview {
     rate: Option<ToRate>,
     upcoming: Vec<Upcoming>,
     tokens: Vec<TokenToday>,
+    #[serde(default)]
+    pay_at_desk: bool,
+    #[serde(default)]
+    documents: Vec<Paper>,
     visits: Vec<Visit>,
     reports: Vec<ReportRow>,
     bills: Vec<Bill>,
@@ -507,12 +522,34 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
             }
         });
     };
+    let arriving = RwSignal::new(false);
+    let check_in = move |id: String| {
+        arriving.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::post::<Value>(&path(&format!("/bookings/{id}/check-in")), json!({})).await {
+                Ok(_) => load(),
+                Err(e) => failed(e),
+            }
+            arriving.set(false);
+        });
+    };
+    let document = move |doc: String| {
+        let id = who.get_untracked();
+        error.set(None);
+        spawn_local(async move {
+            match api::post::<Data<Value>>(&path(&format!("/people/{id}/documents/{doc}")), json!({})).await {
+                Ok(d) => api::open(d.data["url"].as_str().unwrap_or_default()),
+                Err(e) => failed(e),
+            }
+        });
+    };
     let names: Vec<(String, String)> = people.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
     let book_link = format!("/book/{}", slug());
     view! {
         {(names.len() > 1).then(|| view! { <Chips options=names.clone() selected=who label="Whose records"/> })}
         {(names.len() == 1).then(|| view! { <p class="muted">{format!("{}, {}", people[0].name, people[0].mrn)}</p> })}
-        <Chips options=vec![("home".into(), "Home".into()), ("visits".into(), "Visits".into()), ("reports".into(), "Reports".into()), ("bills".into(), "Bills".into())] selected=tab label="Show"/>
+        <Chips options=vec![("home".into(), "Home".into()), ("visits".into(), "Visits".into()), ("reports".into(), "Reports".into()), ("documents".into(), "Documents".into()), ("bills".into(), "Bills".into())] selected=tab label="Show"/>
         <ErrorNote error=error/>
         {move || {
             if let Some(r) = opened.get() {
@@ -546,6 +583,19 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                         }).collect_view()}
                     </div></section> }.into_any()
                 },
+                "documents" => if d.documents.is_empty() { view! { <Empty title="No documents yet" hint="Papers the clinic has shared with you show here."/> }.into_any() } else {
+                    view! {
+                        <p class="muted">"Papers the clinic has shared with you."</p>
+                        <section class="panel"><div class="list">
+                            {d.documents.into_iter().map(|x| view! {
+                                <div class="li">
+                                    <span class="grow"><strong>{x.title}</strong><div class="sub">{format!("{}, {}", if x.pdf { "PDF" } else { "Photo" }, day_text(&x.day))}</div></span>
+                                    <button class="btn small" on:click=move |_| document(x.id.clone())>"Open"</button>
+                                </div>
+                            }).collect_view()}
+                        </div></section>
+                    }.into_any()
+                },
                 "bills" => if d.bills.is_empty() { view! { <Empty title="No bills yet"/> }.into_any() } else {
                     let (due, payable, fee) = (d.due, d.payable, d.pay_fee);
                     view! {
@@ -570,13 +620,13 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                     }.into_any()
                 },
                 _ => {
-                    let nothing = d.tokens.is_empty() && d.upcoming.is_empty();
+                    let nothing = d.tokens.is_empty() && d.upcoming.is_empty() && !d.pay_at_desk;
                     let link = book_link.clone();
                     let rate = d.rate.clone();
                     view! {
                         {d.tokens.into_iter().map(|t| view! {
                             <section class="panel section">
-                                <p class="muted">"Your token today"</p>
+                                <p class="muted">"You are checked in"</p>
                                 <strong class="portal-token">{t.token.clone()}</strong>
                                 <p>{if t.called {
                                     format!("It is your turn. Go to {}{}.", t.doctor_name, t.room.clone().map(|r| format!(", {r}")).unwrap_or_default())
@@ -588,12 +638,15 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
                                 {(!t.called).then(|| view! { <button class="btn small" on:click=move |_| load()>"Check again"</button> })}
                             </section>
                         }).collect_view()}
+                        {d.pay_at_desk.then(|| view! { <section class="panel section"><strong>"Please pay at the front desk"</strong><p class="muted">"Your token is given after you pay."</p></section> })}
                         {d.upcoming.into_iter().map(|a| {
+                            let arrived = a.id.clone();
                             let (id, id2, id3) = (a.id.clone(), a.id.clone(), a.id.clone());
                             let at = a.token.clone().map(|t| format!("token {t}")).unwrap_or_else(|| time_text(a.starts_at.get(11..16).unwrap_or("")));
                             view! {
                                 <section class="panel section">
                                     <div><strong>{format!("{}, {at}", day_text(a.starts_at.get(..10).unwrap_or("")))}</strong><div class="sub">{format!("{}, {}", a.doctor_name, a.clinic_name)}</div></div>
+                                    {a.can_check_in.then(move || view! { <button class="btn primary" disabled=move || arriving.get() on:click=move |_| check_in(arrived.clone())>"I am at the clinic: check in"</button> })}
                                     {a.can_cancel.then(move || view! {
                                         {move || if cancelling.get().as_ref() == Some(&id) {
                                             let id = id2.clone();

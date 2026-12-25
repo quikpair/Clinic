@@ -105,6 +105,39 @@ async fn plans_bills_help_export() {
     assert_eq!(web.call(&boss, &format!("/platform/plans/{}", clinic_plan["id"].as_str().unwrap()), Some(other)).await.0, 200);
     assert_eq!(web.call(&owner, "/admin/plan", None).await.1["data"]["subscription"]["plan"]["price"], 500_000);
 
+    // Add-ons: more room at once, a module on, what they cost together, and removed only when the month ends.
+    let addon = async |body: Value| web.call(&boss, "/platform/addons", Some(body)).await;
+    assert_ne!(addon(json!({"name": "Bad", "price": 1, "gives": "module:nothing", "amount": 1, "is_active": 1})).await.0, 200);
+    assert_eq!(addon(json!({"name": "One more login", "price": 20_000, "gives": "staff", "amount": 1, "is_active": 1})).await.0, 200);
+    assert_eq!(addon(json!({"name": "Pharmacy", "price": 90_000, "gives": "module:pharmacy", "amount": 1, "is_active": 1})).await.0, 200);
+    assert_eq!(web.call(&owner, "/platform/addons", None).await.0, 401);
+    let extras = web.call(&owner, "/admin/plan", None).await.1["data"]["extras"].clone();
+    assert_eq!(extras.as_array().unwrap().len(), 2, "{extras}");
+    let offered = web.call(&boss, "/platform/addons", None).await.1["data"].clone();
+    let one = |name: &str| offered.as_array().unwrap().iter().find(|a| a["name"] == name).unwrap()["id"].clone();
+    let mine = format!("/platform/companies/{}/addons", t.id);
+    for (name, n) in [("One more login", 2), ("Pharmacy", 1)] {
+        let (code, v) = web.call(&boss, &mine, Some(json!({"addon_id": one(name), "quantity": n}))).await;
+        assert_eq!(code, 200, "{v}");
+    }
+    assert_eq!(web.call(&boss, &mine, Some(json!({"addon_id": one("Pharmacy"), "quantity": 1}))).await.0, 409);
+    assert_eq!(room("two").await.0, 200, "the add-on makes room");
+    let p = web.call(&owner, "/admin/plan", None).await.1["data"].clone();
+    assert_eq!((p["subscription"]["monthly"].as_i64(), p["subscription"]["limits"]["staff"].as_i64()), (Some(630_000), Some(used + 2)));
+    let pharmacy = |p: &Value| p["modules"].as_array().unwrap().iter().any(|m| m["key"] == "pharmacy" && m["on"] == true);
+    assert!(pharmacy(&p));
+    let row = p["subscription"]["addons"].as_array().unwrap().iter().find(|a| a["name"] == "Pharmacy").unwrap()["id"].as_str().unwrap().to_owned();
+    assert_eq!(web.call(&boss, &format!("{mine}/{row}/remove"), Some(json!({}))).await.0, 200);
+    assert!(pharmacy(&web.call(&owner, "/admin/plan", None).await.1["data"]), "paid until the month ends");
+
+    // Backups, the server and its log: super admin only, and readable where they are not set up.
+    for path in ["/platform/backups", "/platform/server", "/platform/logs"] {
+        assert_eq!(web.call(&owner, path, None).await.0, 401, "{path}");
+        let (code, v) = web.call(&boss, path, None).await;
+        assert_eq!(code, 200, "{path} {v}");
+    }
+    assert_eq!(web.call(&boss, "/platform/logs?day=../../secrets", None).await.1["data"]["lines"], json!([]));
+
     // Months: the free days are not billed, then one bill a month, however often it runs.
     let sub = plans::of(&control, &t).await.unwrap();
     let end = sub.period_end.clone().unwrap();
@@ -112,6 +145,7 @@ async fn plans_bills_help_export() {
     assert_eq!(plans::roll(&tenants, &today()).await.unwrap(), 0);
     assert_eq!(plans::roll(&tenants, &end).await.unwrap(), 1);
     assert!(plans::bills(&control, None).await.unwrap().is_empty(), "free days");
+    assert!(!pharmacy(&web.call(&owner, "/admin/plan", None).await.1["data"]), "the add-on ended with the month");
     let month = plans::next_month(&end);
     let next = Agreed {
         plan_id: clinic_plan["id"].as_str().unwrap().into(),
@@ -124,14 +158,14 @@ async fn plans_bills_help_export() {
     assert_eq!(plans::roll(&tenants, &month).await.unwrap(), 1);
     assert_eq!(plans::roll(&tenants, &month).await.unwrap(), 0);
     let bills = plans::bills(&control, Some(&t.id)).await.unwrap();
-    assert_eq!((bills.len(), bills[0].amount, bills[0].period_start.as_str()), (1, 500_000, end.as_str()));
+    assert_eq!((bills.len(), bills[0].amount, bills[0].period_start.as_str()), (1, 540_000, end.as_str()));
     assert!(plans::of(&control, &t).await.unwrap().next.is_some(), "too much in use: it waits");
 
     // Paying it: one link while it lasts, written down once; by hand it is closed once.
     let link = payments.company_link(&bills[0].id).await.unwrap();
     assert_eq!(payments.company_link(&bills[0].id).await.unwrap(), link);
     let made = plans::bill_by_id(&control, &bills[0].id).await.unwrap().link_id.unwrap();
-    gateway.pay(&made, 500_000);
+    gateway.pay(&made, 540_000);
     payments.check_company_bills(None).await.unwrap();
     let b = plans::bill_by_id(&control, &bills[0].id).await.unwrap();
     assert_eq!((b.status.as_str(), b.reference), ("paid", Some(format!("pay_{made}"))));

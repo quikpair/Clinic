@@ -31,8 +31,16 @@ install -m 700 "$HERE/backup.sh" "$ROOT/shared/backup.sh"
 install -m 644 "$HERE/backup-public.pem" "$ROOT/shared/backup-public.pem"
 install -m 644 "$HERE/clinicflow2-backup.service" /etc/systemd/system/clinicflow2-backup.service
 install -m 644 "$HERE/clinicflow2-backup.timer" /etc/systemd/system/clinicflow2-backup.timer
+install -m 644 "$HERE/clinicflow2-backup.path" /etc/systemd/system/clinicflow2-backup.path
 systemctl daemon-reload
 systemctl enable --quiet --now clinicflow2-backup.timer
+systemctl enable --quiet --now clinicflow2-backup.path
+# What super admin sees of the backups made so far (backup.sh keeps it up to date).
+install -d -m 755 "$ROOT/shared/ops"
+if [ ! -f "$ROOT/shared/ops/history.log" ] && [ -f /var/backups/clinicflow2/history.log ]; then
+  tail -n 60 /var/backups/clinicflow2/history.log > "$ROOT/shared/ops/history.log"
+  chmod 644 "$ROOT/shared/ops/history.log"
+fi
 if [ ! -f /etc/nginx/sites-available/clinic-dev ]; then
   install -m 644 "$HERE/nginx-clinic-dev.conf" /etc/nginx/sites-available/clinic-dev
   ln -sf /etc/nginx/sites-available/clinic-dev /etc/nginx/sites-enabled/clinic-dev

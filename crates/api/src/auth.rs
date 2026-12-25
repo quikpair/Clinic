@@ -48,6 +48,7 @@ impl FromRequestParts<AppState> for Auth {
         let bearer = header.strip_prefix("Bearer ").ok_or_else(ApiError::unauthorized)?;
         let (slug, token) = bearer.split_once('.').ok_or_else(ApiError::unauthorized)?;
         let tenant = state.tenants.by_slug(slug).await.map_err(|_| ApiError::unauthorized())?;
+        tracing::Span::current().record("company", tenant.slug.as_str());
         open_for_staff(&tenant)?;
         let db = state.tenants.db(&tenant).await?;
         let user = auth::user_by_token(&db, token).await.map_err(|_| ApiError::unauthorized())?;

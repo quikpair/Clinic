@@ -49,11 +49,16 @@ pub async fn make(db: &Db, slug: &str, sets: &[String]) -> ApiResult<String> {
         let _ = std::fs::remove_file(&path);
         return Err(e.into());
     }
+    offer(path, format!("clinicflow-{slug}-{}.zip", today()))
+}
+
+/// The address where a file just made can be taken, once.
+pub(super) fn offer(path: PathBuf, name: String) -> ApiResult<String> {
     let token = format!("{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>());
     let mut ready = READY.lock().map_err(|_| ApiError::invalid("Try again"))?;
     let ready = ready.get_or_insert_default();
     tidy(ready);
-    ready.insert(token.clone(), (path, format!("clinicflow-{slug}-{}.zip", today()), now_ms() + KEEP_MS));
+    ready.insert(token.clone(), (path, name, now_ms() + KEEP_MS));
     Ok(format!("/api/exports/{token}"))
 }
 
@@ -84,7 +89,7 @@ async fn take(Path(token): Path<String>) -> Result<Response, ApiError> {
     let bytes = std::fs::read(&path);
     let _ = std::fs::remove_file(&path);
     let head = [
-        (header::CONTENT_TYPE, "application/zip".to_owned()),
+        (header::CONTENT_TYPE, if name.ends_with(".zip") { "application/zip" } else { "text/plain; charset=utf-8" }.to_owned()),
         (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
         (header::CACHE_CONTROL, "no-store".to_owned()),
     ];

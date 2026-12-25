@@ -2,6 +2,7 @@
 //! A company keeps a copy of what it agreed to, so changing a plan never changes its companies. A company without a
 //! plan has no limits. Patients and bookings only warn when they pass their limit: nobody is turned away at the desk.
 
+use crate::addons::{self, CompanyAddon};
 use crate::platform::audit;
 use crate::repo::admin::{Usage, usage};
 use crate::tenants::{Tenant, Tenants};
@@ -68,6 +69,11 @@ pub struct Subscription {
     pub period_start: Option<String>,
     pub period_end: Option<String>,
     pub next: Option<Agreed>,
+    pub addons: Vec<CompanyAddon>,
+    /// The plan's limits with the add-ons on top.
+    pub limits: Limits,
+    /// The plan and its add-ons, for a month.
+    pub monthly: i64,
 }
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
@@ -209,24 +215,46 @@ pub async fn save(c: &Db, id: Option<&str>, p: &Plan, admin: &str) -> Result<Str
     Ok(p.id)
 }
 
-type SubRow = (Option<String>, Option<String>, Option<i64>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+#[derive(sqlx::FromRow)]
+struct SubRow {
+    plan_id: Option<String>,
+    plan_name: Option<String>,
+    plan_price: Option<i64>,
+    plan_limits: Option<String>,
+    plan_modules: Option<String>,
+    modules: String,
+    trial_until: Option<String>,
+    period_start: Option<String>,
+    period_end: Option<String>,
+    plan_next: Option<String>,
+}
 
 pub async fn of(c: &Db, t: &Tenant) -> Result<Subscription> {
-    let r: SubRow = sqlx::query_as(
-        &c.sql("SELECT plan_id, plan_name, plan_price, plan_limits, trial_until, period_start, period_end, plan_next FROM tenants WHERE id = ?"),
-    )
+    let r: SubRow = sqlx::query_as(&c.sql(
+        "SELECT plan_id, plan_name, plan_price, plan_limits, plan_modules, modules, trial_until, period_start, period_end, plan_next FROM tenants WHERE id = ?",
+    ))
     .bind(&t.id)
     .fetch_optional(c.pool())
     .await?
     .ok_or(StoreError::NotFound)?;
-    let plan = r.0.map(|plan_id| Agreed {
+    let plan = r.plan_id.map(|plan_id| Agreed {
         plan_id,
-        name: r.1.unwrap_or_default(),
-        price: r.2.unwrap_or(0),
-        modules: t.modules.clone(),
-        limits: r.3.and_then(|l| serde_json::from_str(&l).ok()).unwrap_or_default(),
+        name: r.plan_name.unwrap_or_default(),
+        price: r.plan_price.unwrap_or(0),
+        modules: r.plan_modules.unwrap_or(r.modules),
+        limits: r.plan_limits.and_then(|l| serde_json::from_str(&l).ok()).unwrap_or_default(),
     });
-    Ok(Subscription { plan, trial_until: r.4, period_start: r.5, period_end: r.6, next: r.7.and_then(|n| serde_json::from_str(&n).ok()) })
+    let addons = addons::of(c, &t.id).await?;
+    Ok(Subscription {
+        limits: plan.as_ref().map(|p| addons::raised(&p.limits, &addons)).unwrap_or_default(),
+        monthly: plan.as_ref().map_or(0, |p| p.price) + addons::monthly(&addons),
+        plan,
+        trial_until: r.trial_until,
+        period_start: r.period_start,
+        period_end: r.period_end,
+        next: r.plan_next.and_then(|n| serde_json::from_str(&n).ok()),
+        addons,
+    })
 }
 
 /// The same day next month (days 29 to 31 start on the 28th, so months never drift).
@@ -251,13 +279,14 @@ pub fn over(u: &Usage, l: &Limits) -> Vec<String> {
 
 /// One more clinic, doctor, member of staff or screen: does the plan have room?
 pub async fn room(c: &Db, t: &Tenant, db: &Db, what: &str) -> Result<()> {
-    let Some(plan) = of(c, t).await?.plan else { return Ok(()) };
+    let s = of(c, t).await?;
+    let (Some(plan), limits) = (s.plan, s.limits) else { return Ok(()) };
     let u = usage(db).await?;
     let (used, max, words) = match what {
-        "clinics" => (u.clinics, plan.limits.clinics, "clinics"),
-        "doctors" => (u.doctors, plan.limits.doctors, "doctors"),
-        "staff" => (u.staff, plan.limits.staff, "staff with access"),
-        "screens" => (u.screens, plan.limits.screens, "TVs and kiosks"),
+        "clinics" => (u.clinics, limits.clinics, "clinics"),
+        "doctors" => (u.doctors, limits.doctors, "doctors"),
+        "staff" => (u.staff, limits.staff, "staff with access"),
+        "screens" => (u.screens, limits.screens, "TVs and kiosks"),
         _ => return Ok(()),
     };
     match max {
@@ -271,19 +300,15 @@ pub async fn room(c: &Db, t: &Tenant, db: &Db, what: &str) -> Result<()> {
 
 async fn apply(tenants: &Tenants, t: &Tenant, a: &Agreed) -> Result<()> {
     let c = tenants.control();
-    sqlx::query(&c.sql(
-        "UPDATE tenants SET plan_id = ?, plan_name = ?, plan_price = ?, plan_limits = ?, modules = ?, whatsapp_numbers_limit = ?, plan_next = NULL WHERE id = ?",
-    ))
-    .bind(&a.plan_id)
-    .bind(&a.name)
-    .bind(a.price)
-    .bind(serde_json::to_string(&a.limits).unwrap_or_default())
-    .bind(&a.modules)
-    .bind(a.limits.whatsapp.unwrap_or(50))
-    .bind(&t.id)
-    .execute(c.pool())
-    .await?;
-    Ok(())
+    sqlx::query(&c.sql("UPDATE tenants SET plan_id = ?, plan_name = ?, plan_price = ?, plan_limits = ?, plan_next = NULL WHERE id = ?"))
+        .bind(&a.plan_id)
+        .bind(&a.name)
+        .bind(a.price)
+        .bind(serde_json::to_string(&a.limits).unwrap_or_default())
+        .bind(&t.id)
+        .execute(c.pool())
+        .await?;
+    addons::settle(c, t, &a.modules, &a.limits).await
 }
 
 /// Super admin › Company › Plan. `later`: when the month ends. The first plan starts its free days and its first month.
@@ -307,7 +332,7 @@ pub async fn put_on(tenants: &Tenants, id: &str, a: &Agreed, later: bool, admin:
             .await?;
         return audit(c, Some(admin), "plan.next", Some(id), &detail).await;
     }
-    let above = over(&usage(&tenants.db(&t).await?).await?, &a.limits);
+    let above = over(&usage(&tenants.db(&t).await?).await?, &addons::raised(&a.limits, &now.addons));
     if !above.is_empty() {
         return Err(StoreError::Conflict(format!("The company uses more than this: {}. Raise the limit, or start it when the month ends.", above.join("; "))));
     }
@@ -348,8 +373,9 @@ pub async fn roll(tenants: &Tenants, today: &str) -> Result<usize> {
                 break;
             }
             let free = s.trial_until.as_deref().is_some_and(|u| end.as_str() <= u);
-            if plan.price > 0 && !free && t.status == "active" {
-                bill(c, &t, &plan, &from, &end).await?;
+            if s.monthly > 0 && !free && t.status == "active" {
+                let name = std::iter::once(plan.name.clone()).chain(s.addons.iter().map(addons::words)).collect::<Vec<_>>().join(" + ");
+                bill(c, &t, &name, s.monthly, &from, &end).await?;
             }
             let moved = sqlx::query(&c.sql("UPDATE tenants SET period_start = ?, period_end = ? WHERE id = ? AND period_end = ?"))
                 .bind(&end)
@@ -362,8 +388,10 @@ pub async fn roll(tenants: &Tenants, today: &str) -> Result<usize> {
                 break;
             }
             done += 1;
+            addons::end_month(c, &t, &plan, &end).await?;
             if let Some(next) = s.next {
-                let above = over(&usage(&tenants.db(&t).await?).await?, &next.limits);
+                let kept = addons::of(c, &id).await?;
+                let above = over(&usage(&tenants.db(&t).await?).await?, &addons::raised(&next.limits, &kept));
                 if above.is_empty() {
                     apply(tenants, &t, &next).await?;
                     audit(c, None, "plan.set", Some(&id), &next.name).await?;
@@ -377,7 +405,7 @@ pub async fn roll(tenants: &Tenants, today: &str) -> Result<usize> {
     Ok(done)
 }
 
-async fn bill(c: &Db, t: &Tenant, plan: &Agreed, from: &str, end: &str) -> Result<()> {
+async fn bill(c: &Db, t: &Tenant, name: &str, amount: i64, from: &str, end: &str) -> Result<()> {
     let n: i64 = sqlx::query_scalar(&c.sql("SELECT COUNT(*) FROM company_bills WHERE tenant_id = ?")).bind(&t.id).fetch_one(c.pool()).await?;
     let number = format!("CF-{}-{}{}-{:04}", t.slug.to_uppercase(), &from[..4], &from[5..7], n + 1);
     sqlx::query(&c.sql(
@@ -387,10 +415,10 @@ async fn bill(c: &Db, t: &Tenant, plan: &Agreed, from: &str, end: &str) -> Resul
     .bind(clinicflow_domain::new_id())
     .bind(&t.id)
     .bind(number)
-    .bind(&plan.name)
+    .bind(name)
     .bind(from)
     .bind(end)
-    .bind(plan.price)
+    .bind(amount)
     .bind(add_days(end, DUE_DAYS))
     .bind(now_ms())
     .execute(c.pool())

@@ -162,6 +162,10 @@ pub struct RxItem {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct RxCard {
     pub id: String,
+    pub pharmacy_order_id: String,
+    /// Medicines kept aside until then.
+    #[serde(default)]
+    pub held_until: Option<i64>,
     pub patient_id: String,
     pub patient_name: String,
     pub age: Option<i64>,

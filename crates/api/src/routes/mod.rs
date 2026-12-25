@@ -19,6 +19,7 @@ mod fhir_export;
 mod imports;
 pub(crate) mod lab;
 pub(crate) mod messages;
+mod operations;
 pub(crate) mod patients;
 mod pay_first;
 mod pay_online;
@@ -33,6 +34,7 @@ mod reports;
 mod setup;
 pub(crate) mod stock;
 mod sync;
+mod tasks;
 pub(crate) mod transfers;
 mod whatsapp;
 
@@ -100,6 +102,8 @@ pub(crate) fn api() -> Router<AppState> {
         .merge(doctor_tools::routes())
         .merge(booking_steps::routes())
         .merge(ai::routes())
+        .merge(tasks::routes())
+        .merge(operations::routes())
 }
 
 pub fn router(state: AppState) -> Router {
@@ -113,6 +117,7 @@ pub fn router(state: AppState) -> Router {
         // The web app (PWA); unknown paths get index.html so client-side routes work on reload.
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
     }
+    operations::started();
     // The desktop and mobile apps call the API from their own origin.
-    app.layer(CorsLayer::permissive()).with_state(state)
+    app.layer(axum::middleware::from_fn(crate::logs::number)).layer(CorsLayer::permissive()).with_state(state)
 }

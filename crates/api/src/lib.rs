@@ -4,6 +4,7 @@ mod assistant;
 mod auth;
 mod error;
 mod excel;
+pub mod logs;
 pub mod routes;
 pub mod storage;
 pub mod sync;

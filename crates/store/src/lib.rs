@@ -3,6 +3,7 @@
 //! Every write to a synced table goes through [`Tx`], which stamps version / HLC / device and appends to the
 //! change log in the same transaction (doc 03).
 
+pub mod addons;
 mod db;
 pub mod help;
 pub mod live;

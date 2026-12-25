@@ -56,6 +56,10 @@ Off until these are in the env file (then restart `clinicflow2`). The demo (`--d
   webhook address in Settings and to bring patients back to the portal after paying. The Razorpay keys are not here:
   each company enters its own in Settings › Online payment.
 
+## Logs
+The server writes a file for each day in `/var/www/clinicflow2/data/logs/` (14 days kept, not in the backups), shown in super
+admin › Logs; phones, emails, passwords and keys are blacked out. Every answer carries its request number in `x-request-no`.
+
 ## Download page
 `https://clinic-dev.quikpair.com/download` (no login) shows the newest Windows and Mac installers from the public
 releases repository, [thamjeedpbr/Clinic-Flow-Release](https://github.com/thamjeedpbr/Clinic-Flow-Release); set
@@ -68,10 +72,11 @@ A new release shows within five minutes, without a deploy.
 `clinicflow2-backup.timer` runs `backup.sh` every night at 02:30 India time: every Postgres database owned by
 `clinicflow2` (pg_dump) and the data folder (uploaded documents, sealing key), compressed and encrypted to
 `backup-public.pem`. The 14 newest are kept in `/var/backups/clinicflow2/<time>/`; `history.log` lists each run.
-Run one now: `systemctl start clinicflow2-backup`.
+Run one now: super admin › Backups, or `systemctl start clinicflow2-backup`. Super admin lists the runs from `shared/ops/`,
+and Overview warns when one failed or did not run.
 
 The server cannot read its own backups. The private key is on the owner's Mac at `~/.clinicflow/backup-private.pem`
 (not in git) — keep a copy in a password manager: without it the backups cannot be opened. To restore, copy a backup
-folder to that Mac and run `deploy/restore.sh <folder> <out>`; it prints the `pg_restore` steps.
+folder to that Mac and run `deploy/restore.sh <folder> <out>`; it prints the `pg_restore` command for each company.
 
 Backups stay on this server for now; copying them off it needs a storage bucket (Backblaze B2, S3, R2…).

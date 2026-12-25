@@ -478,7 +478,15 @@ impl Tenants {
         if clean.iter().any(|m| !m.chars().all(|c| c.is_ascii_lowercase() || c == '_')) {
             return Err(StoreError::Invalid("Module names are small letters".into()));
         }
-        sqlx::query(&self.control().sql("UPDATE tenants SET modules = ? WHERE id = ?")).bind(clean.join(",")).bind(id).execute(self.control().pool()).await?;
+        // Those an add-on gives are not the plan's own: they go when the add-on goes.
+        let extra = crate::addons::of(self.control(), id).await?;
+        let own: Vec<&str> = clean.iter().copied().filter(|m| !extra.iter().any(|a| a.gives.strip_prefix("module:") == Some(*m))).collect();
+        sqlx::query(&self.control().sql("UPDATE tenants SET modules = ?, plan_modules = ? WHERE id = ?"))
+            .bind(clean.join(","))
+            .bind(own.join(","))
+            .bind(id)
+            .execute(self.control().pool())
+            .await?;
         audit(self.control(), admin_id, "company.modules", Some(id), &clean.join(",")).await?;
         self.tenant_by_id(id).await
     }
@@ -618,6 +626,46 @@ pub struct Overview {
     pub common_database: Option<String>,
     pub our_server: Option<String>,
     pub control_database: String,
+}
+
+/// The database server, for super admin › Server. Sizes are only known on PostgreSQL.
+#[derive(Debug, Clone, Serialize)]
+pub struct DatabaseFacts {
+    pub version: String,
+    pub databases: i64,
+    pub size: Option<i64>,
+    pub connections: Option<i64>,
+    pub most_connections: Option<i64>,
+}
+
+impl Tenants {
+    pub async fn database_facts(&self) -> Result<DatabaseFacts> {
+        let c = self.control();
+        if c.backend() != crate::Backend::Postgres {
+            let v: String = sqlx::query_scalar("SELECT sqlite_version()").fetch_one(c.pool()).await?;
+            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenants").fetch_one(c.pool()).await?;
+            return Ok(DatabaseFacts { version: format!("SQLite {v}"), databases: n + 1, size: None, connections: None, most_connections: None });
+        }
+        let v: String = sqlx::query_scalar("SELECT current_setting('server_version')").fetch_one(c.pool()).await?;
+        // Ours only: the server may hold other apps' databases.
+        let (databases, size): (i64, i64) = sqlx::query_as(
+            "SELECT CAST(COUNT(*) AS BIGINT), CAST(COALESCE(SUM(pg_database_size(oid)), 0) AS BIGINT) FROM pg_database WHERE pg_get_userbyid(datdba) = current_user",
+        )
+        .fetch_one(c.pool())
+        .await?;
+        let (now, most): (i64, i64) = sqlx::query_as(
+            "SELECT CAST((SELECT COUNT(*) FROM pg_stat_activity WHERE datname IS NOT NULL) AS BIGINT), CAST(current_setting('max_connections') AS BIGINT)",
+        )
+        .fetch_one(c.pool())
+        .await?;
+        Ok(DatabaseFacts {
+            version: format!("PostgreSQL {}", v.split_whitespace().next().unwrap_or_default()),
+            databases,
+            size: Some(size),
+            connections: Some(now),
+            most_connections: Some(most),
+        })
+    }
 }
 
 async fn check_version(url: &str) -> Result<String> {

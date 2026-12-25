@@ -4,8 +4,10 @@
 //! Complete = final note + encounters::finish (charges to billing, medicines to the pharmacy) + follow-up, in one Tx.
 
 use super::encounters::{self, ChargeIn, EncounterRow, Finish, MedicineIn};
+use super::lab::{V, insert};
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::booking::add_days;
+use clinicflow_domain::dose::{self, Taken};
 use clinicflow_domain::encounter::EncounterStatus;
 use clinicflow_domain::vitals::{self, Vital};
 use serde::{Deserialize, Serialize};
@@ -519,6 +521,72 @@ pub async fn problems_of(db: &Db, patient_id: &str) -> Result<Vec<Condition>> {
     .await?)
 }
 
+// ---------------------------------------------------------------- procedures
+
+/// Something done to the patient: a dressing, a suture, an injection into a joint.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Procedure {
+    pub id: String,
+    pub patient_id: String,
+    pub encounter_id: Option<String>,
+    pub code: Option<String>,
+    pub text: String,
+    pub note: Option<String>,
+    pub performed_at: i64,
+    pub performer: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProcedureIn {
+    pub text: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+pub async fn procedures_of(db: &Db, patient_id: &str) -> Result<Vec<Procedure>> {
+    Ok(sqlx::query_as(&db.sql(
+        "SELECT p.id, p.patient_id, p.encounter_id, p.code, p.text, p.note, p.performed_at, u.name AS performer FROM procedures p \
+         LEFT JOIN users u ON u.id = p.performer_user_id WHERE p.patient_id = ? AND p.deleted_at IS NULL ORDER BY p.performed_at DESC, p.id DESC LIMIT 50",
+    ))
+    .bind(patient_id)
+    .fetch_all(db.pool())
+    .await?)
+}
+
+/// A procedure done in this visit, by the person signed in.
+pub async fn add_procedure(db: &Db, encounter_id: &str, p: &ProcedureIn, user: Option<&str>) -> Result<String> {
+    let text = p.text.trim();
+    if text.is_empty() {
+        return Err(StoreError::Invalid("Type what was done".into()));
+    }
+    let mut tx = db.begin().await?;
+    let e = encounters::row(&mut tx, encounter_id).await?;
+    let (id, now, code, note) = (clinicflow_domain::new_id(), now_ms(), clean(&p.code), clean(&p.note));
+    let cols = [
+        ("patient_id", V::T(Some(&e.patient_id))),
+        ("encounter_id", V::T(Some(encounter_id))),
+        ("code", V::T(code.as_deref())),
+        ("text", V::T(Some(text))),
+        ("status", V::T(Some("completed"))),
+        ("note", V::T(note.as_deref())),
+        ("performed_at", V::N(Some(now))),
+        ("performer_user_id", V::T(user)),
+        ("created_at", V::N(Some(now))),
+    ];
+    insert(&mut tx, "procedures", &id, &cols).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Taken off when written by mistake (kept in history as deleted).
+pub async fn remove_procedure(db: &Db, id: &str) -> Result<()> {
+    let mut tx = db.begin().await?;
+    soft_delete(&mut tx, "procedures", id).await?;
+    tx.commit().await
+}
+
 // ---------------------------------------------------------------- allergies
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -645,13 +713,18 @@ pub fn allergy_warnings(allergies: &[Allergy], medicines: &[MedicineIn], generic
     out
 }
 
-/// What each medicine contains, from the clinic's list: by the one picked, else by the same name.
-async fn generics(db: &Db, medicines: &[MedicineIn]) -> Result<Vec<Option<String>>> {
-    let q = db.sql("SELECT generic_name FROM medicines WHERE (id = ? OR LOWER(name) = ?) AND generic_name IS NOT NULL AND deleted_at IS NULL LIMIT 1");
+/// What the clinic's list knows of each medicine: by the one picked, else by the same name.
+async fn known(db: &Db, medicines: &[MedicineIn]) -> Result<Vec<Taken>> {
+    let q = db.sql(
+        "SELECT generic_name, strength, form FROM medicines WHERE (id = ? OR LOWER(name) = ?) AND deleted_at IS NULL \
+         ORDER BY CASE WHEN id = ? THEN 0 WHEN generic_name IS NOT NULL THEN 1 ELSE 2 END LIMIT 1",
+    );
     let mut out = Vec::new();
     for m in medicines {
         let (id, name) = (m.medicine_id.as_deref().unwrap_or_default(), m.medicine_name.trim().to_lowercase());
-        out.push(sqlx::query_scalar(&q).bind(id).bind(name).fetch_optional(db.pool()).await?);
+        let row: Option<(Option<String>, Option<String>, String)> = sqlx::query_as(&q).bind(id).bind(name).bind(id).fetch_optional(db.pool()).await?;
+        let (generic, strength, form) = row.map(|(g, s, f)| (g, s, Some(f))).unwrap_or_default();
+        out.push(Taken { name: m.medicine_name.trim().to_owned(), generic, strength, form, per_day: m.morning + m.noon + m.night });
     }
     Ok(out)
 }
@@ -767,6 +840,8 @@ pub struct Consultation {
     pub vitals: Vec<Obs>,
     pub diagnoses: Vec<Condition>,
     pub problems: Vec<Condition>,
+    /// Done for this patient in any visit, newest first.
+    pub procedures: Vec<Procedure>,
     pub allergies: Vec<Allergy>,
     pub no_known_allergies: bool,
     /// This visit's prescription (once completed).
@@ -835,6 +910,7 @@ pub async fn consultation(db: &Db, encounter_id: &str) -> Result<Consultation> {
         vitals: vitals_of(db, encounter_id).await?,
         diagnoses: diagnoses_of(db, encounter_id).await?,
         problems: problems_of(db, &pid).await?,
+        procedures: procedures_of(db, &pid).await?,
         allergies: allergies_of(db, &pid).await?,
         no_known_allergies: nka == 1,
         medicines: rx_lines(db, encounter_id).await?,
@@ -859,7 +935,7 @@ pub struct Complete {
     /// Come back after this many days (None: no follow-up).
     #[serde(default)]
     pub follow_up_days: Option<i64>,
-    /// The doctor saw the allergy warnings and goes ahead.
+    /// The doctor saw the allergy and dose warnings and goes ahead.
     #[serde(default)]
     pub allergy_ok: bool,
     /// Lab tests (catalog ids) for this visit: one lab order, charged with the visit.
@@ -875,12 +951,20 @@ pub struct Complete {
 }
 
 /// Complete the visit: the note becomes final, medicines go to the pharmacy and charges to billing (as Finish),
-/// the follow-up is noted. Refused with the warnings when a medicine matches an allergy and `allergy_ok` is not set.
+/// the follow-up is noted. Refused with the warnings when a medicine matches an allergy or goes over the most for
+/// a day, and `allergy_ok` is not set.
 pub async fn complete(db: &Db, encounter_id: &str, c: &Complete, user: Option<&str>) -> Result<Consultation> {
     let e = encounters::get(db, encounter_id).await?;
-    let warnings = allergy_warnings(&allergies_of(db, &e.patient_id).await?, &c.medicines, &generics(db, &c.medicines).await?);
+    let known = known(db, &c.medicines).await?;
+    let generics: Vec<Option<String>> = known.iter().map(|k| k.generic.clone()).collect();
+    let warnings: Vec<String> =
+        [("Allergy warning", allergy_warnings(&allergies_of(db, &e.patient_id).await?, &c.medicines, &generics)), ("Dose warning", dose::over(&known, e.age))]
+            .into_iter()
+            .filter(|w| !w.1.is_empty())
+            .map(|(what, list)| format!("{what}: {}", list.join("; ")))
+            .collect();
     if !warnings.is_empty() && !c.allergy_ok {
-        return Err(StoreError::Conflict(format!("Allergy warning: {}", warnings.join("; "))));
+        return Err(StoreError::Conflict(warnings.join(". ")));
     }
     let due = match c.follow_up_days {
         Some(d) if !(1..=365).contains(&d) => return Err(StoreError::Invalid("Follow-up: 1 day to 1 year".into())),

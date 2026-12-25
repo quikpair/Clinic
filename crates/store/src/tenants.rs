@@ -109,7 +109,12 @@ impl Tenants {
     pub async fn add_module(&self, t: &Tenant, module: &str) -> Result<Tenant> {
         if !t.has_module(module) {
             let c = self.control();
-            sqlx::query(&c.sql("UPDATE tenants SET modules = ? WHERE id = ?")).bind(format!("{},{module}", t.modules)).bind(&t.id).execute(c.pool()).await?;
+            sqlx::query(&c.sql("UPDATE tenants SET modules = ?, plan_modules = plan_modules || ? WHERE id = ?"))
+                .bind(format!("{},{module}", t.modules))
+                .bind(format!(",{module}"))
+                .bind(&t.id)
+                .execute(c.pool())
+                .await?;
             self.forget(&t.id).await;
         }
         self.by_id(&t.id).await

@@ -4,7 +4,7 @@
 use crate::api::{self, Data, q};
 use crate::app::Ctx;
 use crate::model::{InvoiceOut, Medicine, RxCard};
-use crate::util::ago;
+use crate::util::{ago, clock};
 use clinicflow_domain::Paise;
 use clinicflow_domain::billing::{Line, totals};
 use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, Stepper, parse_rupees, rs};
@@ -32,7 +32,15 @@ pub fn Pharmacy() -> impl IntoView {
     let load = move || {
         spawn_local(async move {
             match api::get::<Data<Vec<RxCard>>>("/pharmacy/prescriptions").await {
-                Ok(r) => rx.set(r.data),
+                Ok(r) => {
+                    // The open prescription shows what changed (kept aside, put back).
+                    if let Some(Some(old)) = open.get_untracked()
+                        && let Some(new) = r.data.iter().find(|c| c.id == old.id).filter(|c| **c != old)
+                    {
+                        open.set(Some(Some(new.clone())));
+                    }
+                    rx.set(r.data);
+                }
                 Err(e) => {
                     ctx.check(&e);
                     error.set(Some(e));
@@ -72,7 +80,10 @@ pub fn Pharmacy() -> impl IntoView {
                                     <div class="grow">
                                         <div class="spread"><strong class="clip">{c.patient_name.clone()}</strong><span class="sub">{ago(c.created_at)}</span></div>
                                         <div class="sub clip">{format!("{}, {} medicines", c.practitioner_name.clone().unwrap_or_default(), c.items.len())}</div>
-                                        {(missing > 0).then(|| view! { <div class="tags"><Badge tone="warn">{format!("{missing} typed by doctor")}</Badge></div> })}
+                                        {(missing > 0 || c.held_until.is_some()).then(|| view! { <div class="tags">
+                                            {(missing > 0).then(|| view! { <Badge tone="warn">{format!("{missing} typed by doctor")}</Badge> })}
+                                            {c.held_until.map(|t| view! { <Badge tone="ok">{format!("Kept aside till {}", clock(t))}</Badge> })}
+                                        </div> })}
                                     </div>
                                 </button>
                             }
@@ -96,7 +107,7 @@ pub fn Pharmacy() -> impl IntoView {
                             <button class="btn primary" on:click=move |_| { done.set(None); open.set(None); load(); }>"Next patient"</button>
                         </div>
                     }.into_any(),
-                    (None, Some(card)) => view! { <Sale card=card on_sold=move |b| done.set(Some(b)) on_back=move || open.set(None)/> }.into_any(),
+                    (None, Some(card)) => view! { <Sale card=card on_sold=move |b| done.set(Some(b)) on_back=move || open.set(None) reload=Callback::new(move |()| load())/> }.into_any(),
                     (None, None) => view! { <Empty title="Pick a prescription" hint="Or start a walk-in sale."/> }.into_any(),
                 }}
             </section>
@@ -106,7 +117,12 @@ pub fn Pharmacy() -> impl IntoView {
 }
 
 #[component]
-fn Sale(card: Option<RxCard>, on_sold: impl Fn(InvoiceOut) + Clone + Send + Sync + 'static, on_back: impl Fn() + Send + Sync + 'static) -> impl IntoView {
+fn Sale(
+    card: Option<RxCard>,
+    on_sold: impl Fn(InvoiceOut) + Clone + Send + Sync + 'static,
+    on_back: impl Fn() + Send + Sync + 'static,
+    reload: Callback<()>,
+) -> impl IntoView {
     let lines = RwSignal::new(
         card.as_ref()
             .map(|c| {
@@ -174,6 +190,52 @@ fn Sale(card: Option<RxCard>, on_sold: impl Fn(InvoiceOut) + Clone + Send + Sync
         search.set(String::new());
     };
 
+    // A scanner types the barcode and presses Enter: the one medicine it names goes on the bill.
+    let scan = move || {
+        let s = search.get_untracked();
+        if s.trim().len() < 2 {
+            return;
+        }
+        spawn_local(async move {
+            match api::get::<Data<Vec<Medicine>>>(&format!("/pharmacy/medicines?q={}", q(s.trim()))).await {
+                Ok(r) if search.get_untracked() == s => match &r.data[..] {
+                    [one] => {
+                        let line = lines.with_untracked(|ls| ls.iter().position(|l| l.medicine.as_ref().is_some_and(|m| m.id == one.id)));
+                        match line.filter(|_| filling.get_untracked().is_none()) {
+                            Some(i) => {
+                                lines.update(|ls| ls[i].qty += 1);
+                                search.set(String::new());
+                            }
+                            None => pick(one.clone()),
+                        }
+                        error.set(None);
+                    }
+                    [] => error.set(Some(format!("No medicine for {}", s.trim()))),
+                    _ => {}
+                },
+                Ok(_) => {}
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+
+    let held = card.as_ref().and_then(|c| c.held_until);
+    let order = StoredValue::new(card.as_ref().map(|c| c.pharmacy_order_id.clone()));
+    let keepable = card.as_ref().is_some_and(|c| c.items.iter().any(|i| i.medicine.as_ref().is_some_and(|m| m.in_stock > 0)));
+    let keep = move |on: bool| {
+        let Some(id) = order.get_value().filter(|_| !busy.get_untracked()) else { return };
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            let r = api::post::<serde_json::Value>(&format!("/pharmacy/orders/{id}/{}", if on { "keep" } else { "put-back" }), json!({})).await;
+            busy.set(false);
+            match r {
+                Ok(_) => reload.run(()),
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+
     let rx_id = card.as_ref().map(|c| c.id.clone());
     let patient_id = card.as_ref().map(|c| c.patient_id.clone());
     let sell = move |_| {
@@ -220,7 +282,13 @@ fn Sale(card: Option<RxCard>, on_sold: impl Fn(InvoiceOut) + Clone + Send + Sync
                         <h2>{title}</h2>
                         <span class="muted">{sub}</span>
                     </div>
+                    {match held {
+                        Some(_) => Some(view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| keep(false)>"Put back"</button> }.into_any()),
+                        None if keepable => Some(view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| keep(true)>"Keep aside"</button> }.into_any()),
+                        None => None,
+                    }}
                 </div>
+                {held.map(|t| view! { <p class="note ok">{format!("Kept aside till {}. After that the medicines go back on the shelf by themselves.", clock(t))}</p> })}
                 <div class="panel">
                     <table class="lines rx">
                         <thead><tr><th>"Medicine"</th><th>"Qty"</th><th class="amt">"Amount"</th><th class="c-x"></th></tr></thead>
@@ -259,7 +327,8 @@ fn Sale(card: Option<RxCard>, on_sold: impl Fn(InvoiceOut) + Clone + Send + Sync
                     <div class="section">
                         <div class="field">
                             <label for="msearch">{move || if filling.get().is_some() { "Pick the medicine for the typed line" } else { "Add medicine" }}</label>
-                            <input id="msearch" class="input" autocomplete="off" placeholder="Name or generic" prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))/>
+                            <input id="msearch" class="input" autocomplete="off" placeholder="Name, generic, or scan the barcode" prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
+                                on:keydown=move |ev| if ev.key() == "Enter" { ev.prevent_default(); scan(); }/>
                         </div>
                         <div class="results list">
                             {move || found.get().into_iter().map(|m| {

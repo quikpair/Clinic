@@ -103,7 +103,7 @@ pub fn ReportsPage() -> impl IntoView {
             kinds.extend(list.iter().map(|(k, l)| ((*k).to_string(), (*l).to_string())));
         }
     };
-    add(full, &[("summary", "Summary"), ("days", "By day"), ("doctors", "Doctors")]);
+    add(full, &[("summary", "Summary"), ("days", "By day"), ("doctors", "Doctors"), ("flow", "Patient flow")]);
     add(full && billing, &[("services", "Services"), ("gst", "GST"), ("discounts", "Discounts")]);
     add(
         pharmacy,

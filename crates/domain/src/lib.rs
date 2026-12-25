@@ -8,6 +8,7 @@ pub mod billing;
 pub mod booking;
 pub mod booking_steps;
 pub mod diagnosis;
+pub mod dose;
 pub mod encounter;
 pub mod fhir;
 pub mod hlc;

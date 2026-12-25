@@ -86,7 +86,13 @@ async fn lists_come_in() {
     let (code, mrp, rx): (String, i64, i64) =
         sqlx::query_as("SELECT code, default_mrp, requires_prescription FROM medicines WHERE name = 'Dolo 650'").fetch_one(w.db.pool()).await.unwrap();
     assert_eq!((code.as_str(), mrp, rx), ("DOLO650", 206, 0));
-    assert_eq!(numbers(&w.go("medicines", "Item Name,Pack,Reorder\nDOLO 650,15,100", true).await.unwrap()), (0, 1, 0), "matched by name");
+    assert_eq!(numbers(&w.go("medicines", "Item Name,Pack,Reorder,Barcode\nDOLO 650,15,100,8901111", true).await.unwrap()), (0, 1, 0), "matched by name");
+    assert_eq!(
+        numbers(&w.go("medicines", "Item Name,Pack,EAN\nDolo 650,15,8902222\nAmoxicillin 500,10,8901111", true).await.unwrap()),
+        (0, 1, 1),
+        "one barcode, one medicine"
+    );
+    assert_eq!(w.count("medicine_barcodes").await, 2, "a file adds barcodes, it takes none off");
     let next: i32 = today()[..4].parse::<i32>().unwrap() + 2;
     let shelf = format!(
         "Item,Batch,Exp,Qty,MRP,PTR\nDolo650,dl1,05/{next},300,30.90,22.10\nDolo 650,DL2,01/2020,10,30.90,\nCrocin,C1,05/{next},10,20,\nAMOX,A1,05/{next},50,85,90"

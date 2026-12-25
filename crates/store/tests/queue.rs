@@ -5,7 +5,7 @@ use clinicflow_store::Db;
 use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput};
 use clinicflow_store::repo::encounters::{self, CheckIn, Finish};
 use clinicflow_store::repo::patients::{self, NewPatient};
-use clinicflow_store::repo::queue::{self as q, DoctorStatus, NewDevice};
+use clinicflow_store::repo::queue::{self as q, DoctorStatus, KioskRules, NewDevice, WalkIn};
 use clinicflow_store::repo::{admin, setup};
 
 async fn company() -> (Db, String, String, std::path::PathBuf) {
@@ -148,5 +148,48 @@ async fn queue_calls_and_devices() {
     assert!(q::devices(&db, None).await.unwrap().is_empty());
     assert!(q::add_device(&db, &NewDevice { clinic_id: main.clone(), kind: "phone".into(), name: "x".into(), doctors: vec![] }, "1", None).await.is_err());
 
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn walk_ins_at_the_kiosk() {
+    let (db, owner, main, dir) = company().await;
+    let all = admin::scope(&db, &owner).await.unwrap();
+    let doctor = async |name: &str| {
+        let d = doctors::save_doctor(&db, &all, None, &DoctorInput { title: Some("Dr.".into()), name: name.into(), ..Default::default() }).await.unwrap();
+        doctors::save_clinic_fee(&db, &all, &d.id, &ClinicFee { clinic_id: main.clone(), consultation_fee: Some(30_000), ..Default::default() }).await.unwrap();
+        d.id
+    };
+    let (anu, ravi) = (doctor("Anu Mathew").await, doctor("Ravi").await);
+    let (k, code) =
+        q::add_device(&db, &NewDevice { clinic_id: main.clone(), kind: "kiosk".into(), name: "Door".into(), doctors: vec![] }, "123456", None).await.unwrap();
+    q::pair(&db, &code, "s").await.unwrap();
+    let phone = "+919895044444";
+    let known = arrive(&db, "Fathima Beevi", &anu, &main).await;
+    let me = WalkIn { practitioner_id: anu.clone(), patient_id: Some(known.patient_id.clone()), ..Default::default() };
+    let new = WalkIn { practitioner_id: anu.clone(), name: "Yusuf Ali".into(), age: Some(8), gender: Some("male".into()), ..Default::default() };
+
+    // Off until Settings turns it on.
+    let k = q::device(&db, &k.id).await.unwrap();
+    assert!(!k.rules().walk_ins && k.rules().slips);
+    assert!(q::walk_in(&db, &k, phone, &me).await.is_err());
+    let rules = KioskRules { walk_ins: true, register: false, slips: true, doctors: vec![anu.clone()] };
+    let k = q::set_kiosk_rules(&db, &k.id, &rules).await.unwrap();
+    let choices = q::kiosk_doctors(&db, &k).await.unwrap();
+    assert_eq!(choices.iter().map(|d| (d.id.as_str(), d.fee, d.waiting)).collect::<Vec<_>>(), [(anu.as_str(), Some(30_000), 1)]);
+
+    // Pressing again gives the visit they have, not a second token.
+    assert_eq!(q::walk_in(&db, &k, phone, &me).await.unwrap().id, known.id);
+    assert!(q::walk_in(&db, &k, phone, &WalkIn { practitioner_id: ravi.clone(), ..me.clone() }).await.is_err(), "not a doctor of this kiosk");
+    assert!(q::walk_in(&db, &k, "+919800000000", &me).await.is_err(), "not on this number");
+    assert!(q::walk_in(&db, &k, phone, &new).await.is_err(), "registering is off");
+
+    let k = q::set_kiosk_rules(&db, &k.id, &KioskRules { register: true, ..rules }).await.unwrap();
+    assert!(q::walk_in(&db, &k, phone, &WalkIn { gender: None, ..new.clone() }).await.is_err());
+    let e = q::walk_in(&db, &k, phone, &new).await.unwrap();
+    assert_eq!(q::place_of(&db, &e.id).await.unwrap().ahead, 1);
+    assert_eq!(q::walk_in(&db, &k, phone, &WalkIn { name: "yusuf ali".into(), ..new }).await.unwrap().id, e.id, "the same person again");
+    assert_eq!(patients::by_phone(&db, phone).await.unwrap().len(), 2);
+    assert_eq!(q::private_name("Fathima Beevi"), "Fathima B.");
     let _ = std::fs::remove_dir_all(dir);
 }

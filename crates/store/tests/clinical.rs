@@ -3,7 +3,7 @@
 //! follow-up) and Amend keeping the old version. SQLite, or Postgres with CF_TEST_POSTGRES.
 
 use clinicflow_store::Db;
-use clinicflow_store::repo::clinical::{self as cl, AllergyIn, Complete, ConditionIn, NoteIn, VitalsIn};
+use clinicflow_store::repo::clinical::{self as cl, AllergyIn, Complete, ConditionIn, NoteIn, ProcedureIn, VitalsIn};
 use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput};
 use clinicflow_store::repo::encounters::{self, CheckIn, MedicineIn};
 use clinicflow_store::repo::patients::{self, NewPatient};
@@ -138,12 +138,29 @@ async fn vitals_consultation_complete_and_amend() {
         let err = cl::complete(&db, &e.id, &one, None).await.unwrap_err().to_string();
         assert!(err.contains("allergy: Penicillin"), "{}: {err}", m.medicine_name);
     }
+    // Too much of one medicine for an adult, counted over the lines; with an allergy both are told at once.
+    let much = |name: &str| MedicineIn { morning: 2, noon: 2, night: 2, ..med(name) };
+    let dose = Complete { medicines: vec![much("Paracetamol 650 mg"), med("Dolo Paracetamol 500")], ..Default::default() };
+    let err = cl::complete(&db, &e.id, &dose, None).await.unwrap_err().to_string();
+    assert!(err.starts_with("Dose warning") && err.contains("4900 mg of paracetamol a day"), "{err}");
+    let both = Complete { medicines: vec![much("Paracetamol 1000"), med("Amoxicillin 500")], ..Default::default() };
+    let err = cl::complete(&db, &e.id, &both, None).await.unwrap_err().to_string();
+    assert!(err.contains("Allergy warning") && err.contains("Dose warning"), "{err}");
+
+    // Procedures: written in the visit, one taken off again.
+    assert!(cl::add_procedure(&db, &e.id, &ProcedureIn { text: " ".into(), code: None, note: None }, None).await.is_err());
+    let wrong = cl::add_procedure(&db, &e.id, &ProcedureIn { text: "Suture".into(), code: None, note: None }, None).await.unwrap();
+    cl::add_procedure(&db, &e.id, &ProcedureIn { text: "Wound dressing".into(), code: None, note: Some("Left foot".into()) }, Some(&owner)).await.unwrap();
+    cl::remove_procedure(&db, &wrong).await.unwrap();
+    assert!(cl::remove_procedure(&db, &wrong).await.is_err());
     done.allergy_ok = true;
     let c = cl::complete(&db, &e.id, &done, None).await.unwrap();
     assert_eq!(c.encounter.status, "finished");
     let note = c.note.clone().unwrap();
     assert_eq!((note.status.as_str(), note.advice.as_deref()), ("final", Some("Fluids, rest")));
     assert_eq!(c.medicines.len(), 2);
+    assert_eq!(c.procedures.len(), 1);
+    assert_eq!((c.procedures[0].text.as_str(), c.procedures[0].performer.as_deref()), ("Wound dressing", Some("Owner")));
     assert!(!c.letterhead.clinic.is_empty() && !c.letterhead.address.contains('{') && c.letterhead.doctor.is_some());
     assert_eq!(c.follow_up.as_ref().unwrap().status, "pending");
     assert!(cl::save_draft(&db, &e.id, &NoteIn::default(), None).await.is_err(), "final notes are amended, not edited");
@@ -187,6 +204,7 @@ async fn vitals_consultation_complete_and_amend() {
     tx.commit().await.unwrap();
     let c2 = cl::consultation(&db, &e2.id).await.unwrap();
     assert_eq!(c2.past.len(), 1);
+    assert_eq!(c2.procedures[0].encounter_id.as_deref(), Some(e.id.as_str()), "seen at the next visit");
     assert_eq!(c2.past[0].diagnoses, vec!["Viral fever".to_string(), "Hypertension".to_string()]);
     assert_eq!(c2.current_medicines.len(), 2);
     assert!(c2.note.is_none() && c2.vitals.is_empty());

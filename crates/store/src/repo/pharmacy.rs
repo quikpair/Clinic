@@ -3,6 +3,7 @@
 //! (first expiry first out, from the clinic's sellable location).
 
 use super::billing::{self, Header, InvoiceOut, LineIn, PaymentIn};
+use super::reservations;
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::billing::{Line, check_discount};
 use clinicflow_domain::pharmacy::{Batch, fefo};
@@ -35,6 +36,9 @@ const SELLABLE: &str = "FROM stock s JOIN stock_batches b ON b.id = s.batch_id J
     WHERE s.medicine_id = m.id AND s.qty_available > 0 AND l.is_sellable = 1 AND b.status = 'active' AND b.expiry_date > ? AND s.deleted_at IS NULL \
     AND l.warehouse_id IN (SELECT w.id FROM warehouses w WHERE w.clinic_id = ?)";
 
+/// The whole barcode, as a scanner types it.
+pub(crate) const BARCODE: &str = "EXISTS (SELECT 1 FROM medicine_barcodes bc WHERE bc.medicine_id = m.id AND bc.barcode = ? AND bc.deleted_at IS NULL)";
+
 fn med_sql() -> String {
     format!(
         "SELECT m.id, m.code, m.name, m.generic_name, m.form, m.pack_size, m.unit, \
@@ -50,14 +54,14 @@ pub async fn search(db: &Db, clinic_id: &str, q: &str, limit: i64) -> Result<Vec
     let d = today();
     let like = format!("%{}%", q.trim().to_lowercase());
     let sql = db.sql(&format!(
-        "{} AND (LOWER(m.name) LIKE ? OR LOWER(COALESCE(m.generic_name, '')) LIKE ? OR LOWER(m.code) LIKE ?) ORDER BY m.name LIMIT ?",
+        "{} AND (LOWER(m.name) LIKE ? OR LOWER(COALESCE(m.generic_name, '')) LIKE ? OR LOWER(m.code) LIKE ? OR {BARCODE}) ORDER BY m.name LIMIT ?",
         med_sql()
     ));
     let mut query = sqlx::query_as(&sql);
     for _ in 0..4 {
         query = query.bind(&d).bind(clinic_id);
     }
-    Ok(query.bind(&like).bind(&like).bind(&like).bind(limit).fetch_all(db.pool()).await?)
+    Ok(query.bind(&like).bind(&like).bind(&like).bind(q.trim()).bind(limit).fetch_all(db.pool()).await?)
 }
 
 async fn medicine(db: &Db, clinic_id: &str, id: &str) -> Result<Option<Medicine>> {
@@ -99,6 +103,8 @@ pub struct RxCard {
     pub flags: String,
     pub practitioner_name: Option<String>,
     pub created_at: i64,
+    /// Kept aside until then; `None` when nothing is.
+    pub held_until: Option<i64>,
     pub items: Vec<RxItem>,
 }
 
@@ -149,12 +155,21 @@ pub async fn waiting(db: &Db, clinic_id: &str) -> Result<Vec<RxCard>> {
         .bind(&r.id)
         .fetch_all(db.pool())
         .await?;
+        let held = reservations::held(db, &r.order_id).await?;
         let mut list = Vec::new();
         for i in items {
-            let medicine = match &i.medicine_id {
+            let mut medicine = match &i.medicine_id {
                 Some(m) => medicine(db, clinic_id, m).await?,
                 None => None,
             };
+            // What is kept for this patient is theirs to have, on top of the shelf.
+            if let Some(m) = &mut medicine {
+                let mine: Vec<_> = held.iter().filter(|h| h.medicine_id == m.id).collect();
+                m.in_stock += mine.iter().map(|h| h.quantity).sum::<i64>();
+                if let Some(h) = mine.first().filter(|h| m.next_expiry.as_ref().is_none_or(|e| h.expiry_date <= *e)) {
+                    (m.mrp, m.next_batch, m.next_expiry) = (h.mrp, Some(h.batch_no.clone()), Some(h.expiry_date.clone()));
+                }
+            }
             list.push(RxItem {
                 id: i.id,
                 medicine_name: i.medicine_name,
@@ -178,6 +193,7 @@ pub async fn waiting(db: &Db, clinic_id: &str) -> Result<Vec<RxCard>> {
             flags: r.flags,
             practitioner_name: r.practitioner_name,
             created_at: r.created_at,
+            held_until: held.iter().map(|h| h.expires_at).min(),
             items: list,
         });
     }
@@ -234,6 +250,16 @@ pub async fn sell(tx: &mut Tx, s: &Sale, user_id: &str, clinic_id: &str, is_admi
     check_discount(s.discount_pct, max_discount_pct, is_admin).map_err(|e| StoreError::Invalid(e.to_string()))?;
     let day = today();
     let location = counter_location(tx, clinic_id).await?;
+    if let Some(rx) = &s.prescription_id {
+        let order: Option<String> =
+            sqlx::query_scalar(&tx.sql("SELECT id FROM pharmacy_orders WHERE prescription_id = ? AND status = 'reserved' AND deleted_at IS NULL"))
+                .bind(rx)
+                .fetch_optional(&mut *tx.tx)
+                .await?;
+        if let Some(o) = order {
+            reservations::put_back(tx, &o, "consumed", user_id).await?;
+        }
+    }
     let mut lines = Vec::new();
     let mut picks = Vec::new();
     for l in &s.lines {

@@ -65,6 +65,24 @@ struct Cond {
     code: Option<String>,
 }
 
+/// A procedure done for the patient, in this visit or an earlier one.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Done {
+    id: String,
+    #[serde(default)]
+    encounter_id: Option<String>,
+    text: String,
+    #[serde(default)]
+    note: Option<String>,
+    performed_at: i64,
+}
+
+impl Done {
+    fn line(&self) -> String {
+        [Some(self.text.clone()), self.note.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Allergy {
     id: String,
@@ -134,6 +152,8 @@ struct Consultation {
     vitals: Vec<Obs>,
     diagnoses: Vec<Cond>,
     problems: Vec<Cond>,
+    #[serde(default)]
+    procedures: Vec<Done>,
     allergies: Vec<Allergy>,
     no_known_allergies: bool,
     medicines: Vec<Rx>,
@@ -340,6 +360,7 @@ fn Visit(id: String) -> impl IntoView {
         writing.set(None);
         load();
     });
+    let tasking = RwSignal::new(false);
     // The form is built once per visit (typing is kept when the side panel reloads); a finished or amended note rebuilds it.
     let shape = Memo::new(move |_| {
         data.with(|d| d.as_ref().map(|c| (c.encounter.id.clone(), c.encounter.status == "finished", c.note.as_ref().map(|n| n.note_version).unwrap_or(0))))
@@ -348,6 +369,7 @@ fn Visit(id: String) -> impl IntoView {
         <div class="page">
             <div class="toolbar">
                 <button class="btn ghost" on:click=move |_| nav.consult.set(None)><Icon name="back"/>"My patients"</button>
+                <button class="btn" on:click=move |_| tasking.set(true)><Icon name="plus"/>"Add a task"</button>
             </div>
             <ErrorNote error=error/>
             {move || shape.get().map(|(_, finished, _)| {
@@ -387,6 +409,11 @@ fn Visit(id: String) -> impl IntoView {
                 Writing::Referral => view! { <WriteReferral p=p printing=printing on_close=close on_saved=written/> }.into_any(),
             })}
             {move || printing.get().zip(whose()).map(|(l, p)| view! { <PrintedLetter l=l p=p/> })}
+            {move || tasking.get().then(|| data.get_untracked()).flatten().map(|c| view! {
+                <super::settings::Sheet title="New task" on_close=Callback::new(move |()| tasking.set(false))>
+                    <div class="sheet-body"><super::tasks::TaskForm patient=Some((c.encounter.patient_id.clone(), c.encounter.patient_name.clone())) added=Callback::new(|()| ())/></div>
+                </super::settings::Sheet>
+            })}
         </div>
     }
 }
@@ -455,6 +482,7 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
     let lab = c.lab.clone();
     let scans = c.scans.clone();
     let letters = c.letters.clone();
+    let before: Vec<Done> = c.procedures.iter().filter(|p| p.encounter_id.as_deref() != Some(c.encounter.id.as_str())).take(5).cloned().collect();
     let title = format!("Vitals — {}", c.encounter.patient_name);
     view! {
         <aside class="consult-side" aria-label="Patient summary">
@@ -525,6 +553,11 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
             {(!c.current_medicines.is_empty()).then(|| view! {
                 <section><h3>"Last medicines"</h3>
                     <ul class="plain small">{c.current_medicines.iter().map(|m| view! { <li>{rx_text(m)}</li> }).collect_view()}</ul>
+                </section>
+            })}
+            {(!before.is_empty()).then(|| view! {
+                <section><h3>"Procedures before"</h3>
+                    <ul class="plain small">{before.iter().map(|p| view! { <li>{p.line()}<div class="muted">{crate::util::day_label(p.performed_at)}</div></li> }).collect_view()}</ul>
                 </section>
             })}
             <LetterList l=letters printing=printing reload=reload/>
@@ -651,6 +684,9 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
     let meds = RwSignal::new(vec![Med::new(0)]);
     let dx_text = RwSignal::new(String::new());
     let dx_long = RwSignal::new(false);
+    let done_text = RwSignal::new(String::new());
+    let done_note = RwSignal::new(String::new());
+    let child = c.encounter.age.is_some_and(|a| a < clinicflow_domain::dose::ADULT_FROM);
     let has_lab = expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("laboratory")));
     let lab_catalog = RwSignal::new(Vec::<crate::pages::lab::CatalogTest>::new());
     let lab_chosen = RwSignal::new(Vec::<crate::pages::lab::CatalogTest>::new());
@@ -732,6 +768,29 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
         })
     };
 
+    let add_done = move || {
+        let body = json!({"text": done_text.get_untracked(), "note": done_note.get_untracked()});
+        spawn_local(async move {
+            match api::post::<Value>(&format!("/consultations/{}/procedures", eid.get_value()), body).await {
+                Ok(_) => {
+                    done_text.set(String::new());
+                    done_note.set(String::new());
+                    save_draft();
+                    reload.run(());
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+    let remove_done = move |pid: String| {
+        spawn_local(async move {
+            match api::post::<Value>(&format!("/procedures/{pid}/remove"), json!({})).await {
+                Ok(_) => reload.run(()),
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+
     let complete = move |allergy_ok: bool| {
         busy.set(true);
         error.set(None);
@@ -758,7 +817,7 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                     set_timeout(move || nav.consult.set(next), std::time::Duration::ZERO);
                     return;
                 }
-                Err(e) if e.starts_with("Allergy warning") => warning.set(Some(e)),
+                Err(e) if e.starts_with("Allergy warning") || e.starts_with("Dose warning") => warning.set(Some(e)),
                 Err(e) => error.set(Some(e)),
             }
             busy.set(false);
@@ -838,6 +897,13 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
         dirty.set(true);
     });
 
+    let done = move || {
+        data.with(|d| {
+            d.as_ref()
+                .map(|c| c.procedures.iter().filter(|p| p.encounter_id.as_deref() == Some(c.encounter.id.as_str())).cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+    };
     let diagnoses = move || data.with(|d| d.as_ref().map(|c| c.diagnoses.clone()).unwrap_or_default());
     view! {
         <section class="consult-form" aria-label="Consultation">
@@ -877,6 +943,7 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
             </fieldset>
             <fieldset class="field">
                 <legend class="label">"Medicines"</legend>
+                {child.then(|| view! { <p class="muted small">"Under 12 years: work out each dose by weight."</p> })}
                 <div class="meds">
                     <For each=move || meds.get() key=|m| m.key let:m>
                         <MedRow m=m.clone() on_remove=Callback::new(move |k: u32| meds.update(|v| v.retain(|x| x.key != k)))/>
@@ -903,6 +970,27 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                 })}
                 </div>
                 <Favourites tools=tools now=written on_use=add_meds/>
+            </fieldset>
+            <fieldset class="field">
+                <legend class="label">"Procedures done"</legend>
+                <div class="tags">
+                    {move || done().into_iter().map(|p| {
+                        let pid = p.id.clone();
+                        view! {
+                            <span class="tag">{p.line()}
+                                <button class="tag-x" aria-label=format!("Remove {}", p.text) on:click=move |_| remove_done(pid.clone())>"×"</button>
+                            </span>
+                        }
+                    }).collect_view()}
+                </div>
+                <div class="inline-form">
+                    <input class="input" placeholder="What was done, e.g. Wound dressing" aria-label="Procedure" prop:value=move || done_text.get()
+                        on:input=move |ev| done_text.set(event_target_value(&ev))
+                        on:keydown=move |ev| if ev.key() == "Enter" && !done_text.get_untracked().trim().is_empty() { add_done(); }/>
+                    <input class="input" placeholder="Note, e.g. Left foot" aria-label="Note about the procedure" prop:value=move || done_note.get()
+                        on:input=move |ev| done_note.set(event_target_value(&ev))/>
+                    <button class="btn small" disabled=move || done_text.get().trim().is_empty() on:click=move |_| add_done()>"Add"</button>
+                </div>
             </fieldset>
             <OrderSets tools=tools on_add=add_set/>
             {has_lab.then(|| view! {
@@ -1081,6 +1169,7 @@ fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>, pri
             }
         })
     };
+    let done: Vec<String> = c.procedures.iter().filter(|p| p.encounter_id.as_deref() == Some(c.encounter.id.as_str())).map(Done::line).collect();
     let row = |label: &'static str, v: Option<String>| v.filter(|v| !v.is_empty()).map(|v| view! { <div><dt>{label}</dt><dd>{v}</dd></div> });
     view! {
         <section class="consult-form" aria-label="Finished visit">
@@ -1101,6 +1190,7 @@ fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>, pri
                 {Filled::read(&note.form).map(filled_rows)}
                 {(!c.diagnoses.is_empty()).then(|| view! { <div><dt>"Diagnosis"</dt><dd>{c.diagnoses.iter().map(|d| d.text.clone()).collect::<Vec<_>>().join(", ")}</dd></div> })}
                 {(!c.medicines.is_empty()).then(|| view! { <div><dt>"Medicines"</dt><dd><ul class="plain">{c.medicines.iter().map(|m| view! { <li>{rx_text(m)}</li> }).collect_view()}</ul></dd></div> })}
+                {(!done.is_empty()).then(|| view! { <div><dt>"Procedures"</dt><dd>{done.join(", ")}</dd></div> })}
                 {row("Plan", note.plan.clone())}
                 {row("Advice", note.advice.clone())}
                 {c.follow_up.clone().map(|f| view! { <div><dt>"Follow-up"</dt><dd>{crate::pages::bookings::day_text(&f.due_date)}</dd></div> })}
