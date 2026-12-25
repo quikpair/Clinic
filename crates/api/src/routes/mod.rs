@@ -18,6 +18,7 @@ mod fhir;
 mod fhir_export;
 mod imports;
 pub(crate) mod lab;
+mod legal;
 pub(crate) mod messages;
 mod operations;
 pub(crate) mod patients;
@@ -112,7 +113,8 @@ pub fn router(state: AppState) -> Router {
         .merge(ai::public_routes())
         .merge(whatsapp::webhook_routes())
         .merge(pay_online::webhook_routes())
-        .merge(download::routes());
+        .merge(download::routes())
+        .merge(legal::routes());
     if let Some(dir) = &state.ui_dir {
         // The web app (PWA); unknown paths get index.html so client-side routes work on reload.
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));

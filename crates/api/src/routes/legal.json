@@ -1,0 +1,335 @@
+{
+  "privacy": {
+    "title": "Privacy policy",
+    "intro": "This policy explains how {company} (\"ClinicFlow\", \"we\", \"us\") handles personal data when clinics use ClinicFlow for appointments, queues, patient records, billing and WhatsApp booking, and when patients book online, sign in to the patient portal or message a clinic on WhatsApp.",
+    "sections": [
+      {
+        "title": "Who is responsible for your data",
+        "body": [
+          "Each clinic decides which patient details to record and why. Under India's Digital Personal Data Protection Act, 2023, the clinic is responsible for its patients' data (the data fiduciary), and we process that data only on the clinic's instructions to run ClinicFlow for it.",
+          "For clinic staff accounts and for our own website, we are responsible for the data ourselves."
+        ]
+      },
+      {
+        "title": "What we collect",
+        "items": [
+          {
+            "term": "Clinic and staff accounts",
+            "text": "names, work email, mobile number, role, sign-in details and two-step sign-in settings."
+          },
+          {
+            "term": "Patient records the clinic enters",
+            "text": "name, age or date of birth, sex, contact details, appointments and tokens, consultation notes, prescriptions, lab and scan orders and reports, documents, bills and payments."
+          },
+          {
+            "term": "Online booking and the patient portal",
+            "text": "the mobile number used to book or sign in, one-time sign-in codes, and the bookings made."
+          },
+          {
+            "term": "WhatsApp messages",
+            "text": "described in the WhatsApp section below."
+          },
+          {
+            "term": "Payments",
+            "text": "payment status and references from the payment provider. Card and bank details are entered with the payment provider and are never stored by ClinicFlow."
+          },
+          {
+            "term": "Device and usage data",
+            "text": "browser, device, IP address and logs, used to keep the service secure and working."
+          }
+        ]
+      },
+      {
+        "title": "How we use it",
+        "items": [
+          {
+            "text": "To run the service the clinic signed up for: bookings, queues, records, prescriptions, reports and bills."
+          },
+          {
+            "text": "To send the messages the clinic sets up, such as booking confirmations, reminders and \"report ready\" notices, by WhatsApp, SMS or email. Notifications never include medical details."
+          },
+          {
+            "text": "To keep accounts secure, prevent misuse and fix problems."
+          },
+          {
+            "text": "To give support and to meet legal and tax obligations."
+          }
+        ],
+        "after": [
+          "We do not sell personal data, and we do not use patient data for advertising."
+        ]
+      },
+      {
+        "title": "WhatsApp, including the WhatsApp Business app",
+        "body": [
+          "A clinic can connect its own WhatsApp Business number through Meta's WhatsApp Business Platform, either as a new number or by keeping the WhatsApp Business app on its phone and scanning a QR code (coexistence). When a clinic connects, we process the following on its behalf:"
+        ],
+        "items": [
+          {
+            "term": "Account details",
+            "text": "the WhatsApp Business Account ID, phone number ID, display number, verified business name and quality rating."
+          },
+          {
+            "term": "Access token",
+            "text": "the business token Meta issues on connection. It is stored encrypted, used only on our servers to call the WhatsApp API for the clinic, and never shown in the browser or written to logs."
+          },
+          {
+            "term": "Messages",
+            "text": "patients' messages to the clinic, replies from the clinic and from the booking assistant, booking form answers given inside WhatsApp, and delivery statuses."
+          },
+          {
+            "term": "With the WhatsApp Business app",
+            "text": "when the clinic connects, Meta can share the app's contacts and up to six months of past chats, once. After that, replies the clinic types in the app on its phone are copied to ClinicFlow so the inbox matches the phone."
+          }
+        ],
+        "after": [
+          "We use this data only to run the clinic's WhatsApp booking and inbox. Past chats are stored without starting the booking assistant or sending notifications, and synced contacts only fill in names on existing chats; they never create patient records.",
+          "The clinic must have its patients' consent to message them on WhatsApp. Meta's own processing is covered by WhatsApp's Business terms and privacy policy (whatsapp.com/legal)."
+        ]
+      },
+      {
+        "title": "Who we share it with",
+        "items": [
+          {
+            "term": "Service providers",
+            "text": "hosting, SMS and email delivery, and payment processing, under contract and only to run ClinicFlow."
+          },
+          {
+            "term": "Meta",
+            "text": "to deliver WhatsApp messages for clinics that connect WhatsApp."
+          },
+          {
+            "term": "The clinic and its staff",
+            "text": "patient data stays in the clinic's own account, and staff see only what their role allows. One organization's data is never shown to another."
+          },
+          {
+            "term": "When the law requires it",
+            "text": "to comply with law or valid legal process, or to protect people's safety."
+          }
+        ]
+      },
+      {
+        "title": "How we protect it",
+        "body": [
+          "Every connection uses HTTPS. Access tokens and other secrets are encrypted at rest. Staff access is limited by role, changes to records are written to an audit log, and two-step sign-in is available for staff accounts. No system is perfectly secure, but we work to protect data with reasonable safeguards."
+        ]
+      },
+      {
+        "title": "How long we keep it",
+        "body": [
+          "Clinic data is kept while the clinic's account is active. Medical and billing records may need to be kept for periods set by law; the clinic decides this, and can ask us to export or delete its data when it leaves. Backups are cleared on a rolling basis within 90 days. See Data deletion for how to ask."
+        ]
+      },
+      {
+        "title": "Your rights and choices",
+        "items": [
+          {
+            "term": "Patients",
+            "text": "to see, correct or delete your records, contact your clinic first, because it controls them. You can also write to us; we will pass your request to the clinic and help it respond. To stop WhatsApp messages, tell the clinic."
+          },
+          {
+            "term": "Clinic staff",
+            "text": "ask your clinic's administrator, or contact us, to see, correct or delete your account details."
+          },
+          {
+            "term": "Complaints",
+            "text": "write to our grievance officer using the contact details below. You may also complain to the Data Protection Board of India."
+          }
+        ]
+      },
+      {
+        "title": "Children",
+        "body": [
+          "ClinicFlow is used by clinics, not by children. Clinics may record children's health information as part of their care; the clinic is responsible for getting a parent's or guardian's consent."
+        ]
+      },
+      {
+        "title": "Changes to this policy",
+        "body": [
+          "We may update this policy. When we do, we change the \"Last updated\" date above and, for important changes, tell clinics inside ClinicFlow or by email."
+        ]
+      }
+    ]
+  },
+  "terms": {
+    "title": "Terms of service",
+    "intro": "These terms are an agreement between {company} (\"we\", \"us\"), the operator of ClinicFlow, and the clinic or organization that creates a ClinicFlow account (\"you\"). By creating an account or using ClinicFlow you accept them for your organization.",
+    "sections": [
+      {
+        "title": "Accounts",
+        "items": [
+          {
+            "text": "Give accurate organization and contact details and keep them up to date."
+          },
+          {
+            "text": "You are responsible for the staff accounts you create, the roles you give them and everything done with them."
+          },
+          {
+            "text": "You must be at least 18 and allowed to accept these terms for your organization."
+          }
+        ]
+      },
+      {
+        "title": "Plans and payment",
+        "items": [
+          {
+            "text": "Fees are shown in ClinicFlow when you buy a plan and do not include taxes such as GST, which are added to your invoice."
+          },
+          {
+            "text": "Plans renew for the period you choose unless you cancel. Access continues until the end of the paid period, and fees already paid are not refunded except where the law requires."
+          },
+          {
+            "text": "If a plan expires, some features may be limited until you renew. Your data is kept as described in the Privacy policy."
+          }
+        ]
+      },
+      {
+        "title": "Your data and your patients",
+        "body": [
+          "The records you enter belong to you. You give us a limited licence to host, process and back them up only to provide ClinicFlow to you, and we process patients' data only on your instructions.",
+          "You are responsible for having a lawful basis and your patients' consent to record their details and to contact them, for telling patients how you use their data, and for keeping medical and billing records for as long as the law requires."
+        ]
+      },
+      {
+        "title": "Medical responsibility",
+        "body": [
+          "ClinicFlow is software for scheduling, records and billing. It does not give medical advice or make clinical decisions. Templates, medicine lists, reference ranges and reminders are aids only; your clinicians remain responsible for diagnosis, prescriptions and care."
+        ]
+      },
+      {
+        "title": "WhatsApp messaging",
+        "body": [
+          "ClinicFlow can connect your own WhatsApp Business number through Meta's WhatsApp Business Platform, as a new number or alongside the WhatsApp Business app on your phone. If you use it:"
+        ],
+        "items": [
+          {
+            "text": "Your WhatsApp Business Account, number, display name and Meta business portfolio stay yours. You authorise us to send and receive messages and to manage booking forms and templates for you."
+          },
+          {
+            "text": "You must follow the WhatsApp Business Messaging Policy, the WhatsApp Commerce Policy and Meta's terms."
+          },
+          {
+            "text": "Message patients only with their opt-in, and stop when they ask."
+          },
+          {
+            "text": "Do not send spam, unsolicited marketing, or unlawful, misleading or harmful content, and do not ask patients to send full card numbers, bank account numbers or government ID numbers on WhatsApp."
+          },
+          {
+            "text": "With the WhatsApp Business app, replies you type on the phone are copied to ClinicFlow, and the booking assistant pauses in that chat for a few hours so it does not talk over you."
+          },
+          {
+            "text": "Meta charges for some messages. These charges are billed by Meta to the payment method in your WhatsApp Manager and are not part of your ClinicFlow plan."
+          },
+          {
+            "text": "We may pause WhatsApp for an account whose use puts patients, other clinics or our standing with Meta at risk."
+          },
+          {
+            "text": "You can disconnect at any time in ClinicFlow under Settings, WhatsApp. If you use the WhatsApp Business app, also unlink it there under Settings, Account, Business Platform."
+          }
+        ]
+      },
+      {
+        "title": "Acceptable use",
+        "body": [
+          "You agree not to:"
+        ],
+        "items": [
+          {
+            "text": "use ClinicFlow for anything unlawful, or to store or send unlawful content;"
+          },
+          {
+            "text": "try to get into other accounts, other organizations' data or our systems;"
+          },
+          {
+            "text": "copy, resell or sub-license ClinicFlow except as we allow in writing;"
+          },
+          {
+            "text": "disrupt the service, including with excessive automated requests."
+          }
+        ]
+      },
+      {
+        "title": "Other services",
+        "body": [
+          "ClinicFlow works with other services such as Meta (WhatsApp), SMS and email providers, payment gateways and lab systems. Their own terms apply to your use of them, and we are not responsible for their availability or actions."
+        ]
+      },
+      {
+        "title": "Availability and changes",
+        "body": [
+          "We work to keep ClinicFlow available and secure but cannot promise it will never be interrupted or free of errors. We may change features over time, and we will tell you about important changes to these terms inside ClinicFlow or by email."
+        ]
+      },
+      {
+        "title": "Ending your account",
+        "body": [
+          "You can stop using ClinicFlow and ask us to export or delete your organization's data at any time; see Data deletion. We may suspend or close accounts that break these terms or do not pay fees due."
+        ]
+      },
+      {
+        "title": "Limitation of liability",
+        "body": [
+          "ClinicFlow is provided \"as is\". As far as the law allows, we are not liable for indirect or consequential losses, or for loss of profits, data or goodwill. Our total liability for any claim is limited to the fees you paid us for ClinicFlow in the 12 months before the claim."
+        ]
+      },
+      {
+        "title": "Governing law",
+        "body": [
+          "These terms are governed by the laws of India. Disputes are subject to the exclusive jurisdiction of the courts where {company} has its registered office."
+        ]
+      }
+    ]
+  },
+  "deletion": {
+    "title": "Data deletion",
+    "intro": "This page explains how a clinic can delete its ClinicFlow account and data, how a patient can ask for their data to be deleted, and how to disconnect WhatsApp only.",
+    "sections": [
+      {
+        "title": "Clinics: delete your account",
+        "items": [
+          {
+            "text": "Email {email} from the administrator's registered email address, with the subject \"Delete our ClinicFlow account\"."
+          },
+          {
+            "text": "Include your organization name and the administrator's mobile number. Tell us if you want an export of your data first."
+          },
+          {
+            "text": "We confirm the request with you and complete it within 30 days."
+          }
+        ]
+      },
+      {
+        "title": "Patients: delete your data",
+        "body": [
+          "Your clinic controls your records, so ask the clinic first. You can also email {email} with the clinic's name and the mobile number you use with it. We will check the request, pass it to the clinic and help it respond."
+        ]
+      },
+      {
+        "title": "Disconnect WhatsApp only",
+        "body": [
+          "In ClinicFlow, open Settings, WhatsApp and choose Disconnect on the number. If the clinic uses the WhatsApp Business app, also unlink it there under Settings, Account, Business Platform. Once disconnected we stop receiving its messages. On request, we delete the WhatsApp data we stored within 30 days. Chats stay on the phone in the WhatsApp Business app."
+        ]
+      },
+      {
+        "title": "What is deleted",
+        "items": [
+          {
+            "text": "Staff accounts: names, email addresses, mobile numbers, sign-in details and tokens."
+          },
+          {
+            "text": "Patient records: profiles, appointments, consultations, prescriptions, lab and scan reports, documents and uploaded images."
+          },
+          {
+            "text": "WhatsApp data: synced contacts, chat history, booking form answers, templates and the access token Meta issued to us."
+          }
+        ]
+      },
+      {
+        "title": "What may be kept",
+        "body": [
+          "Some records must be kept by law, such as invoices and payment records for tax, and medical records the clinic is required to keep. These are kept only for as long as the law requires and then deleted. Backups are cleared on a rolling basis within 90 days."
+        ]
+      }
+    ]
+  }
+}

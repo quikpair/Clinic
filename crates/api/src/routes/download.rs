@@ -164,7 +164,7 @@ async fn page(headers: HeaderMap) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Html(render(latest().await.as_ref(), agent))).into_response()
 }
 
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -307,9 +307,9 @@ fn render(release: Option<&Release>, agent: &str) -> String {
     )
 }
 
-const BRAND: &str = "#134F80";
+pub(super) const BRAND: &str = "#134F80";
 
-const STYLE: &str = r#"
+pub(super) const STYLE: &str = r#"
 *{box-sizing:border-box}
 body{margin:0;background:#F4F7FA;color:#17242F;font:16px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif}
 main{max-width:860px;margin:0 auto;padding:24px 16px 48px}
