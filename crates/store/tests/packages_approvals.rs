@@ -37,14 +37,31 @@ async fn package_bill_and_refund_approval() {
         price,
         items: vec![ItemIn { service_id: cbc.clone(), quantity: 1 }, ItemIn { service_id: lipid.clone(), quantity: 1 }],
         is_active: true,
+        clinic_ids: None,
     };
     let mut tx = db.begin().await.unwrap();
     assert!(packages::save(&mut tx, None, &PackageIn { items: vec![], ..pkg("Empty", 100) }, &desk).await.is_err());
     let id = packages::save(&mut tx, None, &pkg("Lipid check", 75_000), &desk).await.unwrap();
     assert!(packages::save(&mut tx, None, &pkg("lipid CHECK", 70_000), &desk).await.is_err(), "same name");
     tx.commit().await.unwrap();
-    let list = packages::list(&db, true).await.unwrap();
+    let list = packages::list(&db, Some("any")).await.unwrap();
     assert_eq!((list[0].price, list[0].list_total, list[0].items.len()), (75_000, 80_000, 2));
+
+    // Only at one clinic: other counters do not list it. Saved again without clinics, that stays; then everywhere.
+    let clinic = one("SELECT id FROM clinics ORDER BY name LIMIT 1".into()).await;
+    let at = |c: Option<Vec<String>>| PackageIn { clinic_ids: c, ..pkg("Lipid check", 75_000) };
+    let mut tx = db.begin().await.unwrap();
+    assert!(packages::save(&mut tx, Some(&id), &at(Some(vec!["nowhere".into()])), &desk).await.is_err());
+    packages::save(&mut tx, Some(&id), &at(Some(vec![clinic.clone()])), &desk).await.unwrap();
+    packages::save(&mut tx, Some(&id), &at(None), &desk).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(packages::list(&db, Some(&clinic)).await.unwrap()[0].clinic_ids, std::slice::from_ref(&clinic));
+    assert!(packages::list(&db, Some("other")).await.unwrap().is_empty());
+    assert_eq!(packages::list(&db, None).await.unwrap().len(), 1);
+    let mut tx = db.begin().await.unwrap();
+    packages::save(&mut tx, Some(&id), &at(Some(vec![])), &desk).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(packages::list(&db, Some("other")).await.unwrap().len(), 1);
 
     // Joseph is billed the package with his visit, in cash.
     let ready = billing::ready_to_bill(&db).await.unwrap();
@@ -92,7 +109,7 @@ async fn package_bill_and_refund_approval() {
     let mut tx = db.begin().await.unwrap();
     packages::save(&mut tx, Some(&id), &PackageIn { is_active: false, ..pkg("Lipid check", 75_000) }, &desk).await.unwrap();
     tx.commit().await.unwrap();
-    assert!(packages::list(&db, true).await.unwrap().is_empty());
+    assert!(packages::list(&db, Some("any")).await.unwrap().is_empty());
 
     // Refunds above ₹500 need approval: the desk asks, cannot approve its own, the accountant approves, the desk gives back.
     let mut tx = db.begin().await.unwrap();

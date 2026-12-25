@@ -143,6 +143,11 @@ async fn vitals_consultation_complete_and_amend() {
     let dose = Complete { medicines: vec![much("Paracetamol 650 mg"), med("Dolo Paracetamol 500")], ..Default::default() };
     let err = cl::complete(&db, &e.id, &dose, None).await.unwrap_err().to_string();
     assert!(err.starts_with("Dose warning") && err.contains("4900 mg of paracetamol a day"), "{err}");
+    // A relative of the allergy's family, and two of one kind.
+    let kin = Complete { medicines: vec![med("Cefixime 200"), med("Ibuprofen 400"), med("Diclofenac 50")], ..Default::default() };
+    let err = cl::complete(&db, &e.id, &kin, None).await.unwrap_err().to_string();
+    assert!(err.contains("Cefixime 200 — may also react, allergy: Penicillin"), "{err}");
+    assert!(err.contains("Two alike: Ibuprofen 400 and Diclofenac 50 are both NSAID painkiller"), "{err}");
     let both = Complete { medicines: vec![much("Paracetamol 1000"), med("Amoxicillin 500")], ..Default::default() };
     let err = cl::complete(&db, &e.id, &both, None).await.unwrap_err().to_string();
     assert!(err.contains("Allergy warning") && err.contains("Dose warning"), "{err}");

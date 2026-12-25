@@ -817,7 +817,7 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                     set_timeout(move || nav.consult.set(next), std::time::Duration::ZERO);
                     return;
                 }
-                Err(e) if e.starts_with("Allergy warning") || e.starts_with("Dose warning") => warning.set(Some(e)),
+                Err(e) if ["Allergy warning", "Dose warning", "Two alike"].iter().any(|w| e.starts_with(w)) => warning.set(Some(e)),
                 Err(e) => error.set(Some(e)),
             }
             busy.set(false);

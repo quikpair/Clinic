@@ -10,6 +10,7 @@ pub mod booking_steps;
 pub mod diagnosis;
 pub mod dose;
 pub mod encounter;
+pub mod families;
 pub mod fhir;
 pub mod hlc;
 pub mod ids;

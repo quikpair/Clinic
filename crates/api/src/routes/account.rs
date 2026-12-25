@@ -307,6 +307,36 @@ pub(crate) fn platform_wait(email: &str, h: &HeaderMap, wrong: bool) -> bool {
     map.get(&key).is_some_and(|v| v.len() >= 5)
 }
 
+/// Phone codes cost money and reach real people, so one address may ask for only so many an hour. Generous, since many
+/// phones on a mobile network or a clinic's Wi-Fi share an address; each number has its own limit of 5 as well.
+static CODES_ASKED: Mutex<Option<HashMap<String, Vec<i64>>>> = Mutex::new(None);
+const CODES_AN_HOUR: usize = 60;
+
+pub(crate) fn may_ask_code(h: &HeaderMap) -> Result<(), ApiError> {
+    let at = from(h);
+    // No address on a clinic PC: only people inside the clinic reach it.
+    if at.is_empty() {
+        return Ok(());
+    }
+    let now = clinicflow_store::now_ms();
+    let mut l = CODES_ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    let map = l.get_or_insert_default();
+    map.retain(|_, v| {
+        v.retain(|t| *t > now - 3_600_000);
+        !v.is_empty()
+    });
+    let asked = map.entry(at).or_default();
+    if asked.len() >= CODES_AN_HOUR {
+        return Err(ApiError::new(
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            "too_many",
+            "Too many codes asked from here. Try again in an hour, or call the clinic.",
+        ));
+    }
+    asked.push(now);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,5 +361,20 @@ mod tests {
         }
         assert!(platform_wait("A@b ", &h, false));
         assert!(!platform_wait("c@b", &h, false));
+    }
+
+    #[test]
+    fn codes_from_one_address() {
+        let h = |ip: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-real-ip", ip.parse().unwrap());
+            h
+        };
+        for _ in 0..CODES_AN_HOUR {
+            assert!(may_ask_code(&h("203.0.113.7")).is_ok());
+        }
+        assert_eq!(may_ask_code(&h("203.0.113.7")).unwrap_err().status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+        assert!(may_ask_code(&h("203.0.113.8")).is_ok());
+        assert!(may_ask_code(&HeaderMap::new()).is_ok());
     }
 }

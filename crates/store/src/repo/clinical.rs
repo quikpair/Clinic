@@ -9,6 +9,7 @@ use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::booking::add_days;
 use clinicflow_domain::dose::{self, Taken};
 use clinicflow_domain::encounter::EncounterStatus;
+use clinicflow_domain::families::{self, Risk};
 use clinicflow_domain::vitals::{self, Vital};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -703,10 +704,11 @@ pub fn allergy_warnings(allergies: &[Allergy], medicines: &[MedicineIn], generic
         for a in allergies.iter().filter(|a| a.category == "medication") {
             let al = a.allergen.to_lowercase();
             let first = med.split_whitespace().next().unwrap_or("");
-            // Medicines of one family are named alike: amoxicillin, ampicillin, cloxacillin… are penicillins.
-            let family = (al.contains("penicillin") && med.contains("cillin")) || (["sulfa", "sulpha"].iter().any(|s| al.contains(s)) && med.contains("sulfa"));
-            if med.contains(&al) || family || (first.len() >= 4 && al.contains(first)) {
+            let risk = families::risk(&al, &med);
+            if med.contains(&al) || risk == Some(Risk::Same) || (first.len() >= 4 && al.contains(first)) {
                 out.push(format!("{} — allergy: {}", m.medicine_name.trim(), a.allergen));
+            } else if risk == Some(Risk::Cross) {
+                out.push(format!("{} — may also react, allergy: {}", m.medicine_name.trim(), a.allergen));
             }
         }
     }
@@ -935,7 +937,7 @@ pub struct Complete {
     /// Come back after this many days (None: no follow-up).
     #[serde(default)]
     pub follow_up_days: Option<i64>,
-    /// The doctor saw the allergy and dose warnings and goes ahead.
+    /// The doctor saw the warnings and goes ahead.
     #[serde(default)]
     pub allergy_ok: bool,
     /// Lab tests (catalog ids) for this visit: one lab order, charged with the visit.
@@ -951,18 +953,21 @@ pub struct Complete {
 }
 
 /// Complete the visit: the note becomes final, medicines go to the pharmacy and charges to billing (as Finish),
-/// the follow-up is noted. Refused with the warnings when a medicine matches an allergy or goes over the most for
-/// a day, and `allergy_ok` is not set.
+/// the follow-up is noted. Refused with the warnings when a medicine matches an allergy, goes over the most for
+/// a day or is written next to one of its own kind, and `allergy_ok` is not set.
 pub async fn complete(db: &Db, encounter_id: &str, c: &Complete, user: Option<&str>) -> Result<Consultation> {
     let e = encounters::get(db, encounter_id).await?;
     let known = known(db, &c.medicines).await?;
     let generics: Vec<Option<String>> = known.iter().map(|k| k.generic.clone()).collect();
-    let warnings: Vec<String> =
-        [("Allergy warning", allergy_warnings(&allergies_of(db, &e.patient_id).await?, &c.medicines, &generics)), ("Dose warning", dose::over(&known, e.age))]
-            .into_iter()
-            .filter(|w| !w.1.is_empty())
-            .map(|(what, list)| format!("{what}: {}", list.join("; ")))
-            .collect();
+    let warnings: Vec<String> = [
+        ("Allergy warning", allergy_warnings(&allergies_of(db, &e.patient_id).await?, &c.medicines, &generics)),
+        ("Dose warning", dose::over(&known, e.age)),
+        ("Two alike", families::alike(&known)),
+    ]
+    .into_iter()
+    .filter(|w| !w.1.is_empty())
+    .map(|(what, list)| format!("{what}: {}", list.join("; ")))
+    .collect();
     if !warnings.is_empty() && !c.allergy_ok {
         return Err(StoreError::Conflict(warnings.join(". ")));
     }

@@ -652,7 +652,7 @@ pub(crate) async fn bill_for(
         });
     }
     for p in &b.packages {
-        lines.extend(super::packages::lines(tx, &p.package_id, p.practitioner_id.as_deref()).await?);
+        lines.extend(super::packages::lines(tx, &p.package_id, &clinic, p.practitioner_id.as_deref()).await?);
     }
     let account = match &b.credit_account_id {
         Some(id) => Some(

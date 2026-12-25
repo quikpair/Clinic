@@ -1,6 +1,7 @@
 //! Bills → Packages (mock-up docs/mockups/packages-and-approvals.html, port step 7d): health packages, services
 //! billed together at one price. The editor shows how the price is shared on the bill.
 
+use super::reports::Clinic;
 use super::settings::save;
 use super::stock::get;
 use crate::model::Service;
@@ -26,6 +27,9 @@ struct Package {
     is_active: bool,
     list_total: i64,
     items: Vec<Item>,
+    /// Empty: every clinic.
+    #[serde(default)]
+    clinic_ids: Vec<String>,
 }
 
 #[component]
@@ -38,6 +42,8 @@ pub fn PackagesPart() -> impl IntoView {
     let load = move || get("/billing/packages?all=true".into(), data, error);
     load();
     get("/billing/services".into(), services, error);
+    let clinics = RwSignal::new(None::<Vec<Clinic>>);
+    get("/billing/packages/clinics".into(), clinics, error);
     view! {
         <div class="bill-filters">
             <span class="muted grow">"Services billed together at one price"</span>
@@ -70,19 +76,27 @@ pub fn PackagesPart() -> impl IntoView {
                 }}
             </div>
             {move || open.get().map(|p| view! {
-                <Editor package=p services=services close=Callback::new(move |_| open.set(None)) saved=Callback::new(move |_| { open.set(None); load(); })/>
+                <Editor package=p services=services clinics=clinics close=Callback::new(move |_| open.set(None)) saved=Callback::new(move |_| { open.set(None); load(); })/>
             })}
         </div>
     }
 }
 
 #[component]
-fn Editor(package: Option<Package>, services: RwSignal<Option<Vec<Service>>>, close: Callback<()>, saved: Callback<()>) -> impl IntoView {
+fn Editor(
+    package: Option<Package>,
+    services: RwSignal<Option<Vec<Service>>>,
+    clinics: RwSignal<Option<Vec<Clinic>>>,
+    close: Callback<()>,
+    saved: Callback<()>,
+) -> impl IntoView {
     let id = package.as_ref().map(|p| p.id.clone());
     let name = RwSignal::new(package.as_ref().map(|p| p.name.clone()).unwrap_or_default());
     let price = RwSignal::new(package.as_ref().map(|p| rs(p.price).replace(['₹', ','], "")).unwrap_or_default());
     let active = RwSignal::new(package.as_ref().is_none_or(|p| p.is_active));
     let items = RwSignal::new(package.as_ref().map(|p| p.items.clone()).unwrap_or_default());
+    // Ticked clinics; none: every clinic.
+    let at = RwSignal::new(package.as_ref().map(|p| p.clinic_ids.clone()).unwrap_or_default());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
     let pick = RwSignal::new(String::new());
@@ -115,6 +129,7 @@ fn Editor(package: Option<Package>, services: RwSignal<Option<Vec<Service>>>, cl
             "name": name.get_untracked(),
             "price": paise,
             "is_active": active.get_untracked() && !stop,
+            "clinic_ids": at.get_untracked(),
             "items": items.get_untracked().iter().map(|i| json!({"service_id": i.service_id, "quantity": i.quantity})).collect::<Vec<_>>(),
         });
         match id.get_value() {
@@ -139,6 +154,23 @@ fn Editor(package: Option<Package>, services: RwSignal<Option<Vec<Service>>>, cl
                         <option value="">"Pick one"</option>
                         {move || services.get().unwrap_or_default().into_iter().map(|s| view! { <option value=s.id.clone()>{format!("{}, {}", s.name, rs(s.default_price))}</option> }).collect_view()}
                     </select></div>
+                {move || clinics.get().filter(|c| c.len() > 1).map(|list| view! {
+                    <fieldset class="field">
+                        <legend class="label">"Offered at"</legend>
+                        <div class="switch-list">
+                            <label class="check"><input type="checkbox" prop:checked=move || at.with(Vec::is_empty) on:change=move |ev| { at.set(vec![]); event_target::<web_sys::HtmlInputElement>(&ev).set_checked(true); }/>"All clinics"</label>
+                            {list.into_iter().map(|c| {
+                                let (a, b) = (c.id.clone(), c.id);
+                                view! {
+                                    <label class="check"><input type="checkbox" prop:checked=move || at.with(|v| v.contains(&a)) on:change=move |ev| {
+                                        let on = event_target_checked(&ev);
+                                        at.update(|v| { v.retain(|x| *x != b); if on { v.push(b.clone()); } });
+                                    }/>{c.name}</label>
+                                }
+                            }).collect_view()}
+                        </div>
+                    </fieldset>
+                })}
             </div>
             {move || {
                 let v = items.get();

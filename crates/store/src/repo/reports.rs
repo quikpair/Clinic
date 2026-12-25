@@ -237,12 +237,13 @@ pub async fn summary(db: &Db, p: &Period) -> Result<Summary> {
     })
 }
 
-/// One of the tables: days | doctors | services | gst | discounts | medicines | purchases | returns | corrections | suppliers | feedback.
+/// One of the tables: days | doctors | flow | hours | services | gst | discounts | medicines | purchases | returns | corrections | suppliers | feedback.
 pub async fn table(db: &Db, kind: &str, p: &Period) -> Result<Table> {
     match kind {
         "days" => days(db, p).await,
         "doctors" => doctors(db, p).await,
         "flow" => flow(db, p).await,
+        "hours" => hours(db, p).await,
         "services" => services(db, p).await,
         "gst" => gst(db, p).await,
         "discounts" => discounts(db, p).await,
@@ -386,6 +387,34 @@ async fn flow(db: &Db, p: &Period) -> Result<Table> {
     let note = "Usual time is the middle visit: half were quicker, half slower. A bill paid before the doctor has no time from doctor to payment. \
                 The whole visit ends with the doctor, the payment or the medicines, whichever was last.";
     Ok(Table::new(&columns, steps.into_iter().flatten().collect(), note))
+}
+
+/// When patients come: each weekday and hour, with the usual wait for the doctor (today's heatmap).
+async fn hours(db: &Db, p: &Period) -> Result<Table> {
+    const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let rows: Vec<(i64, Option<i64>)> = ask!(
+        db,
+        p,
+        "SELECT arrived_at, started_at FROM encounters WHERE arrived_at IS NOT NULL AND status <> 'cancelled' AND deleted_at IS NULL \
+         AND visit_date >= ? AND visit_date <= ? AND (? IS NULL OR clinic_id = ?)",
+        &p.from,
+        &p.to
+    );
+    let mut cells = std::collections::BTreeMap::<(usize, i64), (i64, Vec<i64>)>::new();
+    for (arrived, started) in rows {
+        // Clock time in India; 1 January 1970 was a Thursday.
+        let hour = (arrived + 19_800_000).div_euclid(3_600_000);
+        let cell = cells.entry(((hour.div_euclid(24) + 3).rem_euclid(7) as usize, hour.rem_euclid(24))).or_default();
+        cell.0 += 1;
+        cell.1.extend(wait(Some(arrived), started));
+    }
+    let clock = |h: i64| format!("{} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h % 24 < 12 { "am" } else { "pm" });
+    let time = |h: i64| format!("{} to {}", clock(h), clock(h + 1));
+    // The earliest of equals.
+    let top = cells.iter().rev().max_by_key(|c| c.1.0).map(|((d, h), c)| format!("Most patients: {}, {} ({}). ", DAYS[*d], time(*h), c.0)).unwrap_or_default();
+    let rows = cells.into_iter().map(|((d, h), (n, waits))| vec![DAYS[d].to_string().into(), time(h).into(), n.into(), median(waits).into()]).collect();
+    let columns = [("Day", Kind::Text), ("Checked in", Kind::Text), ("Patients", Kind::Number), ("Usual wait", Kind::Minutes)];
+    Ok(Table::new(&columns, rows, &format!("{top}All weeks of the period together. Usual wait is from check-in to the doctor.")))
 }
 
 /// Every rating of the period, newest first, with the average in the note.

@@ -108,6 +108,16 @@ async fn flow(db: &Db, p: &Period) {
     let row = |l: &str| t.rows.iter().find(|r| r[0] == Cell::Text(l.into())).unwrap()[1..].to_vec();
     assert_eq!(row("Check-in to doctor"), [2, 20, 30, 30].map(Cell::Number));
     assert_eq!(row("With the doctor"), [1, 5, 5, 5].map(Cell::Number));
+    // Both came in the same hour, in India's time.
+    let q = db.sql("UPDATE encounters SET arrived_at = ?, started_at = ? WHERE id = ?");
+    // Friday 25 December 2026, 10:05 and 10:50 in the morning.
+    let ten = 1_798_173_300_000_i64;
+    for (id, at, wait) in [(&ids[0], ten, 10), (&ids[1], ten + 45 * 60_000, 30)] {
+        sqlx::query(&q).bind(at).bind(at + wait * 60_000).bind(id).execute(db.pool()).await.unwrap();
+    }
+    let t = reports::table(db, "hours", &day).await.unwrap();
+    assert_eq!(t.rows, [vec![Cell::Text("Friday".into()), Cell::Text("10 am to 11 am".into()), Cell::Number(2), Cell::Number(20)]]);
+    assert!(t.note.starts_with("Most patients: Friday, 10 am to 11 am (2)."), "{}", t.note);
     let nowhere = Period { clinic: Some("other".into()), ..day };
     assert!(reports::table(db, "flow", &nowhere).await.unwrap().rows.is_empty());
 }

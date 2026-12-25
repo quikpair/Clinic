@@ -63,13 +63,14 @@ struct Phone {
     phone: String,
 }
 
-async fn code(State(s): State<AppState>, Path(slug): Path<String>, Json(p): Json<Phone>) -> ApiResult<Json<Value>> {
+async fn code(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap, Json(p): Json<Phone>) -> ApiResult<Json<Value>> {
     let (t, db) = company_any(&s, &slug, MODULE).await?;
     // The page shows the code only for the made-up demo clinic. Real records always need a code sent to the phone.
     let demo = shows_codes(&s, &t);
     if !demo && !s.whatsapp.can_send_codes(&db).await? {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "code_unavailable", "Sign-in codes cannot be sent yet. Please call the clinic."));
     }
+    super::account::may_ask_code(&h)?;
     let code = format!("{:06}", rand::random::<u32>() % 1_000_000);
     portal::code_send(&db, &p.phone, &code).await?;
     if demo {

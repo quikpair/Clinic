@@ -130,6 +130,7 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
     // Register sheet: None closed; Some((phone, unknown)).
     let register = RwSignal::new(None::<(String, bool)>);
     let check_in = RwSignal::new(None::<Patient>);
+    let may_check_in = super::today::may_check_in();
     let doctors = RwSignal::new(Vec::<Practitioner>::new());
     spawn_local(async move {
         if let Ok(d) = api::get::<Data<Vec<Practitioner>>>("/practitioners").await {
@@ -213,7 +214,7 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
                                             <strong>{c.name.clone()}</strong>" "<span class="mono muted small">{c.mrn.clone()}</span>
                                             <div class="sub">{card_line(&c)}</div>
                                         </button>
-                                        <button class="btn small" on:click=move |_| check_in.set(Some(p.clone()))>"Check in"</button>
+                                        {may_check_in.then(|| view! { <button class="btn small" on:click=move |_| check_in.set(Some(p.clone()))>"Check in"</button> })}
                                     </div>
                                 }
                             }).collect_view()}

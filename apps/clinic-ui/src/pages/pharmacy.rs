@@ -32,15 +32,8 @@ pub fn Pharmacy() -> impl IntoView {
     let load = move || {
         spawn_local(async move {
             match api::get::<Data<Vec<RxCard>>>("/pharmacy/prescriptions").await {
-                Ok(r) => {
-                    // The open prescription shows what changed (kept aside, put back).
-                    if let Some(Some(old)) = open.get_untracked()
-                        && let Some(new) = r.data.iter().find(|c| c.id == old.id).filter(|c| **c != old)
-                    {
-                        open.set(Some(Some(new.clone())));
-                    }
-                    rx.set(r.data);
-                }
+                // The open prescription reads what changed (kept aside, put back) from here.
+                Ok(r) => rx.set(r.data),
                 Err(e) => {
                     ctx.check(&e);
                     error.set(Some(e));
@@ -107,7 +100,7 @@ pub fn Pharmacy() -> impl IntoView {
                             <button class="btn primary" on:click=move |_| { done.set(None); open.set(None); load(); }>"Next patient"</button>
                         </div>
                     }.into_any(),
-                    (None, Some(card)) => view! { <Sale card=card on_sold=move |b| done.set(Some(b)) on_back=move || open.set(None) reload=Callback::new(move |()| load())/> }.into_any(),
+                    (None, Some(card)) => view! { <Sale card=card list=rx on_sold=move |b| done.set(Some(b)) on_back=move || open.set(None) reload=Callback::new(move |()| load())/> }.into_any(),
                     (None, None) => view! { <Empty title="Pick a prescription" hint="Or start a walk-in sale."/> }.into_any(),
                 }}
             </section>
@@ -119,6 +112,7 @@ pub fn Pharmacy() -> impl IntoView {
 #[component]
 fn Sale(
     card: Option<RxCard>,
+    list: RwSignal<Vec<RxCard>>,
     on_sold: impl Fn(InvoiceOut) + Clone + Send + Sync + 'static,
     on_back: impl Fn() + Send + Sync + 'static,
     reload: Callback<()>,
@@ -219,9 +213,29 @@ fn Sale(
         });
     };
 
-    let held = card.as_ref().and_then(|c| c.held_until);
+    // The prescription as it is now. Keeping aside changes the stock counts; what was typed in the sale stays.
+    let opened = StoredValue::new(card.clone());
+    let current = Memo::new(move |_| {
+        let old = opened.get_value()?;
+        Some(list.with(|l| l.iter().find(|c| c.id == old.id).cloned()).unwrap_or(old))
+    });
+    Effect::new(move |_| {
+        let Some(card) = current.get() else { return };
+        let counted = |m: &Medicine| card.items.iter().filter_map(|i| i.medicine.as_ref()).find(|n| n.id == m.id && *n != m).cloned();
+        if lines.with_untracked(|ls| ls.iter().any(|l| l.medicine.as_ref().is_some_and(|m| counted(m).is_some()))) {
+            lines.update(|ls| {
+                for m in ls.iter_mut().filter_map(|l| l.medicine.as_mut()) {
+                    if let Some(new) = counted(m) {
+                        *m = new;
+                    }
+                }
+            });
+        }
+    });
+    let held = Memo::new(move |_| current.with(|c| c.as_ref().and_then(|c| c.held_until)));
     let order = StoredValue::new(card.as_ref().map(|c| c.pharmacy_order_id.clone()));
-    let keepable = card.as_ref().is_some_and(|c| c.items.iter().any(|i| i.medicine.as_ref().is_some_and(|m| m.in_stock > 0)));
+    let keepable =
+        Memo::new(move |_| current.with(|c| c.as_ref().is_some_and(|c| c.items.iter().any(|i| i.medicine.as_ref().is_some_and(|m| m.in_stock > 0)))));
     let keep = move |on: bool| {
         let Some(id) = order.get_value().filter(|_| !busy.get_untracked()) else { return };
         busy.set(true);
@@ -282,13 +296,13 @@ fn Sale(
                         <h2>{title}</h2>
                         <span class="muted">{sub}</span>
                     </div>
-                    {match held {
+                    {move || match held.get() {
                         Some(_) => Some(view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| keep(false)>"Put back"</button> }.into_any()),
-                        None if keepable => Some(view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| keep(true)>"Keep aside"</button> }.into_any()),
+                        None if keepable.get() => Some(view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| keep(true)>"Keep aside"</button> }.into_any()),
                         None => None,
                     }}
                 </div>
-                {held.map(|t| view! { <p class="note ok">{format!("Kept aside till {}. After that the medicines go back on the shelf by themselves.", clock(t))}</p> })}
+                {move || held.get().map(|t| view! { <p class="note ok">{format!("Kept aside till {}. After that the medicines go back on the shelf by themselves.", clock(t))}</p> })}
                 <div class="panel">
                     <table class="lines rx">
                         <thead><tr><th>"Medicine"</th><th>"Qty"</th><th class="amt">"Amount"</th><th class="c-x"></th></tr></thead>

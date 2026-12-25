@@ -397,7 +397,7 @@ fn Row(b: Booking, is_today: bool, can_change: Signal<bool>, open: RwSignal<Opti
             <Badge tone=tone>{text}</Badge>
             <div class="row-end">
                 {(can_change.get_untracked() && b.status == "booked").then(|| view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| run("confirm")>"Confirm"</button> })}
-                {(is_today && open_now).then(|| view! { <button class="btn small primary" disabled=move || busy.get() on:click=move |_| run("check-in")>"Check in"</button> })}
+                {(is_today && open_now && super::today::may_check_in()).then(|| view! { <button class="btn small primary" disabled=move || busy.get() on:click=move |_| run("check-in")>"Check in"</button> })}
                 <button class="btn small ghost" on:click=move |_| open.set(Some(id.get_value()))>"Details"</button>
             </div>
             <ErrorNote error=err/>
@@ -421,6 +421,7 @@ struct DetailReply {
 
 #[component]
 fn Details(id: String, is_today: Signal<bool>, can_change: Signal<bool>, on_move: Callback<Booking>, on_done: Callback<()>) -> impl IntoView {
+    let may_check_in = super::today::may_check_in();
     let d = RwSignal::new(None::<DetailReply>);
     let err = RwSignal::new(None::<String>);
     let cancelling = RwSignal::new(false);
@@ -482,7 +483,7 @@ fn Details(id: String, is_today: Signal<bool>, can_change: Signal<bool>, on_move
                                 <button class="btn danger" on:click=move |_| cancelling.set(true)>"Cancel booking"</button>
                             })}
                             {(can_change.get() && b.status == "booked").then(|| view! { <button class="btn" disabled=move || busy.get() on:click=move |_| run("confirm", json!({}))>"Confirm"</button> })}
-                            {(is_today.get() && (open_now || b.status == "no_show")).then(|| view! { <button class="btn primary" disabled=move || busy.get() on:click=move |_| run("check-in", json!({}))>"Check in"</button> })}
+                            {(may_check_in && is_today.get() && (open_now || b.status == "no_show")).then(|| view! { <button class="btn primary" disabled=move || busy.get() on:click=move |_| run("check-in", json!({}))>"Check in"</button> })}
                             {(can_change.get() && open_now).then(|| view! {
                                 <button class="btn" on:click=move |_| on_move.run(b2.get_value())>"Reschedule"</button>
                                 {is_today.get().then(|| view! { <button class="btn" disabled=move || busy.get() on:click=move |_| run("no-show", json!({}))>"No-show"</button> })}
