@@ -124,7 +124,7 @@ fn steps(r: &Run) -> impl IntoView + use<> {
                 "failed" => "Stopped here".into(),
                 _ => "Waiting".into(),
             };
-            view! { <li class=s.state.clone()><strong>{step_name(&s.key)}</strong>{words}</li> }
+            view! { <li class=format!("is-{}", s.state)><strong>{step_name(&s.key)}</strong>{words}</li> }
         }).collect_view()}</ol>
     }
 }
@@ -138,6 +138,8 @@ pub fn DeployPage(on_error: Callback<String>) -> impl IntoView {
     let away = RwSignal::new(false);
     let version = RwSignal::new(String::new());
     let open = RwSignal::new(None::<String>);
+    // Kept here, because the panel is drawn again at every look.
+    let log_open = RwSignal::new(false);
     let old_log = RwSignal::new(None::<Vec<String>>);
     // This page was made by the version that was live when it opened.
     let mine = RwSignal::new(None::<String>);
@@ -232,7 +234,8 @@ pub fn DeployPage(on_error: Callback<String>) -> impl IntoView {
                         {(r.action != "check").then(|| steps(&r))}
                     })}
                     {move || away.get().then(|| view! { <p class="note" role="status">"The server is restarting. This page carries on by itself."</p> })}
-                    {(!log.is_empty()).then(|| view! { <details><summary>"Details"</summary><pre class="log dep-log">{log.join("\n")}</pre></details> })}
+                    {(!log.is_empty()).then(|| view! { <details prop:open=log_open.get_untracked() on:toggle=move |ev| log_open.set(event_target::<leptos::web_sys::HtmlDetailsElement>(&ev).open())>
+                        <summary>"Details"</summary><div class="dep-log"><pre class="log">{log.join("\n")}</pre></div></details> })}
                 </div></div>
             }
         })
@@ -262,9 +265,9 @@ pub fn DeployPage(on_error: Callback<String>) -> impl IntoView {
                     }
                 };
                 view! {
-                    <p class=if current { "note ok" } else { "note" }>{line}</p>
+                    <p class:note=current class:ok=current>{line}</p>
                     {(!current && !g.commits.is_empty()).then(|| view! { <ul class="dep-new">{g.commits.iter().take(12).map(|c| view! { <li><span>{c.subject.clone()}</span><span class="muted small">{at(c.at)}</span></li> }).collect_view()}</ul> })}
-                    {(tables > 0).then(|| view! { <p class="muted">{format!("Includes {}. They run when the server restarts, after a backup.", count(tables as i64, "database change", "database changes"))}</p> })}
+                    {(tables > 0).then(|| view! { <p class="muted">{format!("Includes {}, made after a backup when the server restarts.", count(tables as i64, "database change", "database changes"))}</p> })}
                     <div class="toolbar">
                         <select class="input" aria-label="Version" on:change=move |ev| version.set(event_target_value(&ev))>
                             <option value="">{format!("Newest on {branch}")}</option>
@@ -315,7 +318,7 @@ pub fn DeployPage(on_error: Callback<String>) -> impl IntoView {
                             </div>
                             {move || shown.get().then(|| match old_log.get() {
                                 None => loading(),
-                                Some(l) => view! { <div class="section"><pre class="log dep-log tall">{if l.is_empty() { "The details are no longer kept.".into() } else { l.join("\n") }}</pre></div> }.into_any(),
+                                Some(l) => view! { <div class="section"><div class="dep-log tall"><pre class="log">{if l.is_empty() { "The details are no longer kept.".into() } else { l.join("\n") }}</pre></div></div> }.into_any(),
                             })}
                         }
                     }).collect_view()}</div> }.into_any() }}
@@ -327,7 +330,7 @@ pub fn DeployPage(on_error: Callback<String>) -> impl IntoView {
         <div class="page">
             <ErrorNote error=error/>
             {move || data.get().zip(mine.get()).filter(|(d, m)| d.live != *m).map(|_| view! {
-                <p class="note ok spread" role="status"><span>"A new version is live. This page is still the old one."</span><button class="btn small" on:click=move |_| { let _ = window().location().reload(); }>"Open the new one"</button></p>
+                <p class="note ok spread" role="status"><span>"A different version is live now. Open it to use it; you sign in again."</span><button class="btn small" on:click=move |_| { let _ = window().location().reload(); }>"Open it"</button></p>
             })}
             {move || match data.get() {
                 None => loading(),
@@ -339,7 +342,7 @@ pub fn DeployPage(on_error: Callback<String>) -> impl IntoView {
                             <div class="spread"><span class="section-title">"New on GitHub"</span>
                                 <button class="btn" disabled=stop on:click=move |_| ask("/platform/deploy/check", json!({}))>"Check GitHub"</button></div>
                             {github(&d)}
-                            {d.github.as_ref().map(|g| view! { <p class="muted small">{format!("Checked {}", at(g.checked))}</p> })}
+                            {d.github.as_ref().map(|g| view! { <p class="muted small">{format!("Last checked: {}", at(g.checked))}</p> })}
                         </div></div>
                         <div class="panel"><div class="section">
                             <span class="section-title">"Live now"</span>

@@ -915,9 +915,11 @@ tr.muted td{color:var(--muted)}
 .dep-steps{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;list-style:none;margin:0;padding:0}
 .dep-steps li{border-top:4px solid var(--line);padding-top:8px;color:var(--muted)}
 .dep-steps strong{display:block}
-.dep-steps li.done{border-color:var(--ok)}.dep-steps li.running{border-color:var(--blue)}.dep-steps li.failed{border-color:var(--bad)}
-.dep-steps li:not(.waiting) strong{color:var(--ink)}
-.dep-log{max-height:220px;overflow:auto;background:var(--zebra);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+details>summary{cursor:pointer}
+.dep-steps li.is-done{border-color:var(--ok)}.dep-steps li.is-running{border-color:var(--blue)}.dep-steps li.is-failed{border-color:var(--bad)}
+.dep-steps li:not(.is-waiting) strong{color:var(--ink)}
+/* Drawn from the bottom, so the newest line stays in view. */
+.dep-log{display:flex;flex-direction:column-reverse;max-height:220px;overflow:auto;background:var(--zebra);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
 .dep-log.tall{max-height:60vh}
 @container app (max-width:699px){.dep-steps{grid-auto-flow:row}.dep-steps li{border-top:0;border-left:4px solid var(--line);padding:2px 0 2px 12px}}
 .dep-new{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:8px;max-height:260px;overflow:auto}
