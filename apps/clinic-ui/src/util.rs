@@ -72,7 +72,12 @@ pub fn day_label(ms: i64) -> String {
 
 /// "2026-12-24", in India time.
 pub fn today_iso() -> String {
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64((now_ms() + 19_800_000) as f64));
+    iso_day(now_ms())
+}
+
+/// The day of a moment, "2026-12-24", in India time.
+pub fn iso_day(ms: i64) -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64((ms + 19_800_000) as f64));
     format!("{:04}-{:02}-{:02}", d.get_utc_full_year(), d.get_utc_month() + 1, d.get_utc_date())
 }
 

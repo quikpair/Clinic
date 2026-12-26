@@ -29,3 +29,4 @@
 | D-5 | First pilot clinics and their modules | — | Pick 2 Booking-only + 1 full clinic |
 | D-6 | Apple developer account + code-signing certificates (Mac, Windows) | — | Needed before phase 0 ends for auto-update |
 | D-7 | Keep today's ClinicFlow running for current customers until phase 10? | yes · freeze it now | Yes, bug fixes only |
+| H-1…H-4 | Staff module: staff without a phone, forgotten check-outs, who sees salaries, doctors' attendance | see doc 13 §10 | As recommended there |

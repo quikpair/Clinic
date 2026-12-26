@@ -6,6 +6,7 @@ pub mod activity;
 pub mod admin;
 pub mod ai;
 pub mod approvals;
+pub mod attendance;
 pub mod auth;
 pub mod billing;
 pub mod bills;

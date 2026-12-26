@@ -77,6 +77,7 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "send" => "M22 2 11 13M22 2l-7 20-4-9-9-4Z",
         "overview" => "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
         "companies" => "M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M3 21h18M8 8h3M8 12h3M8 16h3",
+        "pulse" => "M3 12h4l3 8 4-16 3 8h4",
         "activity" => "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
         "stock" => "M3 8 12 3l9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8",
         "scan" => "M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M9 9h6v6H9z",

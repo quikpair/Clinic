@@ -1,23 +1,53 @@
 # 14 — Expenses module
 
-Module key `expenses`. Simple money-out tracking so the owner sees real profit per clinic.
+Module key `expenses`. Money going out, so the owner sees real profit per clinic. Built as step 2 of doc 13 §9.
+
+## 0. What exists today (checked in the code, 2026-12-26)
+
+- **Petty cash only:** the Drawer page writes category, amount and note to `expenses`, from the person's open drawer.
+- Rent and other bank payments can only be written as an account move with a note (Drawer › Accounts). They have no
+  category, and no report shows them as expenses.
+- No bill photo, monthly bills, unpaid bills, approval or profit view. The `expenses` module switch does nothing yet.
 
 ## 1. What it covers
-- **Expense entry:** date, clinic, category, paid to, amount, GST (optional), paid from (cash, bank, UPI), note,
-  **photo of the bill** (stored through the storage router, doc 04). Takes 15 seconds on the phone.
-- **Categories** (editable): rent, electricity, water, internet, staff salary (filled by payroll, doc 13), doctor
-  payouts, medical consumables, lab reagents, X-ray film/contrast, equipment repair and AMC, cleaning, printing,
-  marketing (ads), software, bank charges, other.
-- **Recurring expenses:** rent, internet, AMC — created each month by themselves, *Mark paid*.
-- **Petty cash book** per clinic: opening, cash in (from collection), cash out (expenses), closing; matches the
-  reception day close.
-- **Approval** (optional): above an amount set by the owner, the expense waits for clinic admin approval (app or WhatsApp).
-- **Vendors** with dues and payments (equipment suppliers, landlord, lab outsourcing partners).
-- Pharmacy and lab purchases stay in their own modules but show in the expense reports.
+
+- **Add expense:** date, clinic, category, paid to, amount, GST (optional), paid from (cash or bank account), note,
+  **photo of the bill** (storage router, doc 04).
+- **Categories** (editable): rent, electricity, water, internet, salaries (filled by doc 13), consumables, lab reagents,
+  film and contrast, repairs and AMC, cleaning, printing, marketing, software, bank charges, other.
+- **Paid now or to pay:** an unpaid bill has a due date and shows in *To pay* until **Mark paid**.
+- **Monthly bills** (rent, internet, AMC) are made each month as *to pay*.
+- **Approval** (optional): above an amount the owner sets, it waits for an administrator.
+- **Paid to:** a simple list of names with what is owed. Pharmacy suppliers stay in Pharmacy.
+- Petty cash stays in the Drawer exactly as it is, and shows in the same list.
 
 ## 2. Reports
-- **Profit view:** income (billing, pharmacy, lab, scans) − expenses, by month and by clinic.
-- Expenses by category / vendor / clinic, month-on-month, cash vs bank, export to Excel for the accountant.
+
+- **Profit** by month and clinic: collected (bills, pharmacy, lab, scans, less refunds) − expenses − doctors' payouts −
+  supplier payments. It is on money actually moved, and says so.
+- By category, clinic and paid to, compared with last month; Excel for the accountant.
 
 ## 3. Permissions
-`expenses.create`, `expenses.approve`, `expenses.reports`, `expenses.settings`.
+
+`expenses.create`, `expenses.approve`, `expenses.reports`. Default: company admin, clinic admin and accountant. Petty
+cash from one's own drawer keeps `payments.collect`.
+
+## 4. Data
+
+The existing `expenses` table is widened, not replaced:
+
+```
+expenses   + expense_date, category_id, payee_id, gst_amount, status (to_approve|to_pay|paid|cancelled), due_date,
+             paid_at, attachment_id, recurring_id, source (drawer|manual|recurring|payroll), source_id
+expense_categories, expense_payees, recurring_expenses
+```
+
+- Rows already there become `paid`, source `drawer`; their typed category is matched by name, else *Other*.
+- **Every place that adds up `expenses` must count `paid` only:** the account balances and statement
+  (`accounts.rs`, `FLOW`), the drawer sums (`cash.rs`) and the export. Otherwise an unpaid bill would lower the bank
+  balance.
+- Cash paid from an open drawer keeps `cash_shift_id`, so the day close still agrees.
+- Doctors' payouts, supplier payments and staff advances have their own rows. They are never copied into `expenses`,
+  so nothing is counted twice.
+- Old account moves noted as rent are not changed by themselves; an administrator can turn one into an expense, which
+  cancels the move in the same step.

@@ -22,7 +22,7 @@ struct Group {
     roles: &'static [Role],
 }
 
-const GROUPS: [Group; 8] = [
+const GROUPS: [Group; 9] = [
     Group { key: "visits", label: "Patients waiting and referred to me", kinds: &["queue.", "encounter.", "referral."], roles: &[Doctor, Nurse] },
     Group {
         key: "bookings",
@@ -41,6 +41,7 @@ const GROUPS: [Group; 8] = [
     Group { key: "scans", label: "Scans and reports", kinds: &["radiology."], roles: &[Doctor, RadiologyTechnician, Radiologist] },
     Group { key: "whatsapp", label: "WhatsApp chats", kinds: &["whatsapp."], roles: &[Receptionist, BookingOperator] },
     Group { key: "tasks", label: "Tasks for me", kinds: &["task."], roles: &Role::ALL },
+    Group { key: "attendance", label: "My attendance", kinds: &["attendance."], roles: &Role::ALL },
 ];
 
 fn group(kind: &str) -> Option<&'static str> {
@@ -75,6 +76,10 @@ fn words(kind: &str) -> &'static str {
         "whatsapp.message" => "New WhatsApp message",
         "whatsapp.handover" => "A WhatsApp chat needs a reply",
         "task.new" => "New task",
+        "attendance.ask" => "Still at work?",
+        "attendance.closed" => "You were checked out",
+        "attendance.request" => "Attendance to review",
+        "attendance.decided" => "Your attendance was checked",
         "record.opened" => "A patient's record was opened",
         k => match group(k) {
             Some("lab") => "Lab news",

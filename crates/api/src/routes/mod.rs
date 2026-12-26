@@ -3,8 +3,9 @@ pub(crate) mod account;
 pub(crate) mod accounts;
 pub(crate) mod admin;
 mod ai;
+pub(crate) mod attendance;
 mod billing;
-pub(crate) mod bills;
+mod bills;
 mod booking_steps;
 pub(crate) mod bookings;
 mod cash;
@@ -105,6 +106,7 @@ pub(crate) fn api() -> Router<AppState> {
         .merge(booking_steps::routes())
         .merge(ai::routes())
         .merge(tasks::routes())
+        .merge(attendance::routes())
         .merge(operations::routes())
         .merge(deploy::routes())
 }

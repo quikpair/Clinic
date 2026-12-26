@@ -118,6 +118,10 @@ pub const KINDS: [(&str, &str, &[&str]); 7] = [
             "help_sessions",
             "data_exports",
             "booking_forms",
+            "shifts",
+            "staff_shifts",
+            "attendance",
+            "attendance_requests",
         ],
     ),
 ];
@@ -133,6 +137,9 @@ const PARTS: &[&str] = &[
     "user_clinics",
     "whatsapp_messages",
     "booking_form_versions",
+    // Every check in and out is in Staff; what a manager writes is noted as "attendance".
+    "attendance_punches",
+    "attendance_refusals",
 ];
 
 /// "invoices" → "bill". Other tables: their own name without the underscores.
@@ -162,6 +169,8 @@ fn thing(table: &str) -> String {
         "help_sessions" => "this company to help",
         "data_exports" => "a data export",
         "booking_forms" => "booking steps",
+        "staff_shifts" => "staff member's shift",
+        "attendance_requests" => "attendance correction",
         "services" => "service",
         "service_prices" => "clinic price",
         "organizations" => "organisation",
@@ -237,7 +246,7 @@ fn detail(table: &str, row_id: &str, data: &Value) -> String {
 }
 
 /// Tables whose rows have a name people know: (table, how to read it from row `t`).
-const NAMED: [(&str, &str); 15] = [
+const NAMED: [(&str, &str); 19] = [
     ("services", "SELECT t.id, t.name FROM services t"),
     ("service_prices", "SELECT t.id, s.name FROM service_prices t JOIN services s ON s.id = t.service_id"),
     ("health_packages", "SELECT t.id, t.name FROM health_packages t"),
@@ -247,6 +256,10 @@ const NAMED: [(&str, &str); 15] = [
     ("clinics", "SELECT t.id, t.name FROM clinics t"),
     ("users", "SELECT t.id, t.name FROM users t"),
     ("user_roles", "SELECT t.id, u.name FROM user_roles t JOIN users u ON u.id = t.user_id"),
+    ("shifts", "SELECT t.id, t.name FROM shifts t"),
+    ("staff_shifts", "SELECT t.id, u.name FROM staff_shifts t JOIN users u ON u.id = t.user_id"),
+    ("attendance", "SELECT t.id, t.name FROM users t"),
+    ("attendance_requests", "SELECT t.id, u.name FROM attendance_requests t JOIN users u ON u.id = t.user_id"),
     ("practitioners", "SELECT t.id, t.name FROM practitioners t"),
     ("patients", "SELECT t.id, t.full_name FROM patients t"),
     ("invoices", "SELECT t.id, COALESCE(t.invoice_no, 'not issued yet') FROM invoices t"),

@@ -64,6 +64,8 @@ pub enum Permission {
     WhatsAppManage,
     /// Let an AI assistant (Claude, ChatGPT…) act as this person.
     AiConnect,
+    /// Staff module: see, correct and approve attendance (doc 13).
+    HrmAttendance,
     WhatsAppReply,
 }
 
@@ -192,7 +194,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 35] = [
+    pub const ALL: [Permission; 36] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -228,6 +230,7 @@ impl Permission {
         Permission::WhatsAppReply,
         Permission::WhatsAppManage,
         Permission::AiConnect,
+        Permission::HrmAttendance,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -267,6 +270,7 @@ impl Permission {
             Permission::WhatsAppReply => "whatsapp.reply",
             Permission::WhatsAppManage => "whatsapp.manage",
             Permission::AiConnect => "ai.connect",
+            Permission::HrmAttendance => "hrm.attendance",
         }
     }
 
@@ -312,6 +316,7 @@ impl Permission {
             Permission::WhatsAppReply => "Reply to patients on WhatsApp",
             Permission::WhatsAppManage => "Connect and manage the WhatsApp number",
             Permission::AiConnect => "Connect an AI assistant that acts as them",
+            Permission::HrmAttendance => "See and correct everyone's attendance",
         }
     }
 
@@ -340,6 +345,7 @@ impl Permission {
             | Permission::PharmacyApproveTransfers => "Pharmacy",
             Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",
             Permission::AiConnect => "AI assistants",
+            Permission::HrmAttendance => "Staff",
         }
     }
 }
