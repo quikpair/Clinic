@@ -29,6 +29,8 @@ pub struct ClinicInfo {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Session {
+    /// Empty when the sign-in was taken up again after a refresh (`/me` never sends it).
+    #[serde(default)]
     pub token: String,
     pub user: User,
     pub clinic: ClinicInfo,

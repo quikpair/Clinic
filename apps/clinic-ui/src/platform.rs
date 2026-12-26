@@ -182,10 +182,12 @@ fn confirm(text: &str) -> bool {
 pub fn PlatformApp() -> impl IntoView {
     let pf = Pf { me: RwSignal::new(None), view: RwSignal::new(View::Overview) };
     provide_context(pf);
+    let resuming = RwSignal::new(api::resume());
     view! {
         <style>{CSS}</style>
         <div class="app">
             {move || match pf.me.get() {
+                None if resuming.get() => view! { <crate::app::Resume path="/platform/me" resuming=resuming signed_in=pf.me/> }.into_any(),
                 None => view! { <SignIn/> }.into_any(),
                 Some(me) => view! { <Shell me=me/> }.into_any(),
             }}
@@ -276,6 +278,24 @@ fn Shell(me: Me) -> impl IntoView {
         (View::Logs, "Logs", "log"),
         (View::Activity, "Activity", "activity"),
     ];
+    // A refresh comes back to the same page; an open company goes back to the list.
+    if let Some(l) = api::last_page()
+        && let Some((v, ..)) = tabs.iter().find(|(_, label, _)| *label == l)
+    {
+        view.set(v.clone());
+    }
+    {
+        let tabs = tabs.clone();
+        Effect::new(move |_| {
+            let cur = match view.get() {
+                View::New | View::Company(_) => View::Companies,
+                v => v,
+            };
+            if let Some((_, label, _)) = tabs.iter().find(|(v, ..)| *v == cur) {
+                api::keep_page(label);
+            }
+        });
+    }
     let nav = move || {
         tabs.iter()
             .cloned()

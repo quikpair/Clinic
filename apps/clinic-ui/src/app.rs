@@ -197,9 +197,14 @@ pub fn HelpApp() -> impl IntoView {
         let _ = h.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/help"));
     }
     spawn_local(async move {
-        match api::post::<Session>("/auth/help", json!({"code": code})).await {
+        // The code works once; after a refresh the tab still has its own sign-in.
+        let again = code.is_empty() && api::resume();
+        let opened = if again { api::get::<Session>("/me").await } else { api::post::<Session>("/auth/help", json!({"code": code})).await };
+        match opened {
             Ok(s) => {
-                api::set_token(Some(s.token.clone()));
+                if !again {
+                    api::set_token(Some(s.token.clone()));
+                }
                 said.set("You have left the company. You can close this tab.".into());
                 session.set(Some(s));
             }
@@ -221,12 +226,55 @@ pub fn HelpApp() -> impl IntoView {
 pub fn App() -> impl IntoView {
     let session = RwSignal::new(None::<Session>);
     provide_context(Ctx { session });
+    let resuming = RwSignal::new(api::resume());
     view! {
         <style>{CSS}</style>
         <div class="app">
             {move || match session.get() {
+                None if resuming.get() => view! { <Resume path="/me" resuming=resuming signed_in=session/> }.into_any(),
                 None => view! { <pages::login::Login/> }.into_any(),
                 Some(s) => view! { <Shell session=s/> }.into_any(),
+            }}
+        </div>
+    }
+}
+
+/// After a refresh: ask who this tab is signed in as. Only an ended sign-in goes to the sign-in page; with no
+/// connection the tab keeps its sign-in and offers to try again.
+#[component]
+pub fn Resume<T>(path: &'static str, resuming: RwSignal<bool>, signed_in: RwSignal<Option<T>>) -> impl IntoView
+where
+    T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
+{
+    let error = RwSignal::new(None::<String>);
+    let ask = move || {
+        error.set(None);
+        spawn_local(async move {
+            match api::get::<T>(path).await {
+                Ok(v) => {
+                    signed_in.set(Some(v));
+                    resuming.set(false);
+                }
+                Err(e) if e == api::SIGNED_OUT => {
+                    api::set_token(None);
+                    resuming.set(false);
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+    ask();
+    view! {
+        <div class="resume">
+            {move || match error.get() {
+                None => view! { <p class="muted" role="status">"Opening ClinicFlow…"</p> }.into_any(),
+                Some(e) => view! {
+                    <div class="empty" role="alert">
+                        <p class="empty-title">"Could not open ClinicFlow"</p>
+                        <p class="muted">{e}</p>
+                    </div>
+                    <button class="btn primary" on:click=move |_| ask()>"Try again"</button>
+                }.into_any(),
             }}
         </div>
     }
@@ -243,7 +291,9 @@ fn Shell(session: Session) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let allowed = pages_for(&session);
     let first = allowed.first().copied().unwrap_or(Page::Today);
-    let page = RwSignal::new(first);
+    let last = api::last_page().and_then(|l| allowed.iter().copied().chain([Page::Account]).find(|p| p.label() == l));
+    let page = RwSignal::new(last.unwrap_or(first));
+    Effect::new(move |_| api::keep_page(page.get().label()));
     provide_context(Nav { page, consult: RwSignal::new(None), patient: RwSignal::new(None) });
     let notes = RwSignal::new(Vec::<Notification>::new());
     let unread = RwSignal::new(0usize);
