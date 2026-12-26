@@ -7,7 +7,7 @@ use crate::api::q;
 use crate::app::Ctx;
 use clinicflow_domain::booking::add_days;
 use clinicflow_domain::report::{Cell, Kind, Table, show};
-use clinicflow_ui_kit::{Chips, Empty, ErrorNote};
+use clinicflow_ui_kit::{Empty, ErrorNote, Filter, FilterBar, Pick};
 use leptos::prelude::*;
 use serde::Deserialize;
 use wasm_bindgen::JsCast;
@@ -177,6 +177,20 @@ pub fn ReportsPage() -> impl IntoView {
         }
     };
 
+    let periods = Signal::derive(|| {
+        [("month", "This month"), ("last", "Last month"), ("week", "Last 7 days"), ("custom", "Choose dates")]
+            .map(|(k, t)| (k.to_owned(), t.to_owned()))
+            .to_vec()
+    });
+    let custom = Signal::derive(move || period.get() == "custom");
+    let many = Signal::derive(move || clinics.with(|c| c.as_ref().is_some_and(|c| c.clinics.len() > 1)));
+    let clinic_options = Signal::derive(move || {
+        let Some(list) = clinics.get() else { return vec![] };
+        let mut opts = if list.all { vec![(String::new(), "All clinics".to_owned())] } else { vec![] };
+        opts.extend(list.clinics.into_iter().map(|c| (c.id, c.name)));
+        opts
+    });
+
     view! {
         <div class="settings reports">
         <nav class="set-nav no-print" aria-label="Reports">
@@ -188,19 +202,9 @@ pub fn ReportsPage() -> impl IntoView {
             }).collect_view()}
         </nav>
         <div class="set-body">
-            <div class="bill-filters">
-                <Chips options=vec![("month".into(), "This month".into()), ("last".into(), "Last month".into()), ("week".into(), "Last 7 days".into()), ("custom".into(), "Choose dates".into())] selected=period label="Period"/>
-                <Show when=move || period.get() == "custom">
-                    <label class="inline-field">"From"<input class="input" type="date" prop:value=move || from.get() on:change=move |ev| from.set(event_target_value(&ev))/></label>
-                    <label class="inline-field">"To"<input class="input" type="date" prop:value=move || to.get() on:change=move |ev| to.set(event_target_value(&ev))/></label>
-                </Show>
-                {move || clinics.get().filter(|c| c.clinics.len() > 1).map(|list| view! {
-                    <label class="inline-field">"Clinic"<select class="input" on:change=move |ev| clinic.set(event_target_value(&ev))>
-                        {list.all.then(|| view! { <option value="">"All clinics"</option> })}
-                        {list.clinics.into_iter().map(|c| view! { <option value=c.id>{c.name}</option> }).collect_view()}
-                    </select></label>
-                })}
-            </div>
+            <FilterBar filters=vec![Filter::day("From", from).when(custom), Filter::day("To", to).when(custom), Filter::choice("Clinic", clinic, clinic_options).when(many)]>
+                <Pick options=periods selected=period label="Period" usual="month"/>
+            </FilterBar>
             <ErrorNote error=error/>
             <div class="spread">
                 <div><h2 class="report-title">{title}</h2><p class="muted">{move || format!("{} to {}", long_day(&from.get()), long_day(&to.get()))}</p></div>

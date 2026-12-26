@@ -4,7 +4,7 @@ use crate::api::{self, Data, q};
 use crate::app::Ctx;
 use crate::model::{EncounterRow, Patient, Practitioner};
 use crate::util::clock;
-use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon};
+use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, Pick};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -63,6 +63,11 @@ pub fn Today() -> impl IntoView {
         load();
     });
 
+    let doctor_options = Signal::derive(move || {
+        let mut opts = vec![(String::new(), "All doctors".to_owned())];
+        opts.extend(doctors.get().into_iter().map(|d| (d.id, d.name)));
+        opts
+    });
     let count = move |of: &[&str]| rows.get().iter().filter(|v| of.contains(&v.status.as_str())).count();
 
     view! {
@@ -96,11 +101,7 @@ pub fn Today() -> impl IntoView {
                 </dl>
             </section>
             <div class="toolbar">
-                {move || {
-                    let mut opts = vec![(String::new(), "All doctors".to_owned())];
-                    opts.extend(doctors.get().into_iter().map(|d| (d.id, d.name)));
-                    view! { <Chips options=opts selected=doctor label="Doctor"/> }
-                }}
+                <Pick options=doctor_options selected=doctor label="Doctor"/>
                 {may_check_in.then(|| view! { <button class="btn primary" on:click=move |_| checking_in.set(true)><Icon name="plus"/>"Check in"</button> })}
             </div>
             <ErrorNote error=error/>

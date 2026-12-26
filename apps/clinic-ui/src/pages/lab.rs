@@ -186,14 +186,6 @@ fn LabWork(on_lists: Callback<()>) -> impl IntoView {
     let reload = Callback::new(move |_| load());
     view! {
         <div class="page">
-            <div class="toolbar">
-                <input class="input grow" type="search" placeholder="Scan a barcode, or search order no., MRN, name, phone" aria-label="Search lab orders"
-                    prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
-                    on:keydown=move |ev| if ev.key() == "Enter" { load(); }/>
-                {expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.is(&["lab_manager"]))).then(|| view! { <button class="btn" on:click=move |_| on_lists.run(())>"Tests and prices"</button> })}
-                <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New lab order"</button>
-            </div>
-            <ErrorNote error=error/>
             <div class="tabs stages" role="radiogroup" aria-label="Stage">
                 {move || stages.get().into_iter().map(|s| {
                     let key = s.key.clone();
@@ -206,6 +198,14 @@ fn LabWork(on_lists: Callback<()>) -> impl IntoView {
                     }
                 }).collect_view()}
             </div>
+            <div class="toolbar">
+                <input class="input grow" type="search" placeholder="Scan a barcode, or search order no., MRN, name, phone" aria-label="Search lab orders"
+                    prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
+                    on:keydown=move |ev| if ev.key() == "Enter" { load(); }/>
+                {expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.is(&["lab_manager"]))).then(|| view! { <button class="btn" on:click=move |_| on_lists.run(())>"Tests and prices"</button> })}
+                <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New lab order"</button>
+            </div>
+            <ErrorNote error=error/>
             <div class="lab-split" style="--cols:76px minmax(180px,1.6fr) minmax(140px,1fr) minmax(200px,2.4fr) 120px" class:has-open=move || open.get().is_some()>
                 <div class="panel lab-list">
                     {move || match cards.get() {
