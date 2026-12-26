@@ -103,7 +103,9 @@ pub fn Patients() -> impl IntoView {
             Err(e) => ctx.check(&e),
         }
     });
-    let open = RwSignal::new(None::<String>);
+    let nav = expect_context::<crate::app::Nav>();
+    let open = RwSignal::new(nav.patient.get_untracked());
+    nav.patient.set(None);
     view! {
         {move || match (open.get(), options.get()) {
             (_, None) => super::settings::loading(),
@@ -128,6 +130,7 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
     // Register sheet: None closed; Some((phone, unknown)).
     let register = RwSignal::new(None::<(String, bool)>);
     let check_in = RwSignal::new(None::<Patient>);
+    let may_check_in = super::today::may_check_in();
     let doctors = RwSignal::new(Vec::<Practitioner>::new());
     spawn_local(async move {
         if let Ok(d) = api::get::<Data<Vec<Practitioner>>>("/practitioners").await {
@@ -211,7 +214,7 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
                                             <strong>{c.name.clone()}</strong>" "<span class="mono muted small">{c.mrn.clone()}</span>
                                             <div class="sub">{card_line(&c)}</div>
                                         </button>
-                                        <button class="btn small" on:click=move |_| check_in.set(Some(p.clone()))>"Check in"</button>
+                                        {may_check_in.then(|| view! { <button class="btn small" on:click=move |_| check_in.set(Some(p.clone()))>"Check in"</button> })}
                                     </div>
                                 }
                             }).collect_view()}
@@ -1273,6 +1276,8 @@ struct Doc {
     mime: String,
     classification: String,
     here: bool,
+    #[serde(default)]
+    show_in_portal: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -1283,6 +1288,8 @@ struct Docs {
 
 #[component]
 fn Documents(id: String, o: Options, sheet: RwSignal<Open>) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let portal = o.can_edit && ctx.session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("patient_portal")));
     let list = RwSignal::new(None::<Docs>);
     let error = RwSignal::new(None::<String>);
     let pid = id.clone();
@@ -1299,6 +1306,7 @@ fn Documents(id: String, o: Options, sheet: RwSignal<Open>) -> impl IntoView {
     let cats = o.categories.clone();
     let label = move |k: &str| cats.iter().find(|c| c.key == k).map(|c| c.label.clone()).unwrap_or_else(|| k.to_owned());
     let did = id.clone();
+    let again = reload.clone();
     view! {
         <div class="panel">
             <div class="section spread">
@@ -1314,6 +1322,7 @@ fn Documents(id: String, o: Options, sheet: RwSignal<Open>) -> impl IntoView {
                         return view! { <Empty title="No documents" hint="Upload lab reports, scans, old records or ID proof."/> {hidden} }.into_any();
                     }
                     let label = label.clone();
+                    let reload = again.clone();
                     view! {
                         <div class="list">{d.documents.into_iter().map(|x| {
                             let (pid, xid) = (did.clone(), x.id.clone());
@@ -1323,6 +1332,20 @@ fn Documents(id: String, o: Options, sheet: RwSignal<Open>) -> impl IntoView {
                                     <span class="grow"><strong>{x.title.clone()}</strong>
                                         <div class="sub">{format!("{} · {} · {kind}", label(&x.category), x.document_date.clone().unwrap_or_else(|| ago_text(x.created_at)))}</div></span>
                                     {(x.classification == "clinical").then(|| view! { <Badge tone="info">"Clinical"</Badge> })}
+                                    {portal.then(|| {
+                                        let (path, reload) = (format!("/patients/{pid}/documents/{xid}/portal"), reload.clone());
+                                        let on = RwSignal::new(x.show_in_portal == 1);
+                                        view! { <label class="check"><input type="checkbox" prop:checked=move || on.get() on:change=move |ev| {
+                                            let (path, reload, want) = (path.clone(), reload.clone(), event_target_checked(&ev));
+                                            on.set(want);
+                                            spawn_local(async move {
+                                                if let Err(e) = api::post::<Value>(&path, json!({"on": want})).await {
+                                                    error.set(Some(e));
+                                                    reload();
+                                                }
+                                            });
+                                        }/>"Show in portal"</label> }
+                                    })}
                                     {if x.here {
                                         view! { <button class="btn small" on:click=move |_| {
                                             let (pid, xid) = (pid.clone(), xid.clone());
@@ -1436,6 +1459,7 @@ fn table_label(t: &str) -> &'static str {
         "invoices" => "Bills",
         "payments" | "refunds" => "Payments",
         "scan_orders" => "Scans",
+        "tasks" => "Tasks",
         "patient_messages" => "Messages",
         "patient_identifiers" => "Numbers",
         "patient_clinics" => "Clinics",
@@ -1451,6 +1475,7 @@ fn table_label(t: &str) -> &'static str {
         "clinical_notes" => "Doctor's notes",
         "conditions" => "Diagnoses",
         "allergies" => "Allergies",
+        "procedures" => "Procedures",
         "follow_ups" => "Follow-ups",
         "lab_orders" | "lab_reports" => "Lab",
         _ => "History",

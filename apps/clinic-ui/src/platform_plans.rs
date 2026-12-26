@@ -2,11 +2,11 @@
 
 use crate::api::{self, Data};
 use crate::pages::lists::rupees;
-use crate::pages::plan::{Agreed, Bill, Limits, Subscription, Usage, bill_badge, use_rows};
-use crate::pages::settings::{Sheet, get_str, text, text_with, tick};
+use crate::pages::plan::{Bill, Limits, Subscription, Usage, bill_badge, use_rows};
+use crate::pages::settings::{Sheet, get_str, select, text, text_with, tick};
 use crate::platform::{Module, ModulePicker, load_modules};
 use crate::util::day_text;
-use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, parse_rupees, rs};
+use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, parse_rupees, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -22,6 +22,36 @@ struct Plan {
     trial_days: i64,
     is_public: bool,
     is_active: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Addon {
+    id: String,
+    name: String,
+    price: i64,
+    gives: String,
+    amount: i64,
+    is_active: i64,
+    companies: i64,
+}
+
+impl Addon {
+    /// "+1 clinic", "Pharmacy on".
+    fn what(&self, all: &[Module]) -> String {
+        if let Some(m) = self.gives.strip_prefix("module:") {
+            return format!("{} on", all.iter().find(|x| x.key == m).map(|x| x.label.as_str()).unwrap_or(m));
+        }
+        let (one, many) = match self.gives.as_str() {
+            "clinics" => ("clinic", "clinics"),
+            "doctors" => ("doctor", "doctors"),
+            "staff" => ("staff login", "staff logins"),
+            "screens" => ("TV or kiosk", "TVs or kiosks"),
+            "whatsapp" => ("WhatsApp number", "WhatsApp numbers"),
+            "patients" => ("patient", "patients"),
+            _ => ("booking a month", "bookings a month"),
+        };
+        format!("+{} {}", self.amount, if self.amount == 1 { one } else { many })
+    }
 }
 
 const LIMITS: [(&str, &str); 7] = [
@@ -89,6 +119,7 @@ pub fn PlansPage(on_error: Callback<String>) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
     let open = RwSignal::new(None::<Option<Plan>>);
+    let show = RwSignal::new("plans".to_string());
     let load = move || {
         spawn_local(async move {
             match api::get::<Data<Vec<Plan>>>("/platform/plans").await {
@@ -112,8 +143,10 @@ pub fn PlansPage(on_error: Callback<String>) -> impl IntoView {
     });
     view! {
         <div class="page">
+            <Chips options=[("addons", "Add-ons"), ("plans", "Plans"), ("bills", "Bills")].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec() selected=show label="Show"/>
             <ErrorNote error=error/>
-            <div class="panel">
+            <Show when=move || show.get() == "addons"><Addons/></Show>
+            <Show when=move || show.get() == "plans"><div class="panel">
                 <div class="section spread"><span class="section-title">"Plans"</span>
                     <button class="btn primary" on:click=move |_| open.set(Some(None))><Icon name="plus"/>"New plan"</button></div>
                 <div class="list">{move || plans.get().unwrap_or_default().into_iter().map(|p| {
@@ -132,13 +165,147 @@ pub fn PlansPage(on_error: Callback<String>) -> impl IntoView {
                         </button>
                     }
                 }).collect_view()}</div>
-            </div>
-            <div class="panel">
+            </div></Show>
+            <Show when=move || show.get() == "bills"><div class="panel">
                 <div class="section"><span class="section-title">"Bills to companies"</span></div>
                 <BillList bills=Signal::derive(move || bills.get().unwrap_or_default()) named=true busy=busy error=error changed=Callback::new(move |()| load())/>
-            </div>
+            </div></Show>
         </div>
         {move || open.get().map(|p| view! { <PlanSheet plan=p on_close=close/> })}
+    }
+}
+
+#[component]
+fn Addons() -> impl IntoView {
+    let list = RwSignal::new(None::<Vec<Addon>>);
+    let error = RwSignal::new(None::<String>);
+    let open = RwSignal::new(None::<Option<Addon>>);
+    let all = RwSignal::new(Vec::<Module>::new());
+    load_modules(all);
+    let load = move || {
+        spawn_local(async move {
+            match api::get::<Data<Vec<Addon>>>("/platform/addons").await {
+                Ok(d) => list.set(Some(d.data)),
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+    load();
+    let close = Callback::new(move |changed: bool| {
+        set_timeout(move || open.set(None), std::time::Duration::ZERO);
+        if changed {
+            load();
+        }
+    });
+    view! {
+        <div class="panel">
+            <div class="section"><div class="spread"><span class="section-title">"Add-ons"</span>
+                <button class="btn primary" on:click=move |_| open.set(Some(None))><Icon name="plus"/>"New add-on"</button></div>
+                <p class="muted">"Give one company a little more without a bigger plan."</p>
+                <ErrorNote error=error/></div>
+            {move || list.get().map(|v| if v.is_empty() {
+                view! { <Empty title="No add-ons yet" hint="For example an extra clinic, or one more module."/> }.into_any()
+            } else {
+                view! { <div class="list">{v.into_iter().map(|a| {
+                    let a2 = a.clone();
+                    let sub = format!("{}, {} a month, {}", all.with(|m| a.what(m)), rs(a.price), if a.companies == 1 { "1 company".into() } else { format!("{} companies", a.companies) });
+                    view! { <div class="li"><span class="grow"><strong>{a.name}</strong><div class="sub">{sub}</div></span>
+                        {(a.is_active == 0).then(|| view! { <Badge tone="plain">"Not in use"</Badge> })}
+                        <button class="btn small" on:click=move |_| open.set(Some(Some(a2.clone())))>"Change"</button></div> }
+                }).collect_view()}</div> }.into_any()
+            })}
+        </div>
+        {move || open.get().map(|a| view! { <AddonSheet addon=a all=all on_close=close/> })}
+    }
+}
+
+#[component]
+fn AddonSheet(addon: Option<Addon>, all: RwSignal<Vec<Module>>, on_close: Callback<bool>) -> impl IntoView {
+    let form = RwSignal::new(match &addon {
+        Some(a) => json!({"name": a.name, "price": rupees(Some(a.price)), "gives": a.gives, "amount": a.amount.to_string(), "active": a.is_active == 1}),
+        None => json!({"name": "", "price": "", "gives": "clinics", "amount": "1", "active": true}),
+    });
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let title = if addon.is_some() { "Change add-on" } else { "New add-on" };
+    let path = addon.map(|a| format!("/platform/addons/{}", a.id)).unwrap_or_else(|| "/platform/addons".into());
+    let is_module = move || get_str(form, "gives").starts_with("module:");
+    let keep = move |_| {
+        let Some(price) = parse_rupees(&get_str(form, "price")) else { return error.set(Some("Type the price in rupees".into())) };
+        let amount = if is_module() { Some(1) } else { get_str(form, "amount").trim().parse::<i64>().ok() };
+        let Some(amount) = amount else { return error.set(Some("Type how many it adds".into())) };
+        let f = form.get_untracked();
+        let body = json!({"name": f["name"], "price": price, "gives": f["gives"], "amount": amount, "is_active": i64::from(f["active"] == true)});
+        send(path.clone(), body, busy, error, move |_| on_close.run(true));
+    };
+    view! {
+        <Sheet title=title on_close=Callback::new(move |_| on_close.run(false))>
+            <div class="sheet-body">
+                {text("Name", form, "name")}
+                {text("Price a month ₹", form, "price")}
+                {move || {
+                    let mut what: Vec<(String, String)> = LIMITS.iter().map(|(k, l)| ((*k).to_owned(), format!("More: {}", l.split(" (").next().unwrap_or(l).to_lowercase().replace("tvs", "TVs").replace("whatsapp", "WhatsApp")))).collect();
+                    what.extend(all.get().into_iter().map(|m| (format!("module:{}", m.key), format!("Module: {}", m.label))));
+                    select("What it gives", form, "gives", what)
+                }}
+                {move || (!is_module()).then(|| text("How many", form, "amount"))}
+                {tick("In use", form, "active")}
+                <p class="muted small">"Companies that already have this add-on keep the price they agreed to."</p>
+                <ErrorNote error=error/>
+            </div>
+            <div class="sheet-foot"><button class="btn primary" disabled=move || busy.get() on:click=keep>"Save add-on"</button></div>
+        </Sheet>
+    }
+}
+
+/// Super admin › Company › Plan: its add-ons, what they cost together, and adding one.
+#[component]
+fn CompanyAddons(company: String, sub: Subscription, busy: RwSignal<bool>, error: RwSignal<Option<String>>, changed: Callback<String>) -> impl IntoView {
+    let id = StoredValue::new(company);
+    let offered = RwSignal::new(Vec::<Addon>::new());
+    let all = RwSignal::new(Vec::<Module>::new());
+    load_modules(all);
+    spawn_local(async move {
+        if let Ok(d) = api::get::<Data<Vec<Addon>>>("/platform/addons").await {
+            offered.set(d.data.into_iter().filter(|a| a.is_active == 1).collect());
+        }
+    });
+    let form = RwSignal::new(json!({"addon_id": "", "quantity": "1"}));
+    let monthly = sub.monthly;
+    let has = !sub.addons.is_empty();
+    let add = move |_| {
+        let Ok(n) = get_str(form, "quantity").trim().parse::<i64>() else { return error.set(Some("Type how many".into())) };
+        let body = json!({"addon_id": get_str(form, "addon_id"), "quantity": n});
+        send(format!("/platform/companies/{}/addons", id.get_value()), body, busy, error, move |_| changed.run("Add-on added. It is on the next bill.".into()));
+    };
+    let picked = move || offered.with(|o| o.iter().find(|a| a.id == get_str(form, "addon_id")).cloned());
+    view! {
+        <div class="section"><span class="section-title">"Add-ons"</span>
+            {has.then(|| view! { <div class="list">{sub.addons.into_iter().map(|a| {
+                let row = a.id.clone();
+                let ending = a.ends_on.clone();
+                view! { <div class="li"><span class="grow"><strong>{a.words()}</strong><div class="sub">{match &ending { Some(d) => format!("Removed, ends {}", day_text(d)), None => format!("{} a month", rs(a.price * a.quantity)) }}</div></span>
+                    {ending.is_none().then(|| view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| {
+                        if window().confirm_with_message("Remove this add-on? It stays until the paid month ends.").unwrap_or(false) {
+                            send(format!("/platform/companies/{}/addons/{row}/remove", id.get_value()), json!({}), busy, error, move |_| changed.run("Add-on removed".into()));
+                        }
+                    }>"Remove"</button> })}</div> }
+            }).collect_view()}</div>
+            <div class="spread"><strong>"Plan and add-ons"</strong><span><strong>{rs(monthly)}</strong><span class="muted">" a month, from the next bill"</span></span></div> })}
+            {move || {
+                let o = offered.get();
+                if o.is_empty() {
+                    return view! { <p class="muted">"Make add-ons in Plans, Add-ons."</p> }.into_any();
+                }
+                let list: Vec<(String, String)> = std::iter::once((String::new(), "Choose".to_owned()))
+                    .chain(o.iter().map(|a| (a.id.clone(), format!("{} ({}, {} a month)", a.name, all.with(|m| a.what(m)), rs(a.price))))).collect();
+                view! { {select("Add an add-on", form, "addon_id", list)} }.into_any()
+            }}
+            {move || picked().map(|a| view! {
+                {(!a.gives.starts_with("module:")).then(|| text("How many", form, "quantity"))}
+                <div class="row-end"><button class="btn primary" disabled=move || busy.get() on:click=add>"Add"</button></div>
+            })}
+        </div>
     }
 }
 
@@ -289,7 +456,8 @@ pub fn CompanyPlan(company: String, sub: Subscription, modules: String, bills: V
             s
         }
     };
-    let now_limits = now.map(|a: Agreed| a.limits).unwrap_or_default();
+    let now_limits = if now.is_some() { sub.limits.clone() } else { Limits::default() };
+    let extras = has.then(|| sub.clone());
     view! {
         <div class="panel">
             <div class="section">
@@ -323,6 +491,7 @@ pub fn CompanyPlan(company: String, sub: Subscription, modules: String, bills: V
                     </div>
                 </div>
             </Show>
+            {extras.map(|sub| view! { <CompanyAddons company=id.get_value() sub=sub busy=busy error=error changed=changed/> })}
             {has.then(|| view! { <BillList bills=Signal::derive(move || bills.clone()) named=false busy=busy error=error changed=Callback::new(move |()| changed.run("Bill closed".into()))/> })}
         </div>
     }

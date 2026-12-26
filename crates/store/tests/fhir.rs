@@ -13,6 +13,7 @@ fn required(kind: &str) -> &'static [&'static str] {
         "Appointment" => &["status", "participant", "start"],
         "Encounter" => &["status", "class", "subject"],
         "Condition" => &["subject", "code", "clinicalStatus", "category"],
+        "Procedure" => &["status", "subject", "code"],
         "AllergyIntolerance" => &["patient", "code"],
         "Observation" => &["status", "code", "subject", "effectiveDateTime"],
         "MedicationRequest" => &["status", "intent", "medicationCodeableConcept", "subject"],
@@ -152,6 +153,8 @@ async fn records_are_well_formed() {
     let visit: String = sqlx::query_scalar(&db.sql("SELECT id FROM encounters WHERE patient_id = ? LIMIT 1")).bind(&me).fetch_one(db.pool()).await.unwrap();
     let diagnosis = serde_json::from_value(serde_json::json!({"code": "E11.9", "text": "Type 2 diabetes"})).unwrap();
     clinical::add_diagnosis(&db, &visit, &diagnosis, None).await.unwrap();
+    let dressing = clinical::ProcedureIn { text: "Wound dressing".into(), code: None, note: Some("Left foot".into()) };
+    clinical::add_procedure(&db, &visit, &dressing, None).await.unwrap();
     let scan = radiology::catalog(&db).await.unwrap().remove(0).id;
     let new: radiology::NewScanOrder = serde_json::from_value(serde_json::json!({"patient_id": me, "scans": [scan]})).unwrap();
     let mut tx = db.begin().await.unwrap();

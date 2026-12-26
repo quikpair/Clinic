@@ -59,6 +59,8 @@ impl Company {
 
 #[derive(Clone, Debug, Deserialize)]
 struct Overview {
+    #[serde(default)]
+    backup_warning: Option<String>,
     companies: i64,
     in_common: i64,
     in_own: i64,
@@ -70,8 +72,8 @@ struct Overview {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Module {
-    key: String,
-    label: String,
+    pub key: String,
+    pub label: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -106,6 +108,9 @@ enum View {
     Company(String),
     Plans,
     Storage,
+    Backups,
+    Server,
+    Logs,
     Activity,
 }
 
@@ -151,6 +156,11 @@ fn action_text(a: &str) -> &'static str {
         "plan.next" => "Chose the plan for next month",
         "plan.waits" => "Next plan waits: too much in use",
         "plan.change_requested" => "Asked to change plan",
+        "addon.save" => "Saved an add-on",
+        "addon.add" => "Added an add-on",
+        "addon.remove" => "Removed an add-on",
+        "backup.now" => "Started a backup",
+        "logs.download" => "Downloaded a day of the log",
         "bill.paid" => "Bill paid",
         "bill.cancelled" => "Cancelled a bill",
         "storage.save" => "Saved a storage account",
@@ -252,11 +262,14 @@ fn Shell(me: Me) -> impl IntoView {
             pf.me.set(None);
         })
     };
-    let tabs: [(View, &'static str, &'static str); 5] = [
+    let tabs: [(View, &'static str, &'static str); 8] = [
         (View::Overview, "Overview", "overview"),
         (View::Companies, "Companies", "companies"),
         (View::Plans, "Plans", "billing"),
         (View::Storage, "File storage", "stock"),
+        (View::Backups, "Backups", "database"),
+        (View::Server, "Server", "server"),
+        (View::Logs, "Logs", "log"),
         (View::Activity, "Activity", "activity"),
     ];
     let nav = move || {
@@ -287,6 +300,9 @@ fn Shell(me: Me) -> impl IntoView {
         View::Company(_) => "Company",
         View::Plans => "Plans and bills",
         View::Storage => "File storage",
+        View::Backups => "Backups",
+        View::Server => "Server",
+        View::Logs => "Logs",
         View::Activity => "Activity",
     };
     let who = format!("{} ({})", me.admin.name, me.admin.email);
@@ -318,6 +334,9 @@ fn Shell(me: Me) -> impl IntoView {
                     View::Company(id) => view! { <CompanyPage id=id places=places/> }.into_any(),
                     View::Plans => view! { <crate::platform_plans::PlansPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Storage => view! { <crate::platform_storage::StoragePage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
+                    View::Backups => view! { <crate::platform_ops::BackupsPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
+                    View::Server => view! { <crate::platform_ops::ServerPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
+                    View::Logs => view! { <crate::platform_ops::LogsPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Activity => view! { <Activity/> }.into_any(),
                 }}
             </main>
@@ -351,6 +370,7 @@ fn OverviewPage() -> impl IntoView {
                 let common = o.common_database.clone().unwrap_or_else(|| "Not set up on this server (SHARED_DATABASE_URL)".into());
                 let ours = o.our_server.clone().unwrap_or_else(|| "Not set up on this server (TENANT_DATABASE_SERVER)".into());
                 view! {
+                    {o.backup_warning.clone().map(|w| view! { <div class="note bad spread" role="alert"><span>{w}</span><button class="btn small" on:click=move |_| pf.view.set(View::Backups)>"See backups"</button></div> })}
                     <dl class="kpis">
                         <div class="kpi"><dt>"Companies"</dt><dd>{o.companies}</dd></div>
                         <div class="kpi"><dt>"In the common database"</dt><dd>{o.in_common}</dd></div>

@@ -517,6 +517,7 @@ async fn medicine(tx: &mut Tx, r: &Row<'_>) -> Result<Done> {
     })?;
     let reorder = r.read("reorder_level", "Reorder level", |n| import::whole(n).filter(|n| *n >= 0))?;
     let (generic, hsn) = (r.text("generic_name"), r.text("hsn_code"));
+    let barcodes: Vec<String> = r.text("barcode").map(|b| b.split([',', ';', ' ']).filter(|b| !b.is_empty()).map(String::from).collect()).unwrap_or_default();
     if let Some(id) = existing(tx, "medicines", &code, &name).await? {
         let mut set = vec![("pack_size", V::N(Some(pack))), ("is_active", V::N(Some(1)))];
         let texts = [("generic_name", &generic), ("hsn_code", &hsn), ("form", &form), ("schedule", &schedule)];
@@ -527,6 +528,15 @@ async fn medicine(tx: &mut Tx, r: &Row<'_>) -> Result<Done> {
             set.push(("requires_prescription", V::N(Some(i64::from(s != "otc")))));
         }
         update(tx, "medicines", &id, &set).await?;
+        // A file adds barcodes; it never takes one off.
+        if !barcodes.is_empty() {
+            let mut all: Vec<String> = sqlx::query_scalar(&tx.sql("SELECT barcode FROM medicine_barcodes WHERE medicine_id = ? AND deleted_at IS NULL"))
+                .bind(&id)
+                .fetch_all(&mut *tx.tx)
+                .await?;
+            all.extend(barcodes);
+            stock::set_barcodes(tx, &id, &all).await?;
+        }
         return Ok(Done::Updated);
     }
     let form = form.unwrap_or_else(|| "tablet".into());
@@ -550,6 +560,7 @@ async fn medicine(tx: &mut Tx, r: &Row<'_>) -> Result<Done> {
         reorder_quantity: 0,
         mrp_per_pack: mrp,
         hsn_code: hsn,
+        barcodes,
     };
     let id = stock::add_medicine(tx, &m).await?;
     if let Some(c) = code {

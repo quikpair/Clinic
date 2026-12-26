@@ -25,6 +25,7 @@ pub fn routes() -> Router<AppState> {
         .route("/billing/accounts/{id}/settle", post(settle))
         .route("/billing/collections", get(collections))
         .route("/billing/packages", get(package_list).post(package_add))
+        .route("/billing/packages/clinics", get(package_clinics))
         .route("/billing/packages/{id}", post(package_save))
         .route("/billing/bills/{id}/refund-approvals", post(ask_approval))
         .route("/billing/refund-approvals", get(approval_list))
@@ -149,7 +150,16 @@ struct Active {
 async fn package_list(a: Auth, Query(q): Query<Active>) -> ApiResult<Json<Value>> {
     a.module("billing")?;
     a.require(if q.all { Permission::BillingPackages } else { Permission::InvoicesCreate })?;
-    ok(packages::list(&a.db, !q.all).await?)
+    let mut v = packages::list(&a.db, a.user.clinic_id.as_deref().filter(|_| !q.all)).await?;
+    // An administrator of all clinics sees them all; the bill checks the visit's clinic.
+    v.retain(|p| q.all || p.is_active);
+    ok(v)
+}
+
+/// The clinics a package can be offered at.
+async fn package_clinics(a: Auth) -> ApiResult<Json<Value>> {
+    need(&a, Permission::BillingPackages)?;
+    ok(json!(clinicflow_store::repo::reports::clinics(&a.db, &None).await?.clinics))
 }
 
 async fn package_add(a: Auth, Json(b): Json<packages::PackageIn>) -> ApiResult<Json<Value>> {

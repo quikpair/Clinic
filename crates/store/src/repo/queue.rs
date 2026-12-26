@@ -442,6 +442,32 @@ impl Device {
     }
 }
 
+/// What a kiosk may do (Settings › Devices), kept in the device's `settings` with its doctors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KioskRules {
+    /// People without a booking may take a token.
+    pub walk_ins: bool,
+    /// Someone new on the number may register.
+    pub register: bool,
+    /// Offer to print the token on the tablet's printer.
+    pub slips: bool,
+    /// For walk-ins; empty: every doctor at the clinic.
+    pub doctors: Vec<String>,
+}
+
+impl Default for KioskRules {
+    fn default() -> KioskRules {
+        KioskRules { walk_ins: false, register: false, slips: true, doctors: vec![] }
+    }
+}
+
+impl Device {
+    pub fn rules(&self) -> KioskRules {
+        self.settings.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
+    }
+}
+
 const DEVICE: &str = "SELECT d.id, d.clinic_id, c.name AS clinic_name, d.type, d.name, d.settings, d.status, d.pairing_expires_at, d.paired_at, d.last_seen_at \
     FROM devices d JOIN clinics c ON c.id = d.clinic_id";
 
@@ -533,6 +559,134 @@ pub async fn new_code(db: &Db, id: &str, code: &str) -> Result<Device> {
     )
     .await?;
     device(db, id).await
+}
+
+pub async fn set_kiosk_rules(db: &Db, id: &str, r: &KioskRules) -> Result<Device> {
+    let d = device(db, id).await?;
+    if d.kind != "kiosk" || d.status == "revoked" {
+        return Err(StoreError::NotFound);
+    }
+    let v = json!(r);
+    set_device(db, id, "settings = ?", vec![text(v.to_string())], json!({"settings": v})).await?;
+    device(db, id).await
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct KioskDoctor {
+    pub id: String,
+    pub name: String,
+    pub speciality: Option<String>,
+    pub fee: Option<i64>,
+    pub waiting: usize,
+}
+
+/// Doctors a walk-in may choose at this kiosk; not those who are done for today.
+pub async fn kiosk_doctors(db: &Db, d: &Device) -> Result<Vec<KioskDoctor>> {
+    let allowed = d.doctors();
+    let queues = board(db, Some(&d.clinic_id), &[]).await?;
+    Ok(super::encounters::practitioners(db, Some(&d.clinic_id))
+        .await?
+        .into_iter()
+        .filter(|p| allowed.is_empty() || allowed.contains(&p.id))
+        .filter_map(|p| {
+            let q = queues.iter().find(|q| q.practitioner_id.as_deref() == Some(p.id.as_str()));
+            (q.is_none_or(|q| q.doctor_status != "done")).then(|| KioskDoctor {
+                waiting: q.map_or(0, |q| q.waiting.len()),
+                id: p.id,
+                name: p.name,
+                speciality: p.speciality,
+                fee: p.consultation_fee,
+            })
+        })
+        .collect())
+}
+
+/// "Fathima Beevi" → "Fathima B.": others can see a kiosk's screen.
+pub fn private_name(full: &str) -> String {
+    let words: Vec<&str> = full.split_whitespace().collect();
+    match words.as_slice() {
+        [] => "Unknown".into(),
+        [one] => (*one).into(),
+        [first, .., last] => format!("{first} {}.", last.chars().next().unwrap_or_default().to_uppercase()),
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct WalkIn {
+    pub practitioner_id: String,
+    /// Someone on the number, or else the details of someone new.
+    pub patient_id: Option<String>,
+    pub name: String,
+    pub age: Option<i64>,
+    pub gender: Option<String>,
+}
+
+/// A walk-in at the kiosk, for the phone that passed its code. Pressing twice gives the same visit.
+pub async fn walk_in(db: &Db, d: &Device, phone: &str, w: &WalkIn) -> Result<super::encounters::EncounterRow> {
+    let rules = d.rules();
+    let desk = || StoreError::Invalid("Please see the front desk.".into());
+    if !rules.walk_ins {
+        return Err(desk());
+    }
+    if !kiosk_doctors(db, d).await?.iter().any(|p| p.id == w.practitioner_id) {
+        return Err(StoreError::Invalid("Choose a doctor".into()));
+    }
+    let people = super::patients::by_phone(db, phone).await?;
+    let known = match w.patient_id.as_deref().filter(|p| !p.is_empty()) {
+        Some(id) => Some(people.iter().find(|p| p.id == id).ok_or_else(desk)?.id.clone()),
+        None if !rules.register => return Err(desk()),
+        None => {
+            let name = w.name.split_whitespace().collect::<Vec<_>>().join(" ");
+            let gender = w.gender.as_deref().and_then(super::patients::gender);
+            if name.chars().count() < 2 || name.chars().count() > 100 || !w.age.is_some_and(|a| (0..=120).contains(&a)) || gender.is_none() {
+                return Err(StoreError::Invalid("Fill in the name, age, and male or female".into()));
+            }
+            // Registered already on this number: the same person, not a second record.
+            people.iter().find(|p| p.name.eq_ignore_ascii_case(&name) && p.age.zip(w.age).is_none_or(|(a, b)| (a - b).abs() <= 1)).map(|p| p.id.clone())
+        }
+    };
+    if let Some(p) = &known {
+        let open: Option<String> = sqlx::query_scalar(&db.sql(
+            "SELECT id FROM encounters WHERE patient_id = ? AND practitioner_id = ? AND clinic_id = ? AND visit_date = ? AND status IN ('planned', 'arrived') \
+             AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+        ))
+        .bind(p)
+        .bind(&w.practitioner_id)
+        .bind(&d.clinic_id)
+        .bind(today())
+        .fetch_optional(db.pool())
+        .await?;
+        if let Some(id) = open {
+            return super::encounters::get(db, &id).await;
+        }
+    }
+    let mut tx = db.begin().await?;
+    let patient_id = match known {
+        Some(id) => id,
+        None => {
+            let new = super::patients::NewPatient {
+                name: w.name.trim().into(),
+                phone: Some(phone.into()),
+                age: w.age,
+                gender: w.gender.clone(),
+                ..Default::default()
+            };
+            super::patients::create(&mut tx, &new, Some(&d.clinic_id), None).await?.id
+        }
+    };
+    let c = super::encounters::CheckIn {
+        patient_id,
+        practitioner_id: w.practitioner_id.clone(),
+        clinic_id: Some(d.clinic_id.clone()),
+        reason: String::new(),
+        pay_first: false,
+        charges: vec![],
+        follow_up: false,
+    };
+    let e = super::encounters::check_in(&mut tx, &c, None).await?;
+    tx.commit().await?;
+    Ok(e)
 }
 
 /// Unpair at once.

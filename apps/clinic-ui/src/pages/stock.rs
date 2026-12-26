@@ -62,6 +62,8 @@ struct Batch {
     available: i64,
     damaged: i64,
     quarantine: i64,
+    #[serde(default)]
+    reserved: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -85,6 +87,8 @@ struct Movement {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct MedicineStock {
     medicine: Row,
+    #[serde(default)]
+    barcodes: Vec<String>,
     batches: Vec<Batch>,
     movements: Vec<Movement>,
 }
@@ -229,7 +233,7 @@ pub fn Stock() -> impl IntoView {
     view! {
         <div class="page">
             <div class="toolbar">
-                <input class="input grow" type="search" placeholder="Search medicine, generic name or code" aria-label="Search medicines"
+                <input class="input grow" type="search" placeholder="Search medicine, generic name, code or barcode" aria-label="Search medicines"
                     prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
                     on:keydown=move |ev| if ev.key() == "Enter" { if !["all", "low", "expiring"].contains(&tab.get_untracked().as_str()) { tab.set("all".into()); } load(); }/>
                 <button class="btn" on:click=move |_| adding.set(true)><Icon name="plus"/>"Medicine"</button>
@@ -328,6 +332,8 @@ fn kind_text(kind: &str, action: Option<&str>, bucket: &str, qty: i64) -> String
         "transfer_out" => "Sent to another clinic",
         "transfer_in" => "Came from another clinic",
         "opening" | "opening_stock" => "Opening stock",
+        "reserve" => "Kept aside for a prescription",
+        "release" => "Put back from a prescription",
         _ => match action {
             Some("damage") => "Damaged",
             Some("quarantine") => "Quarantined",
@@ -344,7 +350,7 @@ fn kind_text(kind: &str, action: Option<&str>, bucket: &str, qty: i64) -> String
         "available" => "",
         "damaged" => " · damaged pile",
         "quarantine" => " · quarantine",
-        _ => " · reserved",
+        _ => " · kept aside",
     };
     format!("{what}{place}")
 }
@@ -359,6 +365,21 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     let level = RwSignal::new(None::<(String, String)>);
     let busy = RwSignal::new(false);
     let load = move || get(format!("/pharmacy/stock/{}", id.get_value()), data, error);
+    let code = RwSignal::new(String::new());
+    let save_codes = move |list: Vec<String>| {
+        super::settings::save(format!("/pharmacy/stock/{}/barcodes", id.get_value()), json!({"barcodes": list}), busy, error, move |_| {
+            code.set(String::new());
+            load();
+        });
+    };
+    let add_code = move || {
+        let c = code.get_untracked().trim().to_owned();
+        if !c.is_empty() && !busy.get_untracked() {
+            let mut list = data.with_untracked(|d| d.as_ref().map(|d| d.barcodes.clone()).unwrap_or_default());
+            list.push(c);
+            save_codes(list);
+        }
+    };
     let save_level = move || {
         let Some((at, to)) = level.get_untracked() else { return };
         let n = |s: &str| s.trim().parse::<i64>().unwrap_or(-1);
@@ -404,6 +425,20 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
                         {(m.set_aside > 0).then(|| view! { <p class="muted small">{format!("{} set aside (damaged or quarantine)", m.set_aside)}</p> })}
                     </div>
                     <div class="section">
+                        <h3>"Barcodes"</h3>
+                        <div class="tags">
+                            {d.barcodes.iter().map(|b| {
+                                let left: Vec<String> = d.barcodes.iter().filter(|x| *x != b).cloned().collect();
+                                view! { <span class="tag">{b.clone()}<button class="tag-x" aria-label=format!("Remove barcode {b}") on:click=move |_| save_codes(left.clone())>"×"</button></span> }
+                            }).collect_view()}
+                        </div>
+                        <div class="inline-form">
+                            <input class="input" placeholder="Scan or type the barcode on the pack" aria-label="New barcode" autocomplete="off" prop:value=move || code.get()
+                                on:input=move |ev| code.set(event_target_value(&ev)) on:keydown=move |ev| if ev.key() == "Enter" { add_code(); }/>
+                            <button class="btn small" disabled=move || busy.get() || code.get().trim().is_empty() on:click=move |_| add_code()>"Add"</button>
+                        </div>
+                    </div>
+                    <div class="section">
                         <h3>"Batches"</h3>
                         {if d.batches.is_empty() {
                             view! { <p class="muted">"No batches. Receive goods to bring this medicine in."</p> }.into_any()
@@ -425,7 +460,7 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
                                                     } else {
                                                         view! { <span>{month(&b.expiry_date)}</span> }.into_any()
                                                     }}</td>
-                                                    <td class="num">{b.available}</td>
+                                                    <td class="num">{b.available}{(b.reserved > 0).then(|| view! { <div class="sub">{format!("+ {} kept aside", b.reserved)}</div> })}</td>
                                                     <td class="num hide-sm">{b.damaged}</td>
                                                     <td class="num hide-sm">{b.quarantine}</td>
                                                     <td class="num hide-sm">{rs(b.purchase_price)}</td>
@@ -784,6 +819,7 @@ fn AddMedicine(on_close: Callback<Option<String>>) -> impl IntoView {
     let gst = RwSignal::new("12".to_string());
     let reorder = RwSignal::new(String::new());
     let mrp = RwSignal::new(String::new());
+    let barcode = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let go = move |_| {
@@ -799,7 +835,7 @@ fn AddMedicine(on_close: Callback<Option<String>>) -> impl IntoView {
         let body = json!({"name": name.get_untracked(), "generic_name": generic.get_untracked(), "form": form.get_untracked(), "pack_size": pack_size, "unit": unit,
             "schedule": schedule.get_untracked(), "tax_rate": gst.get_untracked().parse::<i64>().unwrap_or(12),
             "reorder_level": reorder.get_untracked().trim().parse::<i64>().unwrap_or(0), "reorder_quantity": pack_size * 10,
-            "mrp_per_pack": parse_rupees(&mrp.get_untracked())});
+            "mrp_per_pack": parse_rupees(&mrp.get_untracked()), "barcodes": [barcode.get_untracked()]});
         save("/pharmacy/catalog".into(), body, busy, error, move |v| on_close.run(v["id"].as_str().map(String::from)));
     };
     let sel = |id: &'static str, label: &'static str, sig: RwSignal<String>, opts: &'static [(&'static str, &'static str)]| {
@@ -833,6 +869,8 @@ fn AddMedicine(on_close: Callback<Option<String>>) -> impl IntoView {
                     <div class="field"><label for="md-re">"Reorder at (units)"</label>
                         <input id="md-re" class="input" inputmode="numeric" prop:value=move || reorder.get() on:input=move |ev| reorder.set(event_target_value(&ev))/></div>
                 </div>
+                <div class="field"><label for="md-bar">"Barcode (optional)"</label>
+                    <input id="md-bar" class="input" placeholder="Scan the pack" autocomplete="off" prop:value=move || barcode.get() on:input=move |ev| barcode.set(event_target_value(&ev))/></div>
             </div>
             <div class="sheet-foot">
                 <button class="btn" on:click=move |_| on_close.run(None)>"Cancel"</button>

@@ -22,6 +22,11 @@ pub fn status_badge(status: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// Reception and nurses check patients in; a doctor does not, unless Settings › Roles allows it.
+pub(super) fn may_check_in() -> bool {
+    expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.can("encounters.check_in")))
+}
+
 #[component]
 pub fn Today() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
@@ -30,6 +35,7 @@ pub fn Today() -> impl IntoView {
     let rows = RwSignal::new(Vec::<EncounterRow>::new());
     let error = RwSignal::new(None::<String>);
     let checking_in = RwSignal::new(false);
+    let may_check_in = may_check_in();
     // A visit waiting to pay, opened to let the patient in without (id, name).
     let go_ahead = super::pay_first::may_go_ahead();
     let letting = RwSignal::new(None::<(String, String)>);
@@ -95,7 +101,7 @@ pub fn Today() -> impl IntoView {
                     opts.extend(doctors.get().into_iter().map(|d| (d.id, d.name)));
                     view! { <Chips options=opts selected=doctor label="Doctor"/> }
                 }}
-                <button class="btn primary" on:click=move |_| checking_in.set(true)><Icon name="plus"/>"Check in"</button>
+                {may_check_in.then(|| view! { <button class="btn primary" on:click=move |_| checking_in.set(true)><Icon name="plus"/>"Check in"</button> })}
             </div>
             <ErrorNote error=error/>
             <Show when=move || checking_in.get()>
@@ -113,7 +119,7 @@ pub fn Today() -> impl IntoView {
                     {move || {
                         let list = rows.get();
                         if list.is_empty() {
-                            return view! { <Empty title="No patients yet today" hint="Use Check in when a patient arrives."/> }.into_any();
+                            return view! { <Empty title="No patients yet today" hint=if may_check_in { "Use Check in when a patient arrives." } else { "Patients appear here when they check in." }/> }.into_any();
                         }
                         list.into_iter()
                             .map(|v| {

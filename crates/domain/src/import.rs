@@ -142,6 +142,7 @@ pub const LISTS: &[List] = &[
             f("hsn_code", "HSN", false, &["hsn", "hsncode"], "30049099"),
             f("schedule", "Schedule", false, &["schedule"], "otc"),
             f("reorder_level", "Reorder level (units)", false, &["minstock", "reorder", "reorderlevel"], "150"),
+            f("barcode", "Barcode", false, &["ean", "upc", "barcodes"], "8901234567890"),
         ],
     },
     List {

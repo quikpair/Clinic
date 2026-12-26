@@ -249,7 +249,18 @@ async fn plan(State(s): State<AppState>, ad: Admin) -> ApiResult<Json<Value>> {
     let sub = plans::of(c, t).await?;
     // Other plans only where ClinicFlow sells them: a clinic PC knows nothing of prices.
     let offered: Vec<_> = if sub.plan.is_some() { plans::list(c).await?.into_iter().filter(|p| p.is_public && p.is_active).collect() } else { vec![] };
+    let extras: Vec<_> = if sub.plan.is_some() {
+        clinicflow_store::addons::list(c)
+            .await?
+            .into_iter()
+            .filter(|x| x.is_active == 1 && x.gives.strip_prefix("module:").is_none_or(|m| !t.has_module(m)))
+            .map(|x| json!({"id": x.id, "name": x.name, "price": x.price}))
+            .collect()
+    } else {
+        vec![]
+    };
     ok(json!({
+        "extras": extras,
         "subscription": sub,
         "offered": offered,
         "bills": plans::bills(c, Some(&t.id)).await?,

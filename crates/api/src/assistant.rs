@@ -161,6 +161,8 @@ const REPORTS: &[(&str, &str)] = &[
     ("summary", "visits, new patients, billed, received and the trend"),
     ("days", "day by day"),
     ("doctors", "each doctor"),
+    ("flow", "how long each step of a visit took"),
+    ("hours", "the busiest weekdays and hours"),
     ("services", "each service"),
     ("gst", "GST"),
     ("discounts", "discounts"),

@@ -7,6 +7,7 @@ use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use clinicflow_store::addons::{self, Addon};
 use clinicflow_store::plans::{self, Agreed, Plan};
 use clinicflow_store::platform::{self, Admin, Place};
 use clinicflow_store::repo::setup::Company;
@@ -64,6 +65,10 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/companies/{id}/help", post(open_to_help))
         .route("/platform/plans", get(plan_list).post(plan_add))
         .route("/platform/plans/{id}", post(plan_change))
+        .route("/platform/addons", get(addon_list).post(addon_add))
+        .route("/platform/addons/{id}", post(addon_change))
+        .route("/platform/companies/{id}/addons", post(company_addon))
+        .route("/platform/companies/{id}/addons/{row}/remove", post(company_addon_remove))
         .route("/platform/bills", get(bills))
         .route("/platform/bills/{id}/{what}", post(close_bill))
         .route("/platform/companies/{id}/move", post(move_out))
@@ -105,7 +110,9 @@ async fn me(State(s): State<AppState>, a: PlatformAuth) -> Json<Value> {
 }
 
 async fn overview(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"data": s.tenants.overview().await?})))
+    let mut v = json!(s.tenants.overview().await?);
+    v["backup_warning"] = json!(super::operations::backup_warning());
+    Ok(Json(json!({"data": v})))
 }
 
 async fn modules(_a: PlatformAuth) -> Json<Value> {
@@ -220,6 +227,42 @@ async fn plan_add(State(s): State<AppState>, a: PlatformAuth, Json(p): Json<Plan
 
 async fn plan_change(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(p): Json<Plan>) -> ApiResult<Json<Value>> {
     plan_save(&s, &a, Some(&id), p).await
+}
+
+async fn addon_list(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": addons::list(s.tenants.control()).await?})))
+}
+
+async fn addon_save(s: &AppState, a: &PlatformAuth, id: Option<&str>, x: Addon) -> ApiResult<Json<Value>> {
+    if let Some(m) = x.gives.strip_prefix("module:") {
+        clean_modules(&[m.to_owned()])?;
+    }
+    Ok(Json(json!({"data": {"id": addons::save(s.tenants.control(), id, &x, &a.admin.id).await?}})))
+}
+
+async fn addon_add(State(s): State<AppState>, a: PlatformAuth, Json(x): Json<Addon>) -> ApiResult<Json<Value>> {
+    addon_save(&s, &a, None, x).await
+}
+
+async fn addon_change(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(x): Json<Addon>) -> ApiResult<Json<Value>> {
+    addon_save(&s, &a, Some(&id), x).await
+}
+
+#[derive(Deserialize)]
+struct Take {
+    addon_id: String,
+    #[serde(default = "one")]
+    quantity: i64,
+}
+
+async fn company_addon(State(s): State<AppState>, a: PlatformAuth, Path(id): Path<String>, Json(b): Json<Take>) -> ApiResult<Json<Value>> {
+    addons::add(&s.tenants, &id, &b.addon_id, b.quantity, &a.admin.id).await?;
+    Ok(Json(json!({"data": true})))
+}
+
+async fn company_addon_remove(State(s): State<AppState>, a: PlatformAuth, Path((id, row)): Path<(String, String)>) -> ApiResult<Json<Value>> {
+    addons::remove(&s.tenants, &id, &row, &a.admin.id).await?;
+    Ok(Json(json!({"data": true})))
 }
 
 async fn bills(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {

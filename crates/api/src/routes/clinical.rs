@@ -6,7 +6,7 @@ use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_store::repo::clinical::{self as cl, AllergyIn, Complete, ConditionIn, NoteIn, VitalsIn};
+use clinicflow_store::repo::clinical::{self as cl, AllergyIn, Complete, ConditionIn, NoteIn, ProcedureIn, VitalsIn};
 use clinicflow_store::repo::letters::{self, CertificateIn, Kind, ReferralIn};
 use clinicflow_store::repo::patient_care::care;
 use clinicflow_store::repo::{doctors, encounters, patient_record, prescription};
@@ -23,6 +23,8 @@ pub fn routes() -> Router<AppState> {
         .route("/consultations/{id}", get(consultation))
         .route("/consultations/{id}/draft", post(save_draft))
         .route("/consultations/{id}/diagnoses", post(add_diagnosis))
+        .route("/consultations/{id}/procedures", post(add_procedure))
+        .route("/procedures/{id}/remove", post(remove_procedure))
         .route("/consultations/{id}/complete", post(complete))
         .route("/consultations/{id}/versions", get(versions))
         .route("/consultations/{id}/prescription", post(prescription_pdf))
@@ -133,6 +135,17 @@ async fn add_diagnosis(a: Auth, Path(id): Path<String>, Json(c): Json<ConditionI
 async fn remove_condition(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     doctor(&a)?;
     cl::remove_condition(&a.db, &id).await?;
+    ok(json!({"removed": true}))
+}
+
+async fn add_procedure(a: Auth, Path(id): Path<String>, Json(p): Json<ProcedureIn>) -> ApiResult<Json<Value>> {
+    doctor(&a)?;
+    ok(json!({"id": cl::add_procedure(&a.db, &id, &p, Some(&a.user.id)).await?}))
+}
+
+async fn remove_procedure(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    doctor(&a)?;
+    cl::remove_procedure(&a.db, &id).await?;
     ok(json!({"removed": true}))
 }
 

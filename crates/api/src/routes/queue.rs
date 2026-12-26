@@ -10,7 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
 use clinicflow_store::repo::queue::{self as q, Device, DoctorStatus, NewDevice};
-use clinicflow_store::repo::{bookings as bk, doctors};
+use clinicflow_store::repo::{bookings as bk, doctors, patients};
 use clinicflow_store::{Db, Tenant};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ pub fn routes() -> Router<AppState> {
         .route("/queue/tokens/{id}/urgent", post(urgent))
         .route("/queue/tokens/{id}/cancel", post(cancel))
         .route("/devices", get(devices).post(add_device))
+        .route("/devices/{id}/kiosk", post(kiosk_rules))
         .route("/devices/{id}/code", post(new_code))
         .route("/devices/{id}/remove", post(remove_device))
         .route("/devices/pair", post(pair))
@@ -36,6 +37,8 @@ pub fn routes() -> Router<AppState> {
         .route("/device/kiosk/otp", post(kiosk_otp))
         .route("/device/kiosk/verify", post(kiosk_verify))
         .route("/device/kiosk/check-in", post(kiosk_check_in))
+        .route("/device/kiosk/doctors", get(kiosk_doctors))
+        .route("/device/kiosk/walk-in", post(kiosk_walk_in))
 }
 
 fn ok<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
@@ -131,7 +134,16 @@ fn six_digits() -> String {
 
 async fn devices(a: Auth) -> ApiResult<Json<Value>> {
     devices_admin(&a)?;
-    ok(q::devices(&a.db, None).await?)
+    let list: Vec<Value> = q::devices(&a.db, None)
+        .await?
+        .into_iter()
+        .map(|d| {
+            let mut v = json!(d);
+            v["kiosk"] = if d.kind == "kiosk" { json!(d.rules()) } else { Value::Null };
+            v
+        })
+        .collect();
+    ok(list)
 }
 
 async fn add_device(State(s): State<AppState>, a: Auth, Json(d): Json<NewDevice>) -> ApiResult<Json<Value>> {
@@ -139,6 +151,11 @@ async fn add_device(State(s): State<AppState>, a: Auth, Json(d): Json<NewDevice>
     clinicflow_store::plans::room(s.tenants.control(), &a.tenant, &a.db, "screens").await?;
     let (dev, code) = q::add_device(&a.db, &d, &six_digits(), Some(&a.user.id)).await?;
     Ok(Json(json!({"data": dev, "code": code, "company": a.tenant.slug})))
+}
+
+async fn kiosk_rules(a: Auth, Path(id): Path<String>, Json(r): Json<q::KioskRules>) -> ApiResult<Json<Value>> {
+    devices_admin(&a)?;
+    ok(q::set_kiosk_rules(&a.db, &id, &r).await?)
 }
 
 async fn new_code(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
@@ -192,7 +209,7 @@ async fn tv_live(State(s): State<AppState>, h: HeaderMap, Query(q): Query<super:
 
 async fn kiosk_info(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let (t, _, d) = device(&s, &h, "kiosk").await?;
-    Ok(Json(json!({"company": t.name, "clinic": d.clinic_name, "name": d.name})))
+    Ok(Json(json!({"company": t.name, "clinic": d.clinic_name, "name": d.name, "rules": d.rules()})))
 }
 
 #[derive(Deserialize)]
@@ -208,7 +225,16 @@ async fn kiosk_otp(State(s): State<AppState>, h: HeaderMap, Json(p): Json<Phone>
 async fn kiosk_verify(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Verify>) -> ApiResult<Json<Value>> {
     let (t, db, d) = device(&s, &h, "kiosk").await?;
     let (ticket, phone) = verify_phone(&s, &t, &db, &v).await?;
-    Ok(Json(json!({"ticket": ticket, "bookings": bk::today_for_phone(&db, &phone, &d.clinic_id).await?})))
+    let people: Vec<Value> = if d.rules().walk_ins {
+        patients::by_phone(&db, &phone)
+            .await?
+            .into_iter()
+            .map(|p| json!({"id": p.id, "name": q::private_name(&patients::shown_name(&p.name)), "age": p.age, "gender": p.gender}))
+            .collect()
+    } else {
+        vec![]
+    };
+    Ok(Json(json!({"ticket": ticket, "people": people, "bookings": bk::today_for_phone(&db, &phone, &d.clinic_id).await?})))
 }
 
 #[derive(Deserialize)]
@@ -225,8 +251,31 @@ async fn kiosk_check_in(State(s): State<AppState>, h: HeaderMap, Json(k): Json<K
         return Err(ApiError::invalid("Please see the front desk to check in."));
     }
     let (_, e) = bk::check_in(&db, &k.appointment_id, None).await?;
+    placed(&db, &e).await
+}
+
+/// The answer to both ways of checking in: a token, or "pay first".
+async fn placed(db: &Db, e: &clinicflow_store::repo::encounters::EncounterRow) -> ApiResult<Json<Value>> {
     if e.status == "planned" {
         return Ok(Json(json!({"pay_first": true})));
     }
-    Ok(Json(json!({"place": q::place_of(&db, &e.id).await?})))
+    Ok(Json(json!({"place": q::place_of(db, &e.id).await?})))
+}
+
+async fn kiosk_doctors(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (_, db, d) = device(&s, &h, "kiosk").await?;
+    ok(if d.rules().walk_ins { q::kiosk_doctors(&db, &d).await? } else { vec![] })
+}
+
+#[derive(Deserialize)]
+struct KioskWalkIn {
+    ticket: String,
+    #[serde(flatten)]
+    who: q::WalkIn,
+}
+
+async fn kiosk_walk_in(State(s): State<AppState>, h: HeaderMap, Json(k): Json<KioskWalkIn>) -> ApiResult<Json<Value>> {
+    let (t, db, d) = device(&s, &h, "kiosk").await?;
+    let phone = ticket_phone(&s, &t.slug, &k.ticket)?;
+    placed(&db, &q::walk_in(&db, &d, &phone, &k.who).await?).await
 }

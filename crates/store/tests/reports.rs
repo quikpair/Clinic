@@ -77,6 +77,7 @@ async fn reports_add_up() {
     let doctors = reports::table(&db, "doctors", &p).await.unwrap();
     assert_eq!(total(&doctors, "Visits"), visits);
     pharmacy(&db, &p, &main).await;
+    flow(&db, &p).await;
     let off = one(&db, &format!("SELECT CAST(COALESCE(SUM(discount_total), 0) AS BIGINT) {bills}")).await;
     assert_eq!(total(&reports::table(&db, "discounts", &p).await.unwrap(), "Discount"), off);
 
@@ -89,6 +90,36 @@ async fn reports_add_up() {
     assert_eq!(sum, total(&gst, "Total"));
     assert!(reports::table(&db, "salaries", &p).await.is_err());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Two visits today with known times; the demo's own are moved out of the way.
+async fn flow(db: &Db, p: &Period) {
+    let day = Period { from: today(), to: today(), ..p.clone() };
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM encounters WHERE status <> 'cancelled' ORDER BY id").fetch_all(db.pool()).await.unwrap();
+    sqlx::query("UPDATE encounters SET arrived_at = NULL, started_at = NULL, ended_at = NULL").execute(db.pool()).await.unwrap();
+    let at = clinicflow_store::now_ms();
+    // The second one's doctor pressed Finish the next day: that span is left out.
+    for (id, wait, with) in [(&ids[0], 10, 5), (&ids[1], 30, 20 * 60)] {
+        let q = db.sql("UPDATE encounters SET visit_date = ?, arrived_at = ?, started_at = ?, ended_at = ? WHERE id = ?");
+        let (start, end) = (at + wait * 60_000, at + (wait + with) * 60_000);
+        sqlx::query(&q).bind(today()).bind(at).bind(start).bind(end).bind(id).execute(db.pool()).await.unwrap();
+    }
+    let t = reports::table(db, "flow", &day).await.unwrap();
+    let row = |l: &str| t.rows.iter().find(|r| r[0] == Cell::Text(l.into())).unwrap()[1..].to_vec();
+    assert_eq!(row("Check-in to doctor"), [2, 20, 30, 30].map(Cell::Number));
+    assert_eq!(row("With the doctor"), [1, 5, 5, 5].map(Cell::Number));
+    // Both came in the same hour, in India's time.
+    let q = db.sql("UPDATE encounters SET arrived_at = ?, started_at = ? WHERE id = ?");
+    // Friday 25 December 2026, 10:05 and 10:50 in the morning.
+    let ten = 1_798_173_300_000_i64;
+    for (id, at, wait) in [(&ids[0], ten, 10), (&ids[1], ten + 45 * 60_000, 30)] {
+        sqlx::query(&q).bind(at).bind(at + wait * 60_000).bind(id).execute(db.pool()).await.unwrap();
+    }
+    let t = reports::table(db, "hours", &day).await.unwrap();
+    assert_eq!(t.rows, [vec![Cell::Text("Friday".into()), Cell::Text("10 am to 11 am".into()), Cell::Number(2), Cell::Number(20)]]);
+    assert!(t.note.starts_with("Most patients: Friday, 10 am to 11 am (2)."), "{}", t.note);
+    let nowhere = Period { clinic: Some("other".into()), ..day };
+    assert!(reports::table(db, "flow", &nowhere).await.unwrap().rows.is_empty());
 }
 
 /// Goods in and back, corrections, customer returns and what suppliers are owed.

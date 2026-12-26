@@ -16,6 +16,7 @@ pub fn routes() -> Router<AppState> {
         .route("/pharmacy/stock/{medicine_id}", get(medicine))
         .route("/pharmacy/stock/adjust", post(adjust))
         .route("/pharmacy/stock/{medicine_id}/level", post(level))
+        .route("/pharmacy/stock/{medicine_id}/barcodes", post(barcodes))
         .route("/pharmacy/catalog", post(add_medicine))
         .route("/pharmacy/receipts", get(receipts).post(receive))
         .route("/pharmacy/suppliers", get(suppliers).post(add_supplier))
@@ -80,6 +81,19 @@ async fn level(a: Auth, Path(id): Path<String>, Json(b): Json<Level>) -> ApiResu
     let c = clinic(&a).await?;
     let mut tx = a.db.begin().await?;
     clinicflow_store::repo::central::set_level(&mut tx, &c, &id, b.reorder_level, b.refill_to).await?;
+    tx.commit().await?;
+    ok(json!({"ok": true}))
+}
+
+#[derive(Deserialize)]
+struct Barcodes {
+    barcodes: Vec<String>,
+}
+
+async fn barcodes(a: Auth, Path(id): Path<String>, Json(b): Json<Barcodes>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::PharmacyStock)?;
+    let mut tx = a.db.begin().await?;
+    stock::set_barcodes(&mut tx, &id, &b.barcodes).await?;
     tx.commit().await?;
     ok(json!({"ok": true}))
 }

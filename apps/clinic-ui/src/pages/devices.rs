@@ -1,7 +1,7 @@
 //! Settings › Devices (mock-up docs/mockups/queue-tv-kiosk.html, notes under screen 3): add a TV or a kiosk, get a
 //! 6-digit code (10 minutes) to type on it once at `/tv` or `/kiosk`, make a new code, remove it.
 
-use super::settings::{Sheet, get_str, loading, select, text};
+use super::settings::{Sheet, get_str, loading, save, select, text, tick};
 use crate::api::{self, Data};
 use crate::model::Practitioner;
 use crate::util::ago_text;
@@ -22,6 +22,17 @@ struct Device {
     status: String,
     #[serde(default)]
     last_seen_at: Option<i64>,
+    #[serde(default)]
+    kiosk: Option<Rules>,
+}
+
+/// What a kiosk may do.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Rules {
+    walk_ins: bool,
+    register: bool,
+    slips: bool,
+    doctors: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -52,6 +63,7 @@ pub fn DevicesPart() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let adding = RwSignal::new(None::<&'static str>);
     let code = RwSignal::new(None::<WithCode>);
+    let setting = RwSignal::new(None::<Device>);
     let reload = move || {
         spawn_local(async move {
             match api::get::<Data<Vec<Device>>>("/devices").await {
@@ -103,7 +115,7 @@ pub fn DevicesPart() -> impl IntoView {
                 </div>
             </div>
             <p class="section muted small">
-                "A TV shows each doctor's tokens in the waiting room (no patient names). A kiosk lets patients with a booking check themselves in with their phone."
+                "A TV shows each doctor's tokens in the waiting room (no patient names). A kiosk lets patients with a booking check themselves in with their phone; in its settings you can also let it give tokens without a booking."
             </p>
             {move || match list.get() {
                 None => loading(),
@@ -111,7 +123,7 @@ pub fn DevicesPart() -> impl IntoView {
                 Some(ds) => view! {
                     <div class="list">
                         {ds.into_iter().map(|d| {
-                            let (id, d2) = (d.id.clone(), d.clone());
+                            let (id, d2, d3) = (d.id.clone(), d.clone(), d.clone());
                             let (tone, state) = match (d.status.as_str(), d.last_seen_at) {
                                 ("pending", _) => ("warn", "Waiting for its code".to_owned()),
                                 (_, Some(at)) => ("ok", format!("Paired · seen {}", ago_text(at))),
@@ -124,6 +136,7 @@ pub fn DevicesPart() -> impl IntoView {
                                         <div class="sub">{format!("{} · {}", if d.kind == "tv" { "TV" } else { "Kiosk" }, d.clinic_name)}</div>
                                     </span>
                                     <Badge tone=tone>{state}</Badge>
+                                    {(d.kind == "kiosk").then(|| view! { <button class="btn small" on:click=move |_| setting.set(Some(d3.clone()))>"Settings"</button> })}
                                     <button class="btn small" on:click=move |_| new_code(id.clone())>"New code"</button>
                                     <button class="btn small danger" on:click=move |_| remove(d2.clone())>"Remove"</button>
                                 </div>
@@ -137,6 +150,9 @@ pub fn DevicesPart() -> impl IntoView {
             <AddDevice kind=kind clinics=clinics.get() doctors=doctors.get()
                 on_close=Callback::new(move |_| adding.set(None))
                 on_added=Callback::new(move |c: WithCode| { adding.set(None); code.set(Some(c)); reload(); })/>
+        })}
+        {move || setting.get().map(|d| view! {
+            <KioskSheet d=d doctors=doctors.get_untracked() on_close=Callback::new(move |saved: bool| { setting.set(None); if saved { reload(); } })/>
         })}
         {move || code.get().map(|c| view! { <CodeSheet c=c on_close=Callback::new(move |_| code.set(None))/> })}
     }
@@ -168,31 +184,75 @@ fn AddDevice(kind: &'static str, clinics: Vec<Clinic>, doctors: Vec<Practitioner
                 {text("Name", form, "name")}
                 {select("Clinic", form, "clinic_id", clinics.into_iter().map(|c| (c.id, c.name)).collect())}
                 {(kind == "tv").then(|| view! {
-                    <fieldset class="field">
-                        <legend class="label">"Doctors on this TV"</legend>
-                        <span class="hint">"None ticked: every doctor at the clinic."</span>
-                        {move || {
-                            let clinic = get_str(form, "clinic_id");
-                            doctors.get_value().into_iter().filter(|d| d.clinic_id.is_empty() || d.clinic_id == clinic).map(|d| {
-                                let (id, id2) = (d.id.clone(), d.id.clone());
-                                view! {
-                                    <label class="check">
-                                        <input type="checkbox" prop:checked=move || picked.with(|p| p.contains(&id))
-                                            on:change=move |ev| {
-                                                let on = event_target_checked(&ev);
-                                                picked.update(|p| { p.retain(|x| *x != id2); if on { p.push(id2.clone()); } });
-                                            }/>
-                                        {d.name}
-                                    </label>
-                                }
-                            }).collect_view()
-                        }}
-                    </fieldset>
+                    <DoctorTicks title="Doctors on this TV" doctors=doctors.get_value() clinic=Signal::derive(move || get_str(form, "clinic_id")) picked=picked/>
                 })}
             </div>
             <div class="sheet-foot">
                 <button class="btn" on:click=move |_| on_close.run(())>"Cancel"</button>
                 <button class="btn primary" disabled=move || busy.get() on:click=add>"Add and get code"</button>
+            </div>
+        </Sheet>
+    }
+}
+
+/// None ticked means everyone.
+#[component]
+fn DoctorTicks(title: &'static str, doctors: Vec<Practitioner>, clinic: Signal<String>, picked: RwSignal<Vec<String>>) -> impl IntoView {
+    view! {
+        <fieldset class="field">
+            <legend class="label">{title}</legend>
+            <span class="hint">"None ticked: every doctor at the clinic."</span>
+            {move || {
+                let clinic = clinic.get();
+                doctors.clone().into_iter().filter(|d| d.clinic_id.is_empty() || d.clinic_id == clinic).map(|d| {
+                    let (id, id2) = (d.id.clone(), d.id.clone());
+                    view! {
+                        <label class="check">
+                            <input type="checkbox" prop:checked=move || picked.with(|p| p.contains(&id))
+                                on:change=move |ev| {
+                                    let on = event_target_checked(&ev);
+                                    picked.update(|p| { p.retain(|x| *x != id2); if on { p.push(id2.clone()); } });
+                                }/>
+                            {d.name}
+                        </label>
+                    }
+                }).collect_view()
+            }}
+        </fieldset>
+    }
+}
+
+/// A kiosk's settings: walk-ins, registering, printing, and which doctors.
+#[component]
+fn KioskSheet(d: Device, doctors: Vec<Practitioner>, on_close: Callback<bool>) -> impl IntoView {
+    let r = d.kiosk.clone().unwrap_or(Rules { walk_ins: false, register: false, slips: true, doctors: vec![] });
+    let form = RwSignal::new(json!({"walk_ins": r.walk_ins, "register": r.register, "slips": r.slips}));
+    let picked = RwSignal::new(r.doctors);
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let (id, clinic) = (d.id, d.clinic_id);
+    let keep = move |_| {
+        let mut body = form.get_untracked();
+        body["doctors"] = json!(picked.get_untracked());
+        save(format!("/devices/{id}/kiosk"), body, busy, error, move |_| on_close.run(true));
+    };
+    let doctors = StoredValue::new(doctors);
+    let clinic = Signal::derive(move || clinic.clone());
+    view! {
+        <Sheet title=d.name on_close=Callback::new(move |()| on_close.run(false))>
+            <div class="sheet-body">
+                <ErrorNote error=error/>
+                <div>
+                    {tick("Walk-ins: give a token without a booking", form, "walk_ins")}
+                    {move || form.with(|f| f["walk_ins"] == true).then(|| tick("New patients may register", form, "register"))}
+                    {tick("Offer to print the token", form, "slips")}
+                </div>
+                {move || form.with(|f| f["walk_ins"] == true).then(|| view! { <DoctorTicks title="Which doctors" doctors=doctors.get_value() clinic=clinic picked=picked/> })}
+                <p class="muted small">"The kiosk picks this up when its page is next opened, or within a minute."</p>
+            </div>
+            <div class="sheet-foot">
+                <button class="btn" on:click=move |_| on_close.run(false)>"Cancel"</button>
+                <button class="btn primary" disabled=move || busy.get() on:click=keep>"Save"</button>
             </div>
         </Sheet>
     }

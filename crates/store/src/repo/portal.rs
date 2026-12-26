@@ -147,6 +147,8 @@ pub struct Upcoming {
     pub doctor_name: String,
     pub clinic_name: String,
     pub can_cancel: bool,
+    /// It is today: "I am at the clinic".
+    pub can_check_in: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -189,12 +191,24 @@ pub struct ReportRow {
     pub title: String,
 }
 
+/// A paper staff chose to show this patient.
+#[derive(Debug, Clone, Serialize)]
+pub struct DocumentRow {
+    pub id: String,
+    pub title: String,
+    pub day: String,
+    pub pdf: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Overview {
     pub upcoming: Vec<Upcoming>,
     /// The last visit, to be rated.
     pub rate: Option<feedback::ToRate>,
     pub tokens: Vec<TokenToday>,
+    /// Checked in today, but the clinic takes payment before the token.
+    pub pay_at_desk: bool,
+    pub documents: Vec<DocumentRow>,
     pub visits: Vec<Visit>,
     pub reports: Vec<ReportRow>,
     pub bills: Vec<patient_record::Bill>,
@@ -213,6 +227,7 @@ pub async fn overview(db: &Db, phone: &str, patient_id: &str) -> Result<Overview
         .into_iter()
         .map(|a| Upcoming {
             can_cancel: can_cancel(&a),
+            can_check_in: a.starts_at.get(..10) == Some(today().as_str()),
             id: a.id,
             starts_at: a.starts_at,
             token: a.token,
@@ -220,8 +235,8 @@ pub async fn overview(db: &Db, phone: &str, patient_id: &str) -> Result<Overview
             clinic_name: a.clinic_name,
         })
         .collect();
-    let today_tokens: Vec<(String, String, String)> = sqlx::query_as(&db.sql(
-        "SELECT e.id, t.status, t.token_no FROM queue_tokens t JOIN encounters e ON e.id = t.encounter_id WHERE e.patient_id = ? AND e.visit_date = ? \
+    let today_tokens: Vec<(String, String, String, String)> = sqlx::query_as(&db.sql(
+        "SELECT e.id, t.status, t.token_no, e.status FROM queue_tokens t JOIN encounters e ON e.id = t.encounter_id WHERE e.patient_id = ? AND e.visit_date = ? \
          AND t.status IN ('waiting', 'called', 'acknowledged') AND t.deleted_at IS NULL AND e.deleted_at IS NULL",
     ))
     .bind(patient_id)
@@ -229,7 +244,8 @@ pub async fn overview(db: &Db, phone: &str, patient_id: &str) -> Result<Overview
     .fetch_all(db.pool())
     .await?;
     let mut tokens = vec![];
-    for (encounter, status, token) in today_tokens {
+    let pay_at_desk = today_tokens.iter().any(|t| t.3 == "planned");
+    for (encounter, status, token, _) in today_tokens.into_iter().filter(|t| t.3 != "planned") {
         let p = queue::place_of(db, &encounter).await?;
         tokens.push(TokenToday { token, doctor_name: p.doctor_name, room: p.room, called: status != "waiting", ahead: p.ahead, wait_minutes: p.wait_minutes });
     }
@@ -278,7 +294,17 @@ pub async fn overview(db: &Db, phone: &str, patient_id: &str) -> Result<Overview
     reports.sort_by(|a, b| b.day.cmp(&a.day));
     let bills: Vec<_> = patient_record::bills(db, patient_id).await?.into_iter().filter(|b| b.status != "void").collect();
     let due = bills.iter().map(|b| b.balance.max(0)).sum();
-    Ok(Overview { rate: feedback::to_rate(db, patient_id).await?, upcoming, tokens, visits, reports, bills, due })
+    let documents = patient_record::portal_documents(db, patient_id)
+        .await?
+        .into_iter()
+        .map(|d| DocumentRow {
+            day: d.document_date.unwrap_or_else(|| reminders::local(d.created_at)[..10].to_owned()),
+            pdf: d.mime == "application/pdf",
+            id: d.id,
+            title: d.title,
+        })
+        .collect();
+    Ok(Overview { pay_at_desk, documents, rate: feedback::to_rate(db, patient_id).await?, upcoming, tokens, visits, reports, bills, due })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -356,6 +382,17 @@ pub async fn report(db: &Db, phone: &str, patient_id: &str, kind: &str, id: &str
         rows,
         texts,
     })
+}
+
+/// "I am at the clinic": the patient checks in today's booking. Their token, or None when they pay at the desk first.
+pub async fn check_in(db: &Db, phone: &str, id: &str) -> Result<Option<queue::Place>> {
+    let a = bookings::get(db, id).await?;
+    allowed(db, phone, &a.patient_id).await?;
+    if !matches!(a.status.as_str(), "booked" | "confirmed") {
+        return Err(StoreError::Conflict("This booking is already checked in or closed.".into()));
+    }
+    let (_, e) = bookings::check_in(db, id, None).await?;
+    if e.status == "planned" { Ok(None) } else { Ok(Some(queue::place_of(db, &e.id).await?)) }
 }
 
 /// The patient cancels a booking, up to an hour before.

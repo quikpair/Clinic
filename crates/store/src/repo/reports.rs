@@ -237,11 +237,13 @@ pub async fn summary(db: &Db, p: &Period) -> Result<Summary> {
     })
 }
 
-/// One of the tables: days | doctors | services | gst | discounts | medicines | purchases | returns | corrections | suppliers | feedback.
+/// One of the tables: days | doctors | flow | hours | services | gst | discounts | medicines | purchases | returns | corrections | suppliers | feedback.
 pub async fn table(db: &Db, kind: &str, p: &Period) -> Result<Table> {
     match kind {
         "days" => days(db, p).await,
         "doctors" => doctors(db, p).await,
+        "flow" => flow(db, p).await,
+        "hours" => hours(db, p).await,
         "services" => services(db, p).await,
         "gst" => gst(db, p).await,
         "discounts" => discounts(db, p).await,
@@ -345,6 +347,74 @@ async fn doctors(db: &Db, p: &Period) -> Result<Table> {
     ];
     Ok(Table::new(&columns, rows.into_iter().map(|r| r.1).collect(), "Billed is the bill lines in the doctor's name, GST included. Refunds are not taken off.")
         .with_totals())
+}
+
+/// How long each step of a visit took: the middle visit, nine in ten, and the longest. A span over 12 hours is left
+/// out, as is a step a visit did not have.
+async fn flow(db: &Db, p: &Period) -> Result<Table> {
+    // arrived, vitals, started, ended, paid, given
+    type Row = (Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>);
+    let rows: Vec<Row> = ask!(
+        db,
+        p,
+        "SELECT e.arrived_at, v.at, e.started_at, e.ended_at, m.at, g.at FROM encounters e \
+         LEFT JOIN (SELECT encounter_id, MIN(effective_at) AS at FROM observations WHERE deleted_at IS NULL GROUP BY encounter_id) v ON v.encounter_id = e.id \
+         LEFT JOIN (SELECT i.encounter_id, MAX(y.paid_at) AS at FROM invoices i JOIN payment_allocations a ON a.invoice_id = i.id AND a.deleted_at IS NULL \
+            JOIN payments y ON y.id = a.payment_id AND y.deleted_at IS NULL WHERE i.source_module <> 'pharmacy' AND i.status NOT IN ('draft', 'void') AND i.deleted_at IS NULL \
+            GROUP BY i.encounter_id) m ON m.encounter_id = e.id \
+         LEFT JOIN (SELECT encounter_id, MIN(dispensed_at) AS at FROM pharmacy_orders WHERE deleted_at IS NULL GROUP BY encounter_id) g ON g.encounter_id = e.id \
+         WHERE e.status <> 'cancelled' AND e.deleted_at IS NULL AND e.visit_date >= ? AND e.visit_date <= ? AND (? IS NULL OR e.clinic_id = ?)",
+        &p.from,
+        &p.to
+    );
+    let step = |label: &str, span: fn(&Row) -> Option<i64>| {
+        let mut all: Vec<i64> = rows.iter().filter_map(span).collect();
+        all.sort_unstable();
+        let nine = (all.len() * 9).div_ceil(10).checked_sub(1).and_then(|i| all.get(i).copied());
+        let (n, longest) = (all.len() as i64, all.last().copied());
+        (n > 0).then(|| vec![label.to_string().into(), n.into(), median(all).into(), nine.into(), longest.into()])
+    };
+    let steps = [
+        step("Check-in to vitals", |r| wait(r.0, r.1)),
+        step("Check-in to doctor", |r| wait(r.0, r.2)),
+        step("With the doctor", |r| wait(r.2, r.3)),
+        step("Doctor to payment", |r| wait(r.3, r.4)),
+        step("Doctor to medicines given", |r| wait(r.3, r.5)),
+        step("Whole visit", |r| wait(r.0, r.3.and(r.3.max(r.4).max(r.5)))),
+    ];
+    let columns =
+        [("Step", Kind::Text), ("Visits", Kind::Number), ("Usual time", Kind::Minutes), ("9 in 10 within", Kind::Minutes), ("Longest", Kind::Minutes)];
+    let note = "Usual time is the middle visit: half were quicker, half slower. A bill paid before the doctor has no time from doctor to payment. \
+                The whole visit ends with the doctor, the payment or the medicines, whichever was last.";
+    Ok(Table::new(&columns, steps.into_iter().flatten().collect(), note))
+}
+
+/// When patients come: each weekday and hour, with the usual wait for the doctor (today's heatmap).
+async fn hours(db: &Db, p: &Period) -> Result<Table> {
+    const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let rows: Vec<(i64, Option<i64>)> = ask!(
+        db,
+        p,
+        "SELECT arrived_at, started_at FROM encounters WHERE arrived_at IS NOT NULL AND status <> 'cancelled' AND deleted_at IS NULL \
+         AND visit_date >= ? AND visit_date <= ? AND (? IS NULL OR clinic_id = ?)",
+        &p.from,
+        &p.to
+    );
+    let mut cells = std::collections::BTreeMap::<(usize, i64), (i64, Vec<i64>)>::new();
+    for (arrived, started) in rows {
+        // Clock time in India; 1 January 1970 was a Thursday.
+        let hour = (arrived + 19_800_000).div_euclid(3_600_000);
+        let cell = cells.entry(((hour.div_euclid(24) + 3).rem_euclid(7) as usize, hour.rem_euclid(24))).or_default();
+        cell.0 += 1;
+        cell.1.extend(wait(Some(arrived), started));
+    }
+    let clock = |h: i64| format!("{} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h % 24 < 12 { "am" } else { "pm" });
+    let time = |h: i64| format!("{} to {}", clock(h), clock(h + 1));
+    // The earliest of equals.
+    let top = cells.iter().rev().max_by_key(|c| c.1.0).map(|((d, h), c)| format!("Most patients: {}, {} ({}). ", DAYS[*d], time(*h), c.0)).unwrap_or_default();
+    let rows = cells.into_iter().map(|((d, h), (n, waits))| vec![DAYS[d].to_string().into(), time(h).into(), n.into(), median(waits).into()]).collect();
+    let columns = [("Day", Kind::Text), ("Checked in", Kind::Text), ("Patients", Kind::Number), ("Usual wait", Kind::Minutes)];
+    Ok(Table::new(&columns, rows, &format!("{top}All weeks of the period together. Usual wait is from check-in to the doctor.")))
 }
 
 /// Every rating of the period, newest first, with the average in the note.

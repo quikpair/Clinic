@@ -26,6 +26,16 @@ pub struct Package {
     /// What the services would cost on their own.
     pub list_total: i64,
     pub items: Vec<Item>,
+    /// Where it is offered; empty: every clinic.
+    pub clinic_ids: Vec<String>,
+}
+
+fn split(ids: Option<String>) -> Vec<String> {
+    ids.unwrap_or_default().split(',').filter(|c| !c.is_empty()).map(str::to_owned).collect()
+}
+
+fn offered(ids: &[String], clinic: &str) -> bool {
+    ids.is_empty() || ids.iter().any(|c| c == clinic)
 }
 
 async fn items(db: &Db, package_id: &str) -> Result<Vec<Item>> {
@@ -38,19 +48,23 @@ async fn items(db: &Db, package_id: &str) -> Result<Vec<Item>> {
     .await?)
 }
 
-/// Every package (`active_only` for the counter).
-pub async fn list(db: &Db, active_only: bool) -> Result<Vec<Package>> {
-    let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(&db.sql(&format!(
-        "SELECT id, name, price, is_active FROM health_packages WHERE deleted_at IS NULL{} ORDER BY is_active DESC, name",
-        if active_only { " AND is_active = 1" } else { "" }
+/// Every package, or for the counter of a clinic (`at`) the active ones offered there.
+pub async fn list(db: &Db, at: Option<&str>) -> Result<Vec<Package>> {
+    let rows: Vec<(String, String, i64, i64, Option<String>)> = sqlx::query_as(&db.sql(&format!(
+        "SELECT id, name, price, is_active, clinic_ids FROM health_packages WHERE deleted_at IS NULL{} ORDER BY is_active DESC, name",
+        if at.is_some() { " AND is_active = 1" } else { "" }
     )))
     .fetch_all(db.pool())
     .await?;
     let mut v = Vec::new();
-    for (id, name, price, active) in rows {
+    for (id, name, price, active, clinics) in rows {
+        let clinic_ids = split(clinics);
+        if at.is_some_and(|c| !offered(&clinic_ids, c)) {
+            continue;
+        }
         let items = items(db, &id).await?;
         let list_total = items.iter().map(|i| i.list_price * i.quantity).sum();
-        v.push(Package { id, name, price, is_active: active == 1, list_total, items });
+        v.push(Package { id, name, price, is_active: active == 1, list_total, items, clinic_ids });
     }
     Ok(v)
 }
@@ -73,6 +87,9 @@ pub struct PackageIn {
     pub items: Vec<ItemIn>,
     #[serde(default = "yes")]
     pub is_active: bool,
+    /// Where it is offered (empty: every clinic); `None` leaves it as it is.
+    #[serde(default)]
+    pub clinic_ids: Option<Vec<String>>,
 }
 
 fn yes() -> bool {
@@ -112,6 +129,16 @@ pub async fn save(tx: &mut Tx, id: Option<&str>, p: &PackageIn, user_id: &str) -
     if same > 0 {
         return Err(StoreError::Conflict(format!("There is already a package called {name}")));
     }
+    for c in p.clinic_ids.iter().flatten() {
+        let ok: i64 = sqlx::query_scalar(&tx.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM clinics WHERE id = ? AND deleted_at IS NULL"))
+            .bind(c)
+            .fetch_one(&mut *tx.tx)
+            .await?;
+        if ok == 0 {
+            return Err(StoreError::Invalid("Choose the clinics from the list".into()));
+        }
+    }
+    let clinics = p.clinic_ids.as_ref().map(|c| c.join(","));
     let active = Some(i64::from(p.is_active));
     let id = match id {
         Some(id) => {
@@ -137,6 +164,9 @@ pub async fn save(tx: &mut Tx, id: Option<&str>, p: &PackageIn, user_id: &str) -
             id
         }
     };
+    if let Some(c) = &clinics {
+        update(tx, "health_packages", &id, &[("clinic_ids", V::T(Some(c.as_str()).filter(|c| !c.is_empty())))]).await?;
+    }
     for (n, i) in p.items.iter().enumerate() {
         insert(
             tx,
@@ -172,12 +202,13 @@ pub(crate) async fn order_work(tx: &mut Tx, package_id: &str, clinic_id: &str, b
 }
 
 /// The bill lines for one package: one per service, the price shared by list price.
-pub(crate) async fn lines(tx: &mut Tx, package_id: &str, practitioner_id: Option<&str>) -> Result<Vec<LineIn>> {
-    let (name, price): (String, i64) = sqlx::query_as(&tx.sql("SELECT name, price FROM health_packages WHERE id = ? AND is_active = 1 AND deleted_at IS NULL"))
-        .bind(package_id)
-        .fetch_optional(&mut *tx.tx)
-        .await?
-        .ok_or_else(|| StoreError::Invalid("That package is not offered any more".into()))?;
+pub(crate) async fn lines(tx: &mut Tx, package_id: &str, clinic: &str, practitioner_id: Option<&str>) -> Result<Vec<LineIn>> {
+    let q = tx.sql("SELECT name, price, clinic_ids FROM health_packages WHERE id = ? AND is_active = 1 AND deleted_at IS NULL");
+    let row: Option<(String, i64, Option<String>)> = sqlx::query_as(&q).bind(package_id).fetch_optional(&mut *tx.tx).await?;
+    let (name, price, clinics) = row.ok_or_else(|| StoreError::Invalid("That package is not offered any more".into()))?;
+    if !offered(&split(clinics), clinic) {
+        return Err(StoreError::Invalid(format!("{name} is not offered at this clinic")));
+    }
     let items: Vec<Item> = sqlx::query_as(&tx.sql(
         "SELECT i.service_id, s.name, s.default_price AS list_price, s.tax_rate, i.quantity FROM health_package_items i JOIN services s ON s.id = i.service_id \
          WHERE i.package_id = ? AND i.deleted_at IS NULL ORDER BY i.sort",

@@ -27,6 +27,7 @@ pub enum Page {
     Stock,
     WhatsApp,
     TimeOff,
+    Tasks,
     Settings,
     /// One's own account: opened from the name, not in the menu.
     Account,
@@ -44,6 +45,7 @@ impl Page {
             Page::Bookings => "Bookings",
             Page::Patients => "Patients",
             Page::TimeOff => "Time off",
+            Page::Tasks => "Tasks",
             Page::Billing => "Billing",
             Page::Bills => "Bills",
             Page::Drawer => "Drawer",
@@ -67,6 +69,7 @@ impl Page {
             Page::Bookings => "calendar",
             Page::Patients => "patients",
             Page::TimeOff => "calendar",
+            Page::Tasks => "tasks",
             Page::Billing => "billing",
             Page::Bills => "receipt",
             Page::Drawer => "cash",
@@ -138,6 +141,7 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     if s.user.role == "doctor" || s.user.roles.iter().any(|r| r == "doctor") {
         v.push(Page::TimeOff);
     }
+    v.push(Page::Tasks);
     if s.is_admin() {
         v.push(Page::Settings);
     }
@@ -160,6 +164,8 @@ pub struct Ctx {
 pub struct Nav {
     pub page: RwSignal<Page>,
     pub consult: RwSignal<Option<String>>,
+    /// A patient to open on Patients.
+    pub patient: RwSignal<Option<String>>,
 }
 
 impl Ctx {
@@ -230,7 +236,7 @@ fn Shell(session: Session) -> impl IntoView {
     let allowed = pages_for(&session);
     let first = allowed.first().copied().unwrap_or(Page::Today);
     let page = RwSignal::new(first);
-    provide_context(Nav { page, consult: RwSignal::new(None) });
+    provide_context(Nav { page, consult: RwSignal::new(None), patient: RwSignal::new(None) });
     let notes = RwSignal::new(Vec::<Notification>::new());
     let unread = RwSignal::new(0usize);
     let bell_open = RwSignal::new(false);
@@ -251,6 +257,18 @@ fn Shell(session: Session) -> impl IntoView {
     // Hand-overs (doctor finished, pay first, WhatsApp chat waiting) show up at once.
     crate::live::listen(false);
     crate::live::refresh(&["app_notifications"], 60, load_notes);
+
+    // How many of my tasks are due, beside Tasks in the menu.
+    let due = RwSignal::new(0_i64);
+    let load_due = move || {
+        spawn_local(async move {
+            if let Ok(d) = api::get::<api::Data<i64>>("/tasks/due").await {
+                due.set(d.data);
+            }
+        })
+    };
+    load_due();
+    crate::live::refresh(&["tasks"], 300, load_due);
 
     let sign_out = move |_| {
         spawn_local(async move {
@@ -294,6 +312,7 @@ fn Shell(session: Session) -> impl IntoView {
                         <button class="nav" class:on=move || page.get() == p on:click=move |_| page.set(p) aria-current=move || (page.get() == p).then_some("page")>
                             <Icon name=p.icon()/>
                             <span>{p.label()}</span>
+                            {move || (p == Page::Tasks && due.get() > 0).then(|| view! { <span class="dot" aria-label=format!("{} due", due.get())>{due.get()}</span> })}
                         </button>
                     }
                 })
@@ -394,6 +413,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Scans => view! { <pages::scans::Scans/> }.into_any(),
                     Page::Bookings => view! { <pages::bookings::Bookings/> }.into_any(),
                     Page::Patients => view! { <pages::patients::Patients/> }.into_any(),
+                    Page::Tasks => view! { <pages::tasks::Tasks/> }.into_any(),
                     Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
                     Page::Bills => view! { <pages::bills::BillsPage/> }.into_any(),

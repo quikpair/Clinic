@@ -45,12 +45,14 @@ pub mod radiology;
 pub mod reminders;
 pub mod report_email;
 pub mod reports;
+pub mod reservations;
 pub mod sale_returns;
 pub mod setup;
 pub mod sign_in;
 pub mod staff_push;
 pub mod stock;
 pub mod stock_alerts;
+pub mod tasks;
 pub mod transfers;
 pub mod whatsapp;
 

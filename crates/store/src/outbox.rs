@@ -53,6 +53,17 @@ pub async fn claim(db: &Db, limit: i64) -> Result<Vec<Job>> {
     Ok(out)
 }
 
+/// What has not gone out yet: (kind, how many, the oldest).
+pub async fn waiting(db: &Db) -> Result<Vec<(String, i64, i64)>> {
+    let q = "SELECT kind, CAST(COUNT(*) AS BIGINT), MIN(created_at) FROM outbox WHERE status IN ('pending', 'retry') GROUP BY kind";
+    Ok(sqlx::query_as(q).fetch_all(db.pool()).await?)
+}
+
+/// When a file was last kept for this company.
+pub async fn last_file(db: &Db) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar("SELECT MAX(created_at) FROM documents").fetch_one(db.pool()).await?)
+}
+
 pub async fn done(db: &Db, id: &str) -> Result<()> {
     sqlx::query(&db.sql("UPDATE outbox SET status = 'done', done_at = ?, last_error = NULL WHERE id = ?")).bind(now_ms()).bind(id).execute(db.pool()).await?;
     Ok(())

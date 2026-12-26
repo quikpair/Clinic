@@ -36,7 +36,7 @@ impl Org {
 }
 
 /// Published types. Those from [`PATIENT`] on belong to a patient.
-pub const TYPES: [&str; 24] = [
+pub const TYPES: [&str; 25] = [
     "Organization",
     "Location",
     "Practitioner",
@@ -59,6 +59,7 @@ pub const TYPES: [&str; 24] = [
     "ImagingStudy",
     "DocumentReference",
     "Composition",
+    "Procedure",
     "Consent",
     "AuditEvent",
 ];

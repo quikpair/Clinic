@@ -84,7 +84,7 @@ jobs:
         run: |
           ssh deploy-target "mkdir -p /var/www/clinicflow2/incoming/deploy"
           scp clinicflow2.tar.gz deploy-target:/var/www/clinicflow2/incoming/
-          scp deploy/install.sh deploy/clinicflow2.service deploy/nginx-clinic-dev.conf deploy/backup.sh deploy/backup-public.pem deploy/clinicflow2-backup.service deploy/clinicflow2-backup.timer deploy-target:/var/www/clinicflow2/incoming/deploy/
+          scp deploy/install.sh deploy/clinicflow2.service deploy/nginx-clinic-dev.conf deploy/backup.sh deploy/backup-public.pem deploy/clinicflow2-backup.service deploy/clinicflow2-backup.timer deploy/clinicflow2-backup.path deploy-target:/var/www/clinicflow2/incoming/deploy/
           ssh deploy-target "bash /var/www/clinicflow2/incoming/deploy/install.sh '$RELEASE' /var/www/clinicflow2/incoming/clinicflow2.tar.gz"
 
       - name: Health check (public address)

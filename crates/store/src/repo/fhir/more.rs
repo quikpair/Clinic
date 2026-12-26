@@ -1,5 +1,6 @@
 //! The rest of today's FHIR types (port step 9g): the company's set-up, orders, samples, images, files, notes, consents
-//! and who opened a record. Not published, because ClinicFlow 2 keeps no such records: Procedure, Task, Provenance.
+//! and who opened a record. Not published, because ClinicFlow 2 keeps no such records: Provenance. Staff tasks
+//! stay inside the clinic: they are to-dos in free words, not orders.
 
 use super::*;
 
@@ -57,6 +58,9 @@ pub(super) fn sql(kind: &str) -> Option<String> {
              FROM patient_documents p JOIN documents d ON d.id = p.document_id AND d.deleted_at IS NULL WHERE p.deleted_at IS NULL"
             .into(),
         "Composition" => format!("SELECT {NOTE} FROM clinical_notes WHERE status = 'final' AND deleted_at IS NULL"),
+        "Procedure" => "SELECT p.id, p.patient_id, p.encounter_id, p.updated_at, p.code, p.text, p.status, p.note, p.performed_at, u.name AS person FROM procedures p \
+             LEFT JOIN users u ON u.id = p.performer_user_id WHERE p.deleted_at IS NULL"
+            .into(),
         // Each answer is a row; the last one of its kind is the one that counts.
         "Consent" => format!(
             "SELECT n.id, n.patient_id, {NONE} AS encounter_id, n.updated_at, n.kind, n.granted, n.created_at, CASE WHEN EXISTS (SELECT 1 FROM patient_consents l \
@@ -163,6 +167,10 @@ pub(super) fn map(org: &Org, kind: &str, r: &R, extra: Value) -> Value {
                 "context": {"encounter": [r.visit()]},
             })
         }
+        "Procedure" => json!({
+            "status": status, "code": concept(&org.system("procedure"), r.t("code").as_deref(), None, r.t("text").as_deref()), "subject": r.patient(), "encounter": r.visit(),
+            "performedDateTime": r.at("performed_at"), "performer": r.t("person").map(|p| json!([{"actor": {"display": p}}])), "note": [{"text": r.t("note")}],
+        }),
         "Consent" => {
             let granted = r.n("granted") == Some(1);
             let about = match r.t("kind").as_deref() {

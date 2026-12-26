@@ -38,6 +38,10 @@ impl Session {
     pub fn has(&self, module: &str) -> bool {
         self.clinic.modules.iter().any(|m| m == module)
     }
+    /// May do this (`encounters.check_in`…), as the server decides it.
+    pub fn can(&self, permission: &str) -> bool {
+        self.user.permissions.iter().any(|p| p == permission)
+    }
     /// Holds any of these roles (company and clinic admins always count).
     pub fn is(&self, roles: &[&str]) -> bool {
         self.is_admin() || self.user.roles.iter().chain(std::iter::once(&self.user.role)).any(|r| roles.contains(&r.as_str()))
@@ -162,6 +166,10 @@ pub struct RxItem {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct RxCard {
     pub id: String,
+    pub pharmacy_order_id: String,
+    /// Medicines kept aside until then.
+    #[serde(default)]
+    pub held_until: Option<i64>,
     pub patient_id: String,
     pub patient_name: String,
     pub age: Option<i64>,

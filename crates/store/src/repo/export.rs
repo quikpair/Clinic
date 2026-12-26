@@ -136,6 +136,37 @@ pub const SETS: &[Set] = &[
                 ],
             ),
             (
+                "procedures",
+                "procedures t LEFT JOIN patients p ON p.id = t.patient_id LEFT JOIN encounters e ON e.id = t.encounter_id LEFT JOIN users u ON u.id = t.performer_user_id",
+                &[
+                    ("visit_no", "e.encounter_no", Text),
+                    ("mrn", "p.mrn", Text),
+                    ("patient", "p.full_name", Text),
+                    ("procedure", "t.text", Text),
+                    ("code", "t.code", Text),
+                    ("note", "t.note", Text),
+                    ("done_by", "u.name", Text),
+                    ("done_at", "t.performed_at", Time),
+                ],
+            ),
+            (
+                "tasks",
+                "tasks t LEFT JOIN patients p ON p.id = t.patient_id LEFT JOIN users o ON o.id = t.owner_user_id LEFT JOIN users c ON c.id = t.created_by LEFT JOIN users d ON d.id = t.completed_by",
+                &[
+                    ("task", "t.title", Text),
+                    ("mrn", "p.mrn", Text),
+                    ("patient", "p.full_name", Text),
+                    ("for_person", "o.name", Text),
+                    ("for_role", "t.owner_role", Text),
+                    ("due", "t.due_on", Text),
+                    ("status", "t.status", Text),
+                    ("given_by", "c.name", Text),
+                    ("given_at", "t.created_at", Time),
+                    ("done_by", "d.name", Text),
+                    ("done_at", "t.completed_at", Time),
+                ],
+            ),
+            (
                 "allergies",
                 "allergies t LEFT JOIN patients p ON p.id = t.patient_id",
                 &[

@@ -268,8 +268,9 @@ struct Phone {
     phone: String,
 }
 
-async fn public_otp(State(s): State<AppState>, Path(slug): Path<String>, Json(p): Json<Phone>) -> ApiResult<Json<Value>> {
+async fn public_otp(State(s): State<AppState>, Path(slug): Path<String>, h: axum::http::HeaderMap, Json(p): Json<Phone>) -> ApiResult<Json<Value>> {
     let (t, db) = company(&s, &slug).await?;
+    super::account::may_ask_code(&h)?;
     phone_code(&s, &t, &db, &p.phone, "Online booking codes cannot be sent yet. Please call the clinic.").await
 }
 

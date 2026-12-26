@@ -1012,6 +1012,8 @@ pub struct PatientDocument {
     #[serde(skip)]
     pub disk: String,
     pub uploaded_by_name: Option<String>,
+    /// 1: the patient sees it on the portal.
+    pub show_in_portal: i64,
 }
 
 pub fn check_document(info: &DocumentInfo) -> Result<()> {
@@ -1079,7 +1081,7 @@ pub async fn add_document(db: &Db, pid: &str, info: &DocumentInfo, f: &StoredFil
     documents(db, pid, true).await?.into_iter().find(|d| d.id == id).ok_or(StoreError::NotFound)
 }
 
-const DOC_SELECT: &str = "SELECT pd.id, pd.document_id, pd.category, pd.title, pd.document_date, pd.created_at, d.mime, d.size, d.classification, d.node, d.disk, u.name AS uploaded_by_name \
+const DOC_SELECT: &str = "SELECT pd.id, pd.document_id, pd.category, pd.title, pd.document_date, pd.created_at, d.mime, d.size, d.classification, d.node, d.disk, u.name AS uploaded_by_name, pd.show_in_portal \
     FROM patient_documents pd JOIN documents d ON d.id = pd.document_id LEFT JOIN users u ON u.id = d.uploaded_by";
 
 /// The patient's documents; clinical ones only for clinical staff.
@@ -1109,10 +1111,36 @@ pub async fn open_document(db: &Db, pid: &str, doc_id: &str, clinical_staff: boo
     Ok((d, path))
 }
 
+/// "Show in portal": let the patient see this document, or stop it.
+pub async fn show_in_portal(db: &Db, pid: &str, doc_id: &str, clinical_staff: bool, on: bool, user: Option<&str>) -> Result<()> {
+    let d = documents(db, pid, clinical_staff).await?.into_iter().find(|d| d.id == doc_id).ok_or(StoreError::NotFound)?;
+    if (d.show_in_portal == 1) == on {
+        return Ok(());
+    }
+    let mut tx = db.begin().await?;
+    super::lab::update(&mut tx, "patient_documents", doc_id, &[("show_in_portal", super::lab::V::N(Some(i64::from(on))))]).await?;
+    let what = format!("{} {} on the portal", if on { "Showed" } else { "Hid" }, d.title);
+    log_in(&mut tx, pid, user, "document", Some(&what)).await?;
+    tx.commit().await
+}
+
+/// What staff chose to show this patient on the portal.
+pub async fn portal_documents(db: &Db, pid: &str) -> Result<Vec<PatientDocument>> {
+    Ok(documents(db, pid, true).await?.into_iter().filter(|d| d.show_in_portal == 1).collect())
+}
+
+/// The patient opens one of them. Returns it with its file's path.
+pub async fn open_portal_document(db: &Db, pid: &str, doc_id: &str) -> Result<(PatientDocument, String)> {
+    let d = portal_documents(db, pid).await?.into_iter().find(|d| d.id == doc_id).ok_or(StoreError::NotFound)?;
+    let path: String = sqlx::query_scalar(&db.sql("SELECT path FROM documents WHERE id = ?")).bind(&d.document_id).fetch_one(db.pool()).await?;
+    log_access(db, pid, None, "portal", Some(&format!("{} opened by the patient on the portal", d.title))).await?;
+    Ok((d, path))
+}
+
 // ---------------------------------------------------------------- merge
 
 /// Tables whose rows move to the record that is kept.
-const MOVES: [&str; 34] = [
+const MOVES: [&str; 36] = [
     "pay_first_waivers",
     "patient_identifiers",
     "patient_contacts",
@@ -1134,6 +1162,7 @@ const MOVES: [&str; 34] = [
     "clinical_notes",
     "conditions",
     "allergies",
+    "procedures",
     "follow_ups",
     "lab_orders",
     "lab_reports",
@@ -1147,6 +1176,7 @@ const MOVES: [&str; 34] = [
     "referrals",
     "patient_consents",
     "record_access_grants",
+    "tasks",
 ];
 
 /// Tables the merge brings together in their own way: one row per clinic, and both ends of a family link.

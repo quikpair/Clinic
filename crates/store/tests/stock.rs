@@ -49,6 +49,30 @@ async fn receive_correct_return_and_pay() {
     assert!(stock::add_supplier(&mut tx, &SupplierIn { name: "Bad".into(), gstin: Some("123".into()), phone: None, address: None }).await.is_err());
     tx.commit().await.unwrap();
 
+    // Barcodes: found by the whole code only, one medicine each, and taken off when left out.
+    let codes = |c: &[&str]| c.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+    let mut tx = db.begin().await.unwrap();
+    stock::set_barcodes(&mut tx, &pcm, &codes(&[" 8901234567890 ", "8901234567890", "", "ALT-1"])).await.unwrap();
+    let other = serde_json::json!({"name": "Cetirizine 10 mg", "pack_size": 10, "barcodes": ["8909999"]});
+    let cet = stock::add_medicine(&mut tx, &serde_json::from_value::<NewMedicine>(other).unwrap()).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    let taken = stock::set_barcodes(&mut tx, &cet, &codes(&["ALT-1"])).await.unwrap_err().to_string();
+    assert!(taken.contains("already on Paracetamol 650 mg"), "{taken}");
+    assert!(stock::set_barcodes(&mut tx, "nobody", &codes(&["1"])).await.is_err());
+    tx.rollback().await.unwrap();
+    let find =
+        |q: &'static str| async { clinicflow_store::repo::pharmacy::search(&db, &main, q, 5).await.unwrap().into_iter().map(|m| m.id).collect::<Vec<_>>() };
+    assert_eq!((find("8901234567890").await, find("890123").await.len()), (vec![pcm.clone()], 0));
+    assert_eq!(stock::shelf(&db, &main, "ALT-1", "all").await.unwrap().rows.len(), 1);
+    let mut tx = db.begin().await.unwrap();
+    stock::set_barcodes(&mut tx, &pcm, &codes(&["8901234567890"])).await.unwrap();
+    stock::set_barcodes(&mut tx, &cet, &codes(&["ALT-1"])).await.unwrap();
+    // Out of the list again, so the counts below are for one medicine.
+    sqlx::query(&tx.sql("UPDATE medicines SET is_active = 0 WHERE id = ?")).bind(&cet).execute(&mut *tx.tx).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(stock::medicine(&db, &main, &pcm).await.unwrap().barcodes, ["8901234567890"]);
+
     // A brand-new clinic gets its shelf; nothing on it yet and the medicine is low.
     let s = stock::shelf(&db, &main, "", "all").await.unwrap();
     assert_eq!((s.medicines, s.low), (1, 1));

@@ -3,7 +3,7 @@
 //! one is logged, cancelling up to an hour before, signing out. SQLite, or Postgres with CF_TEST_POSTGRES.
 
 use clinicflow_store::repo::{bookings, demo, lab, patient_record, portal, prescription};
-use clinicflow_store::{Db, StoreError};
+use clinicflow_store::{Db, StoreError, today};
 
 const PHONE: &str = "+919811100001";
 
@@ -96,5 +96,79 @@ async fn patients_see_only_their_own() {
     portal::sign_in(&db, PHONE, "444444", "pat_c").await.unwrap();
     portal::sign_out(&db, "pat_c", true).await.unwrap();
     assert!(portal::phone_of(&db, "pat_a").await.is_err(), "signed out everywhere");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn checking_in_and_shared_documents() {
+    let (db, dir) = seeded().await;
+    let me: String = sqlx::query_scalar("SELECT id FROM patients ORDER BY mrn DESC LIMIT 1").fetch_one(db.pool()).await.unwrap();
+    // The first free time in the coming week.
+    let mut id = String::new();
+    'week: for doctor in clinicflow_store::repo::encounters::practitioners(&db, None).await.unwrap() {
+        let clinic: String = sqlx::query_scalar("SELECT id FROM clinics ORDER BY id LIMIT 1").fetch_one(db.pool()).await.unwrap();
+        for n in 1..8 {
+            let date = clinicflow_domain::booking::add_days(&today(), n).unwrap();
+            let Ok(day) = bookings::availability(&db, &doctor.id, &clinic, &date).await else { continue };
+            if let Some(slot) = day.slots.into_iter().find(|s| s.free) {
+                let b = bookings::BookInput {
+                    patient_id: me.clone(),
+                    practitioner_id: doctor.id.clone(),
+                    clinic_id: clinic,
+                    date,
+                    time: Some(slot.time),
+                    ..Default::default()
+                };
+                id = bookings::book(&db, &b, None).await.unwrap().id;
+                break 'week;
+            }
+        }
+    }
+    assert!(!id.is_empty(), "a doctor with free times");
+    let other: String = sqlx::query_scalar(&db.sql("SELECT id FROM patients WHERE id <> ? ORDER BY mrn LIMIT 1")).bind(&me).fetch_one(db.pool()).await.unwrap();
+    for (phone, who) in [(PHONE, &me), ("+919811100002", &other)] {
+        sqlx::query(&db.sql("UPDATE patients SET phone_e164 = ? WHERE id = ?")).bind(phone).bind(who).execute(db.pool()).await.unwrap();
+    }
+    let day = async |d: &str| {
+        let q = db.sql("UPDATE appointments SET starts_at = ? WHERE id = ?");
+        sqlx::query(&q).bind(format!("{d}T23:59")).bind(&id).execute(db.pool()).await.unwrap();
+    };
+    let of_mine = async || portal::overview(&db, PHONE, &me).await.unwrap().upcoming.into_iter().find(|u| u.id == id);
+
+    // Only today's, only theirs, once.
+    day("2099-01-01").await;
+    assert!(!of_mine().await.unwrap().can_check_in);
+    assert!(portal::check_in(&db, PHONE, &id).await.is_err(), "not today");
+    day(&today()).await;
+    assert!(of_mine().await.unwrap().can_check_in);
+    assert!(matches!(portal::check_in(&db, "+919811100002", &id).await, Err(StoreError::NotFound)));
+    let place = portal::check_in(&db, PHONE, &id).await.unwrap();
+    assert!(portal::check_in(&db, PHONE, &id).await.is_err(), "once");
+    let o = portal::overview(&db, PHONE, &me).await.unwrap();
+    assert!(o.pay_at_desk || !o.tokens.is_empty());
+    assert_eq!(place.is_none(), o.pay_at_desk);
+
+    // Documents: only what staff shared, only to them.
+    let file = patient_record::StoredFile {
+        id: clinicflow_domain::new_id(),
+        disk: "local".into(),
+        node: "test".into(),
+        path: "x/scan.pdf".into(),
+        original_name: "scan.pdf".into(),
+        mime: "application/pdf".into(),
+        size: 10,
+        checksum: "0".into(),
+    };
+    let info = patient_record::DocumentInfo { category: "id_proof".into(), title: "Referral letter".into(), document_date: None };
+    let d = patient_record::add_document(&db, &me, &info, &file, None, None).await.unwrap();
+    assert!(portal::overview(&db, PHONE, &me).await.unwrap().documents.is_empty());
+    assert!(patient_record::open_portal_document(&db, &me, &d.id).await.is_err());
+    patient_record::show_in_portal(&db, &me, &d.id, false, true, None).await.unwrap();
+    let shown = portal::overview(&db, PHONE, &me).await.unwrap().documents;
+    assert_eq!((shown.len(), shown[0].title.as_str(), shown[0].pdf), (1, "Referral letter", true));
+    assert_eq!(patient_record::open_portal_document(&db, &me, &d.id).await.unwrap().1, "x/scan.pdf");
+    assert!(patient_record::open_portal_document(&db, &other, &d.id).await.is_err());
+    patient_record::show_in_portal(&db, &me, &d.id, false, false, None).await.unwrap();
+    assert!(patient_record::open_portal_document(&db, &me, &d.id).await.is_err());
     let _ = std::fs::remove_dir_all(dir);
 }

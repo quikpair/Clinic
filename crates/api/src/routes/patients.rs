@@ -57,6 +57,7 @@ pub fn routes() -> Router<AppState> {
         .route("/patients/{id}/family/{rid}/remove", post(remove_family))
         .route("/patients/{id}/documents", get(documents).post(upload).layer(DefaultBodyLimit::max(MAX_FILE + 1024)))
         .route("/patients/{id}/documents/{did}/link", post(link))
+        .route("/patients/{id}/documents/{did}/portal", post(show_in_portal))
         .route("/patients/{id}/merge-preview", get(merge_preview))
         .route("/patients/merge", post(merge))
         .route("/files/{token}", get(open_file))
@@ -365,15 +366,34 @@ async fn link(State(s): State<AppState>, a: Auth, Path((id, did)): Path<(String,
     document_link(&s, &a, &id, &did, clinical).await
 }
 
+#[derive(Deserialize)]
+struct Shown {
+    on: bool,
+}
+
+/// The "Show in portal" switch on a document.
+async fn show_in_portal(a: Auth, Path((id, did)): Path<(String, String)>, Json(b): Json<Shown>) -> ApiResult<Json<Value>> {
+    a.module("patient_portal")?;
+    a.require(Permission::PatientsEdit)?;
+    let clinical = a.can(Permission::ClinicalDocuments) && care::care(&a.db, &a.user, &id).await?.open;
+    rec::show_in_portal(&a.db, &id, &did, clinical, b.on, Some(&a.user.id)).await?;
+    ok(true)
+}
+
 pub(super) async fn document_link(s: &AppState, a: &Auth, id: &str, did: &str, clinical: bool) -> ApiResult<Json<Value>> {
     let (d, path) = rec::open_document(&a.db, id, did, clinical, Some(&a.user.id)).await?;
+    file_link(s, &a.tenant.slug, a.db.device_id(), d, path, "This file was uploaded on another computer and is not copied here yet").await
+}
+
+/// The link itself; `missing` is what to say when the file is not on this server.
+pub(crate) async fn file_link(s: &AppState, tenant: &str, device: &str, d: rec::PatientDocument, path: String, missing: &str) -> ApiResult<Json<Value>> {
     let here = if d.disk == LOCAL {
-        d.node == a.db.device_id() && s.files_dir.join(&path).exists()
+        d.node == device && s.files_dir.join(&path).exists()
     } else {
         clinicflow_store::storage::get(s.tenants.control(), &d.disk).await.is_ok()
     };
     if !here {
-        return Err(ApiError::new(StatusCode::CONFLICT, "elsewhere", "This file was uploaded on another computer and is not copied here yet"));
+        return Err(ApiError::new(StatusCode::CONFLICT, "elsewhere", missing));
     }
     let token = hex::encode(rand::random::<[u8; 24]>());
     let now = clinicflow_store::now_ms();
@@ -382,7 +402,7 @@ pub(super) async fn document_link(s: &AppState, a: &Auth, id: &str, did: &str, c
     links.insert(
         token.clone(),
         FileLink {
-            tenant: a.tenant.slug.clone(),
+            tenant: tenant.to_owned(),
             disk: d.disk.clone(),
             path,
             mime: d.mime.clone(),
