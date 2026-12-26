@@ -51,7 +51,8 @@ Remove `--demo` in the settings file and restart when real clinics move in.
 Off until these are in the env file (then restart `clinicflow2`). The demo (`--demo`) never sends.
 - SMS (MSG91): `MSG91_AUTH_KEY` and the approved template ids `MSG91_TEMPLATE_OTP`, `MSG91_TEMPLATE_APPOINTMENTS`,
   `MSG91_TEMPLATE_QUEUE`, `MSG91_TEMPLATE_REPORTS`, `MSG91_TEMPLATE_BILLING`.
-- Email: `MAIL_HOST`, `MAIL_PORT` (587, or 465), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`.
+- Email: run `/var/www/clinicflow2/shared/email.sh on` on the server. It offers Quikpair's mail service, sends a test
+  email first, and changes nothing if that fails. The settings: `MAIL_HOST`, `MAIL_PORT` (587, or 465), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`.
 - `PUBLIC_URL=https://clinic-dev.quikpair.com` for the portal link in both. Online payment needs it too, for the
   webhook address in Settings and to bring patients back to the portal after paying. The Razorpay keys are not here:
   each company enters its own in Settings › Online payment.
@@ -101,4 +102,9 @@ The server cannot read its own backups. The private key is on the owner's Mac at
 (not in git) — keep a copy in a password manager: without it the backups cannot be opened. To restore, copy a backup
 folder to that Mac and run `deploy/restore.sh <folder> <out>`; it prints the `pg_restore` command for each company.
 
-Backups stay on this server for now; copying them off it needs a storage bucket (Backblaze B2, S3, R2…).
+A second copy goes to a storage bucket once `/var/www/clinicflow2/shared/backup-offsite.sh on` has been run on the server.
+For Cloudflare R2: R2 › Create bucket (private); its Settings › Object lifecycle rules › delete objects after 90 days; then
+R2 › Manage API tokens › a token with Object Read & Write for that bucket only. A copy that fails shows as a failed backup in
+super admin, though the one on this server is there. To restore from it, download the folder `clinicflow2/<time>/`.
+
+Try both scripts without a server: `bash deploy/test-setup.sh`.
