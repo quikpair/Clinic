@@ -1,0 +1,10 @@
+# Super admin › Deployment: the app leaves data/deploy-request, and deploy.sh removes it. Installed by install.sh.
+[Unit]
+Description=ClinicFlow 2 deployment when asked for
+
+[Path]
+PathExists=/var/www/clinicflow2/data/deploy-request
+Unit=clinicflow2-deploy.service
+
+[Install]
+WantedBy=multi-user.target

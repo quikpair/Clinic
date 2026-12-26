@@ -108,6 +108,7 @@ enum View {
     Company(String),
     Plans,
     Storage,
+    Deploy,
     Backups,
     Server,
     Logs,
@@ -160,6 +161,8 @@ fn action_text(a: &str) -> &'static str {
         "addon.add" => "Added an add-on",
         "addon.remove" => "Removed an add-on",
         "backup.now" => "Started a backup",
+        "deploy.start" => "Started a deployment",
+        "deploy.back" => "Went back to an earlier version",
         "logs.download" => "Downloaded a day of the log",
         "bill.paid" => "Bill paid",
         "bill.cancelled" => "Cancelled a bill",
@@ -262,11 +265,12 @@ fn Shell(me: Me) -> impl IntoView {
             pf.me.set(None);
         })
     };
-    let tabs: [(View, &'static str, &'static str); 8] = [
+    let tabs: [(View, &'static str, &'static str); 9] = [
         (View::Overview, "Overview", "overview"),
         (View::Companies, "Companies", "companies"),
         (View::Plans, "Plans", "billing"),
         (View::Storage, "File storage", "stock"),
+        (View::Deploy, "Deployment", "deploy"),
         (View::Backups, "Backups", "database"),
         (View::Server, "Server", "server"),
         (View::Logs, "Logs", "log"),
@@ -300,6 +304,7 @@ fn Shell(me: Me) -> impl IntoView {
         View::Company(_) => "Company",
         View::Plans => "Plans and bills",
         View::Storage => "File storage",
+        View::Deploy => "Deployment",
         View::Backups => "Backups",
         View::Server => "Server",
         View::Logs => "Logs",
@@ -335,6 +340,7 @@ fn Shell(me: Me) -> impl IntoView {
                     View::Company(id) => view! { <CompanyPage id=id places=places/> }.into_any(),
                     View::Plans => view! { <crate::platform_plans::PlansPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Storage => view! { <crate::platform_storage::StoragePage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
+                    View::Deploy => view! { <crate::platform_deploy::DeployPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Backups => view! { <crate::platform_ops::BackupsPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Server => view! { <crate::platform_ops::ServerPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Logs => view! { <crate::platform_ops::LogsPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),

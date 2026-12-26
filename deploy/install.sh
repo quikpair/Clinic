@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs on the VPS (as root), called by .github/workflows/deploy.yml:  install.sh <release-name> <tarball>
+# Runs on the VPS (as root), called by deploy.sh or .github/workflows/deploy.yml:  install.sh <release-name> <tarball>
 # Layout, next to today's app in /var/www/clinicflow:
 #   /var/www/clinicflow2/releases/<release>/   clinicflow-server + dist/ (web app)
 #   /var/www/clinicflow2/current               -> the live release
@@ -32,9 +32,14 @@ install -m 644 "$HERE/backup-public.pem" "$ROOT/shared/backup-public.pem"
 install -m 644 "$HERE/clinicflow2-backup.service" /etc/systemd/system/clinicflow2-backup.service
 install -m 644 "$HERE/clinicflow2-backup.timer" /etc/systemd/system/clinicflow2-backup.timer
 install -m 644 "$HERE/clinicflow2-backup.path" /etc/systemd/system/clinicflow2-backup.path
+# Super admin › Deployment (deploy.sh). It does nothing until deploy-setup.sh has been run once.
+install -m 700 "$HERE/deploy.sh" "$ROOT/shared/deploy.sh.new" && mv "$ROOT/shared/deploy.sh.new" "$ROOT/shared/deploy.sh"
+install -m 644 "$HERE/clinicflow2-deploy.service" /etc/systemd/system/clinicflow2-deploy.service
+install -m 644 "$HERE/clinicflow2-deploy.path" /etc/systemd/system/clinicflow2-deploy.path
 systemctl daemon-reload
 systemctl enable --quiet --now clinicflow2-backup.timer
 systemctl enable --quiet --now clinicflow2-backup.path
+systemctl enable --quiet --now clinicflow2-deploy.path
 # What super admin sees of the backups made so far (backup.sh keeps it up to date).
 install -d -m 755 "$ROOT/shared/ops"
 if [ ! -f "$ROOT/shared/ops/history.log" ] && [ -f /var/backups/clinicflow2/history.log ]; then
@@ -65,5 +70,7 @@ echo "Health check failed; going back to $PREV" >&2
 journalctl -u clinicflow2 -n 40 --no-pager >&2 || true
 if [ -n "$PREV" ] && [ -d "$PREV" ] && [ "$PREV" != "$DEST" ]; then
   ln -sfn "$PREV" "$ROOT/current.new" && mv -T "$ROOT/current.new" "$ROOT/current" && systemctl restart clinicflow2
+  # Not kept, or super admin would offer to go back to it.
+  rm -rf "$DEST"
 fi
 exit 1

@@ -11,6 +11,8 @@ WorkingDirectory=/var/www/clinicflow2
 # Extra options (e.g. CLINICFLOW_ARGS=--demo) and settings (WHATSAPP_DRIVER, MAX_DISCOUNT_PCT, ...) live here, not in git.
 # Super admin › Backups reads backup.sh's list here.
 Environment=BACKUP_STATUS=/var/www/clinicflow2/shared/ops
+# Super admin › Deployment reads what deploy.sh writes here.
+Environment=DEPLOY_STATUS=/var/www/clinicflow2/shared/deploy
 EnvironmentFile=/var/www/clinicflow2/shared/clinicflow2.env
 ExecStart=/var/www/clinicflow2/current/clinicflow-server --listen 127.0.0.1:7430 --data /var/www/clinicflow2/data --ui /var/www/clinicflow2/current/dist $CLINICFLOW_ARGS
 Restart=on-failure

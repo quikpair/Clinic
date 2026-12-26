@@ -67,6 +67,28 @@ releases repository, [thamjeedpbr/Clinic-Flow-Release](https://github.com/thamje
 `/download/windows`, `/download/mac` (Apple chip), `/download/mac-intel`; `/download/latest` is the same as JSON.
 A new release shows within five minutes, without a deploy.
 
+## Deployment from super admin
+
+Super admin › Deployment shows what is new on GitHub and puts it live: get the code, build on this server, back up, restart.
+It needs no GitHub Actions. If the new version does not answer within 20 seconds the one before comes back by itself.
+**Go back** puts one of the five newest releases live again; the databases stay as they are, so go back soon after a
+bad version, not weeks later.
+
+The app never runs a command. It leaves `data/deploy-request`; `clinicflow2-deploy.path` starts `deploy.sh`, which
+checks the request, builds as `clinicflow2-build` (a user that cannot read the settings or the data) and writes what the
+page shows to `shared/deploy/`. The build gets one core at the lowest priority and at most 4 GB, because Quikpair and
+today's ClinicFlow run on the same server. The first build compiles everything; later ones are much quicker.
+
+Set up once, after a release that has the page is live (the page says "not set up" until then):
+
+1. `scp deploy/deploy-setup.sh clinicflow-vps:/root/` and `ssh clinicflow-vps bash /root/deploy-setup.sh git@github.com:quikpair/Clinic.git main`.
+   It makes the build user, installs Rust and trunk for it, and prints a public key.
+2. GitHub › the repository › Settings › Deploy keys › Add deploy key: paste the key. Leave "Allow write access" off.
+3. Super admin › Deployment › Check GitHub.
+
+Test the script without a server: `bash deploy/test-deploy.sh`. When a run fails, the page says why and Details has the log;
+on the server: `journalctl -u clinicflow2-deploy`.
+
 ## Backups
 
 `clinicflow2-backup.timer` runs `backup.sh` every night at 02:30 India time: every Postgres database owned by

@@ -131,12 +131,15 @@ async fn plans_bills_help_export() {
     assert!(pharmacy(&web.call(&owner, "/admin/plan", None).await.1["data"]), "paid until the month ends");
 
     // Backups, the server and its log: super admin only, and readable where they are not set up.
-    for path in ["/platform/backups", "/platform/server", "/platform/logs"] {
+    for path in ["/platform/backups", "/platform/server", "/platform/logs", "/platform/deploy", "/platform/deploy/log?id=../x"] {
         assert_eq!(web.call(&owner, path, None).await.0, 401, "{path}");
         let (code, v) = web.call(&boss, path, None).await;
         assert_eq!(code, 200, "{path} {v}");
     }
     assert_eq!(web.call(&boss, "/platform/logs?day=../../secrets", None).await.1["data"]["lines"], json!([]));
+    assert_eq!(web.call(&boss, "/platform/deploy", None).await.1["data"]["set_up"], false);
+    assert_ne!(web.call(&boss, "/platform/deploy/start", Some(json!({"version": ""}))).await.0, 200, "nothing to deploy to here");
+    assert_eq!(web.call(&owner, "/platform/deploy/start", Some(json!({"version": ""}))).await.0, 401);
 
     // Months: the free days are not billed, then one bill a month, however often it runs.
     let sub = plans::of(&control, &t).await.unwrap();

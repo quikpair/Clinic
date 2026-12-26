@@ -29,8 +29,12 @@ pub(super) fn started() {
     STARTED.get_or_init(now_ms);
 }
 
+pub(super) fn started_at() -> Option<i64> {
+    STARTED.get().copied()
+}
+
 /// The data folder (`files_dir` is inside it).
-fn data(s: &AppState) -> &Path {
+pub(super) fn data(s: &AppState) -> &Path {
     s.files_dir.parent().unwrap_or(Path::new("."))
 }
 
@@ -181,11 +185,15 @@ fn disk(dir: &Path) -> Option<Use> {
     disk_of(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// The release's name when it runs from `releases/<name>/`, else the version.
-fn version() -> String {
-    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).ok();
-    let release = exe.as_deref().and_then(Path::parent).filter(|d| d.parent().and_then(Path::file_name).is_some_and(|n| n == "releases"));
-    release.and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or(env!("CARGO_PKG_VERSION")).to_owned()
+/// `releases/<name>/`, when this server runs from one.
+pub(super) fn release_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).ok()?;
+    exe.parent().filter(|d| d.parent().and_then(Path::file_name).is_some_and(|n| n == "releases")).map(Path::to_owned)
+}
+
+/// The release's name, else the version.
+pub(super) fn version() -> String {
+    release_dir().as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or(env!("CARGO_PKG_VERSION")).to_owned()
 }
 
 #[derive(Default, Serialize)]

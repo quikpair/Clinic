@@ -1,0 +1,19 @@
+# One deployment from GitHub (deploy/deploy.sh). The build shares this server with the running apps, so it gets one
+# core at the lowest priority and a memory limit of its own. Installed by install.sh.
+[Unit]
+Description=ClinicFlow 2 deployment
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/www/clinicflow2/shared/deploy.sh
+# The first build compiles everything; later ones are much quicker.
+TimeoutStartSec=120min
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=100%
+CPUWeight=20
+MemoryHigh=3500M
+MemoryMax=4G
+PrivateTmp=yes

@@ -81,6 +81,7 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "stock" => "M3 8 12 3l9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8",
         "scan" => "M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M9 9h6v6H9z",
         "tasks" => "M9 4h6v3H9zM9 5.5H6a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6.5a1 1 0 0 0-1-1h-3M8.5 14l2.5 2.5 4.5-5",
+        "deploy" => "M12 15V4M7.5 8.5 12 4l4.5 4.5M4 15v5h16v-5",
         "server" => "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
         "log" => "M6 3h9l4 4v14H6zM9 11h7M9 15h7M9 7h3",
         "lab" => "M9 3h6M10 3v6.5L4.6 18.2A1.8 1.8 0 0 0 6.1 21h11.8a1.8 1.8 0 0 0 1.5-2.8L14 9.5V3M7.5 15h9",

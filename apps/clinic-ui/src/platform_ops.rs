@@ -10,16 +10,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// "Today, 02:10"
-fn at(ms: i64) -> String {
+pub(crate) fn at(ms: i64) -> String {
     format!("{}, {}", day_label(ms), clock(ms))
 }
 
-fn count(n: i64, one: &str, many: &str) -> String {
+pub(crate) fn count(n: i64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// Load from super admin's API; a sign-in that ended goes to the sign-in page.
-fn fetch<T: for<'de> Deserialize<'de> + Send + Sync + 'static>(
+pub(crate) fn fetch<T: for<'de> Deserialize<'de> + Send + Sync + 'static>(
     url: String,
     into: RwSignal<Option<T>>,
     error: RwSignal<Option<String>>,
@@ -218,7 +218,7 @@ fn bytes(b: i64) -> String {
 }
 
 /// How long ago, for something still going on: "3 days", "5 hours".
-fn since(ms: i64) -> String {
+pub(crate) fn since(ms: i64) -> String {
     let m = (crate::util::now_ms() - ms).max(0) / 60_000;
     match m {
         0..=59 => count(m, "minute", "minutes"),
