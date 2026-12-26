@@ -113,6 +113,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 /* ---------- sign-in ---------- */
 .app{container:app/inline-size;height:100%}
 .signin{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);height:100%;font-size:var(--fs);background:var(--paper)}
+.resume{height:100%;display:grid;place-content:center;justify-items:center;padding:24px;font-size:var(--fs);background:var(--paper)}
+.resume .empty{padding:0 0 18px}
 .signin-art{background:var(--ink);color:#fff;padding:48px 56px;display:flex;flex-direction:column;justify-content:space-between;gap:32px;overflow:hidden}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px}
 .mark{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:#fff;padding:5px;flex:none}

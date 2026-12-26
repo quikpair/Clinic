@@ -1,4 +1,5 @@
-//! Talks to the ClinicFlow API. The sign-in token lives in memory only (never in storage); a reload signs out.
+//! Talks to the ClinicFlow API. The staff and super admin sign-in is kept for this tab only: a refresh stays signed in,
+//! closing the tab ends it here, and Sign out ends it on the server too.
 
 use gloo_net::http::Request;
 use serde::de::DeserializeOwned;
@@ -14,7 +15,49 @@ pub const SIGNED_OUT: &str = "Please sign in again";
 pub const CODE_EXPIRED: &str = "Please enter your mobile number again";
 
 pub fn set_token(t: Option<String>) {
+    if let Some((s, slot)) = tab_slot() {
+        let _ = match &t {
+            Some(t) => s.set_item(&slot, t),
+            None => s.remove_item(&slot),
+        };
+        if t.is_none() {
+            let _ = s.remove_item(&format!("{slot}.page"));
+        }
+    }
     TOKEN.with(|c| *c.borrow_mut() = t);
+}
+
+/// Where this tab keeps its sign-in. Each app has its own, so super admin and a clinic never take each other's. Pages
+/// that sign in once for a single answer (`/connect`) keep nothing, and the patient portal keeps its own.
+fn tab_slot() -> Option<(web_sys::Storage, String)> {
+    let w = web_sys::window()?;
+    let path = w.location().pathname().ok()?;
+    let app = match path.as_str() {
+        "/" | "/index.html" => "clinic",
+        "/help" => "help",
+        p if p == "/platform" || p.starts_with("/platform/") => "platform",
+        _ => return None,
+    };
+    Some((w.session_storage().ok().flatten()?, format!("clinicflow.sign-in.{app}")))
+}
+
+/// After a refresh: take up this tab's sign-in again. False when there is none.
+pub fn resume() -> bool {
+    let kept = tab_slot().and_then(|(s, slot)| s.get_item(&slot).ok().flatten()).filter(|t| !t.is_empty());
+    let found = kept.is_some();
+    TOKEN.with(|c| *c.borrow_mut() = kept);
+    found
+}
+
+/// The page that was open in this tab, so a refresh comes back to it.
+pub fn last_page() -> Option<String> {
+    tab_slot().and_then(|(s, slot)| s.get_item(&format!("{slot}.page")).ok().flatten())
+}
+
+pub fn keep_page(name: &str) {
+    if let Some((s, slot)) = tab_slot() {
+        let _ = s.set_item(&format!("{slot}.page"), name);
+    }
 }
 
 /// The signed-in company's account name (the token is `<slug>.<secret>`).
