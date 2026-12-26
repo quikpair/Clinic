@@ -76,7 +76,7 @@ bad version, not weeks later.
 
 The app never runs a command. It leaves `data/deploy-request`; `clinicflow2-deploy.path` starts `deploy.sh`, which
 checks the request, builds as `clinicflow2-build` (a user that cannot read the settings or the data) and writes what the
-page shows to `shared/deploy/`. The build gets one core at the lowest priority and at most 4 GB, because Quikpair and
+page shows to `shared/deploy/`. The build gets one core at the lowest priority and at most 3.5 GB (with lighter compiler settings than a release from GitHub Actions), because Quikpair and
 today's ClinicFlow run on the same server. The first build compiles everything; later ones are much quicker.
 
 Set up once, after a release that has the page is live (the page says "not set up" until then):

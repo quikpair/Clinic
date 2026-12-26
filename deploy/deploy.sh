@@ -26,11 +26,13 @@ REPO="" BRANCH=main
 # shellcheck disable=SC1091
 [ -f "$OUT/settings" ] && . "$OUT/settings"
 
+# The usual release settings (one unit, thin LTO) need over 5 GB for the web app, more than this server can spare.
 # As the build user, with a clean environment. CF_AS is only for the test (deploy/test-deploy.sh).
 as_build() {
   if [ -n "${CF_AS:-}" ]; then ( cd "$HOME_DIR" && "$@" ); return; fi
   ( cd "$HOME_DIR" && runuser -u clinicflow2-build -- env -i HOME="$HOME_DIR" LANG=C.UTF-8 \
       PATH="$HOME_DIR/.cargo/bin:/usr/local/bin:/usr/bin:/bin" CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never NO_COLOR=true \
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_LTO=off \
       GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -i $HOME_DIR/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME_DIR/.ssh/known_hosts" "$@" )
 }
 as_app() { if [ -n "${CF_AS:-}" ]; then "$@"; else runuser -u clinicflow2 -- "$@"; fi; }
@@ -145,7 +147,7 @@ do_build() {
   mb="$(du -sm "$SRC/target" 2>/dev/null | cut -f1 || true)"
   if [ "${mb:-0}" -gt "$MAX_TARGET_MB" ]; then echo "The build folder is $mb MB, so it is cleared"; rm -rf "${SRC:?}/target"; fi
   # shellcheck disable=SC2016
-  as_build bash -ec 'cd "$1/apps/clinic-ui" && trunk build --release
+  as_build bash -ec 'cd "$1/apps/clinic-ui" && CARGO_PROFILE_RELEASE_OPT_LEVEL=s trunk build --release
     cd "$1" && cargo build --release --locked -p clinicflow-server
     rm -rf target/pkg && mkdir -p target/pkg
     cp target/release/clinicflow-server target/pkg/ && cp -r apps/clinic-ui/dist target/pkg/dist
