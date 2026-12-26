@@ -107,6 +107,9 @@ fn ages(min: Option<i64>, max: Option<i64>) -> (String, String, &'static str) {
 
 // ---------------------------------------------------------------- lab tests
 
+/// Name, details, price and state of a test or scan.
+const ROW_COLS: &str = "--cols:minmax(200px,1.5fr) minmax(220px,2fr) 110px 110px";
+
 #[component]
 pub fn TestsPart() -> impl IntoView {
     let tests = RwSignal::new(None::<Vec<Test>>);
@@ -168,16 +171,16 @@ pub fn TestsPart() -> impl IntoView {
                             let price = if t.is_orderable == 1 { rs(t.price.unwrap_or(0)) } else { String::new() };
                             let (name, off, t2) = (t.name.clone(), t.is_active == 0, t);
                             view! {
-                                <button class="li" on:click=move |_| open.set(Some(Ok(t2.clone())))>
-                                    <span class="grow"><strong>{name}</strong><div class="sub">{line}</div></span>
-                                    {off.then(|| view! { <Badge tone="plain">"Not in use"</Badge> })}
-                                    <strong>{price}</strong>
+                                <button class="li trow" on:click=move |_| open.set(Some(Ok(t2.clone())))>
+                                    <span class="grow"><strong>{name}</strong><div class="sub side">{line.clone()}</div></span>
+                                    <span class="x">{line}</span>
+                                    <span class="pair"><b class="num end">{price}</b>{off.then(|| view! { <Badge tone="plain">"Not in use"</Badge> })}</span>
                                 </button>
                             }
                         }).collect_view();
                         view! {
                             <div class="list-head">{if sec.is_empty() { "Other".to_owned() } else { sec }}</div>
-                            <div class="list">{rows}</div>
+                            <div class="list" style=ROW_COLS>{rows}</div>
                         }
                     }).collect_view().into_any()
                 }
@@ -481,16 +484,16 @@ pub fn ScansPart() -> impl IntoView {
                             }
                             let (name, off, price) = (s.name.clone(), s.is_active == 0, rs(s.price.unwrap_or(0)));
                             view! {
-                                <button class="li" on:click=move |_| open.set(Some(Some(s.clone())))>
-                                    <span class="grow"><strong>{name}</strong><div class="sub">{line.join(", ")}</div></span>
-                                    {off.then(|| view! { <Badge tone="plain">"Not in use"</Badge> })}
-                                    <strong>{price}</strong>
+                                <button class="li trow" on:click=move |_| open.set(Some(Some(s.clone())))>
+                                    <span class="grow"><strong>{name}</strong><div class="sub side">{line.join(", ")}</div></span>
+                                    <span class="x">{line.join(", ")}</span>
+                                    <span class="pair"><b class="num end">{price}</b>{off.then(|| view! { <Badge tone="plain">"Not in use"</Badge> })}</span>
                                 </button>
                             }
                         }).collect_view();
                         view! {
                             <div class="list-head">{modality_label(k)}</div>
-                            <div class="list">{rows}</div>
+                            <div class="list" style=ROW_COLS>{rows}</div>
                         }
                     }).collect_view().into_any()
                 }

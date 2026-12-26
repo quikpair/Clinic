@@ -50,7 +50,7 @@ pub fn unit_text(u: &str) -> &str {
     }
 }
 
-/// "BP 150/95 · Temp 101.2 °F · SpO2 98 %", with the codes for flags.
+/// "BP 150/95, Temp 101.2 °F, SpO2 98 %", with the codes for flags.
 pub fn vitals_line(v: &[Obs]) -> String {
     let get = |c: &str| v.iter().find(|o| o.code == c);
     let mut parts = Vec::new();
@@ -66,7 +66,7 @@ pub fn vitals_line(v: &[Obs]) -> String {
             ));
         }
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 pub fn any_flag(v: &[Obs]) -> bool {
@@ -96,16 +96,17 @@ pub fn Vitals() -> impl IntoView {
         <div class="page">
             <p class="muted small">"Waiting patients. Tap one to take vitals."</p>
             <ErrorNote error=error/>
-            <div class="panel">
+            <div class="panel" style="--cols:86px minmax(180px,1.4fr) minmax(130px,1fr) minmax(240px,2.4fr) 120px;--cols-m:86px minmax(170px,1.2fr) minmax(200px,1.8fr) 110px">
                 {move || match rows.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                     Some(list) if list.is_empty() => view! { <Empty title="Nobody is waiting" hint="Patients appear here when they check in."/> }.into_any(),
                     Some(list) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Token"</span><span>"Patient"</span><span class="lg">"Doctor"</span><span>"Readings"</span><span>"Vitals"</span></div>
                         <div class="list" role="list">
                             {list.into_iter().map(|r| {
                                 let r2 = r.clone();
-                                let who = format!("{}{}{}", r.patient_name, r.age.map(|a| format!(" · {a} y")).unwrap_or_default(),
-                                    r.gender.as_deref().and_then(|g| g.chars().next()).map(|g| format!(" · {}", g.to_ascii_uppercase())).unwrap_or_default());
+                                let who = format!("{}{}{}", r.patient_name, r.age.map(|a| format!(", {a} y")).unwrap_or_default(),
+                                    r.gender.as_deref().and_then(|g| g.chars().next()).map(|g| format!(", {}", g.to_ascii_uppercase())).unwrap_or_default());
                                 let flagged = any_flag(&r.vitals);
                                 let state = if r.vitals.is_empty() {
                                     view! { <Badge tone="warn">"No vitals"</Badge> }.into_any()
@@ -116,16 +117,19 @@ pub fn Vitals() -> impl IntoView {
                                 };
                                 let readings = (!r.vitals.is_empty()).then(|| {
                                     let at = r.vitals.iter().map(|o| o.effective_at).max().map(clock).unwrap_or_default();
-                                    view! { <div class="sub" class:hi=flagged>{format!("{} · {at}", vitals_line(&r.vitals))}</div> }
+                                    format!("{} at {at}", vitals_line(&r.vitals))
                                 });
                                 view! {
-                                    <button class="li" role="listitem" on:click=move |_| open.set(Some(r2.clone()))>
+                                    <button class="li trow" role="listitem" on:click=move |_| open.set(Some(r2.clone()))>
                                         <span class="token">{r.token.clone().unwrap_or_else(|| "—".into())}</span>
                                         <span class="grow">
                                             <strong>{who}</strong>
-                                            <div class="sub">{r.practitioner_name.clone().unwrap_or_default()}{(r.status == "planned").then_some(" · paying first")}</div>
-                                            {readings}
+                                            {(r.status == "planned").then(|| view! { <div class="sub">"Paying first"</div> })}
+                                            <div class="sub side">{r.practitioner_name.clone()}</div>
+                                            {readings.clone().map(|t| view! { <div class="sub side" class:hi=flagged>{t}</div> })}
                                         </span>
+                                        <span class="x lg">{r.practitioner_name.clone()}</span>
+                                        <span class="x" class:hi=flagged>{readings}</span>
                                         {state}
                                     </button>
                                 }

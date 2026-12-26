@@ -79,7 +79,7 @@ struct Done {
 
 impl Done {
     fn line(&self) -> String {
-        [Some(self.text.clone()), self.note.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        [Some(self.text.clone()), self.note.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -319,7 +319,7 @@ fn MyPatients() -> impl IntoView {
                                 view! {
                                     <button class="li" role="listitem" on:click=move |_| nav.consult.set(Some(id.clone()))>
                                         <span class="token">{r.token.clone().unwrap_or_else(|| "—".into())}</span>
-                                        <span class="grow"><strong>{r.patient_name.clone()}</strong>{r.age.map(|a| format!(" · {a} y"))}</span>
+                                        <span class="grow"><strong>{r.patient_name.clone()}</strong>{r.age.map(|a| format!(", {a} y"))}</span>
                                         <Badge tone=tone>{text}</Badge>
                                     </button>
                                 }
@@ -375,10 +375,10 @@ fn Visit(id: String) -> impl IntoView {
             {move || shape.get().map(|(_, finished, _)| {
                 let c = data.get_untracked().unwrap_or_else(|| unreachable!());
                 let e = c.encounter.clone();
-                let head = format!("{}{} · {}{}", e.token.clone().map(|t| format!("{t} · ")).unwrap_or_default(), e.patient_name,
+                let head = format!("{}{}, {}{}", e.token.clone().map(|t| format!("{t}, ")).unwrap_or_default(), e.patient_name,
                     e.age.map(|a| format!("{a} y")).unwrap_or_default(),
-                    e.gender.as_deref().and_then(|g| g.chars().next()).map(|g| format!(" · {}", g.to_ascii_uppercase())).unwrap_or_default());
-                let sub = format!("{}{}", e.mrn, c.phone.clone().map(|p| format!(" · {p}")).unwrap_or_default());
+                    e.gender.as_deref().and_then(|g| g.chars().next()).map(|g| format!(", {}", g.to_ascii_uppercase())).unwrap_or_default());
+                let sub = format!("{}{}", e.mrn, c.phone.clone().map(|p| format!(", {p}")).unwrap_or_default());
                 let reload = Callback::new(move |_| load());
                 view! {
                     <header class="consult-head">
@@ -529,7 +529,7 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
                                 let aid = a.id.clone();
                                 view! {
                                     <span class="tag warn">
-                                        {format!("{}{}", a.allergen, a.reaction.clone().map(|r| format!(" · {r}")).unwrap_or_default())}
+                                        {format!("{}{}", a.allergen, a.reaction.clone().map(|r| format!(", {r}")).unwrap_or_default())}
                                         <button class="tag-x" aria-label=format!("Remove {}", a.allergen) on:click=move |_| post(format!("/allergies/{aid}/remove"), json!({}))>"×"</button>
                                     </span>
                                 }
@@ -570,7 +570,7 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
                             {c.past.iter().map(|p| view! {
                                 <li>
                                     <strong>{crate::pages::bookings::day_text(&p.visit_date)}</strong>
-                                    {p.doctor_name.clone().map(|d| format!(" · {d}"))}
+                                    {p.doctor_name.clone().map(|d| format!(", {d}"))}
                                     <div class="muted">{if p.diagnoses.is_empty() { p.complaint.clone().unwrap_or_else(|| "—".into()) } else { p.diagnoses.join(", ") }}</div>
                                 </li>
                             }).collect_view()}
@@ -592,7 +592,7 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
                                 let state = match l.status.as_str() { "reported" => "Report given", "registered" => "Sample due", _ => "In the lab" };
                                 view! {
                                     <li>
-                                        <strong>{crate::pages::bookings::day_text(&l.day)}</strong>{format!(" · {} · {state}", l.tests)}
+                                        <strong>{crate::pages::bookings::day_text(&l.day)}</strong>{format!(", {}, {state}", l.tests)}
                                         {l.abnormal.clone().map(|a| view! { <div class="hi">{a}</div> })}
                                         {(l.status == "reported" && l.abnormal.is_none()).then(|| view! { <div class="muted">"All normal"</div> })}
                                     </li>
@@ -616,7 +616,7 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
                             };
                             view! {
                                 <li>
-                                    <strong>{crate::pages::bookings::day_text(&x.day)}</strong>{format!(" · {} · {state}", x.scan)}
+                                    <strong>{crate::pages::bookings::day_text(&x.day)}</strong>{format!(", {}, {state}", x.scan)}
                                     {x.impression.clone().map(|imp| view! { <div class:hi=x.urgent>{imp}</div> })}
                                     {x.images.iter().enumerate().map(|(i, p)| { let id = p.id.clone(); view! { <button class="btn small ghost" title=p.title.clone() on:click=move |_| super::scans::open_image(id.clone(), error)>{format!("Image {}", i + 1)}</button> } }).collect_view()}
                                 </li>
@@ -633,9 +633,9 @@ fn rx_text(m: &Rx) -> String {
     format!(
         "{}{}{}{}",
         m.medicine_name,
-        m.frequency.clone().map(|f| format!(" · {f}")).unwrap_or_default(),
-        m.duration_days.filter(|d| *d > 0).map(|d| format!(" · {d} days")).unwrap_or_default(),
-        m.instructions.clone().filter(|i| !i.is_empty()).map(|i| format!(" · {i}")).unwrap_or_default()
+        m.frequency.clone().map(|f| format!(", {f}")).unwrap_or_default(),
+        m.duration_days.filter(|d| *d > 0).map(|d| format!(", {d} days")).unwrap_or_default(),
+        m.instructions.clone().filter(|i| !i.is_empty()).map(|i| format!(", {i}")).unwrap_or_default()
     )
 }
 
@@ -917,7 +917,7 @@ fn Form(c: Consultation, data: RwSignal<Option<Consultation>>, reload: Callback<
                     {move || diagnoses().into_iter().map(|d| {
                         let cid = d.id.clone();
                         view! {
-                            <span class="tag">{d.text.clone()}{d.code.clone().map(|c| format!(" · {c}"))}
+                            <span class="tag">{d.text.clone()}{d.code.clone().map(|c| format!(", {c}"))}
                                 <button class="tag-x" aria-label=format!("Remove {}", d.text) on:click=move |_| remove_dx(cid.clone())>"×"</button>
                             </span>
                         }
@@ -1175,7 +1175,7 @@ fn Finished(c: Consultation, reload: Callback<()>, print_it: RwSignal<bool>, pri
         <section class="consult-form" aria-label="Finished visit">
             <ErrorNote error=error/>
             <div class="spread">
-                <Badge tone="ok">{format!("Done{}", if note.note_version > 1 { format!(" · amended (version {})", note.note_version) } else { String::new() })}</Badge>
+                <Badge tone="ok">{format!("Done{}", if note.note_version > 1 { format!(", amended (version {})", note.note_version) } else { String::new() })}</Badge>
                 <span class="row">
                     <button class="btn small" on:click=move |_| print()>"Print prescription"</button>
                     <button class="btn small" on:click=move |_| paper(false)>"PDF"</button>

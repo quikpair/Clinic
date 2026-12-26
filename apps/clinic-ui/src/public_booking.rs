@@ -339,7 +339,7 @@ pub fn PublicBooking() -> impl IntoView {
                                         {i.doctors.into_iter().map(|d| {
                                             let k = format!("{}|{}", d.id, d.clinic_id);
                                             let sel = k == doctor.get_untracked();
-                                            view! { <option value=k selected=sel>{format!("{}{} · {}", d.name, d.speciality.map(|s| format!(", {s}")).unwrap_or_default(), d.clinic_name)}</option> }
+                                            view! { <option value=k selected=sel>{format!("{}{}, {}", d.name, d.speciality.map(|s| format!(", {s}")).unwrap_or_default(), d.clinic_name)}</option> }
                                         }).collect_view()}
                                     </select>
                                 </div>
@@ -446,7 +446,7 @@ pub fn PublicBooking() -> impl IntoView {
                             let until = b.hold_expires_at.filter(|_| waiting).map(crate::util::clock);
                             view! {
                                 <h2>{if cancelled { "Booking cancelled" } else if waiting { "Pay to confirm" } else { "Booked" }}</h2>
-                                <p><strong>{when(&b)}</strong><br/>{format!("{} · {}", b.doctor_name, b.clinic_name)}<br/>{format!("For {}", b.patient_name)}</p>
+                                <p><strong>{when(&b)}</strong><br/>{format!("{}, {}", b.doctor_name, b.clinic_name)}<br/>{format!("For {}", b.patient_name)}</p>
                                 <p class="muted small">{format!("Booking no. {}. Please come 10 minutes early.", b.appointment_no)}</p>
                                 {b.paid.map(|p| view! { <p class="note ok">{format!("Paid {}", Paise(p))}</p> })}
                                 {(!waiting && !cancelled).then(|| b.after.iter().map(|l| view! { <p class="small">{l.clone()}</p> }).collect_view())}

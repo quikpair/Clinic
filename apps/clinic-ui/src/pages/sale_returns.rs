@@ -84,7 +84,7 @@ pub fn Returns(on_back: Callback<()>) -> impl IntoView {
                                 <button class="li" class:on=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
                                     <div class="grow">
                                         <div class="spread"><strong class="clip">{s.patient_name.clone().unwrap_or_else(|| "Walk-in".into())}</strong><b>{rs(s.total)}</b></div>
-                                        <div class="sub clip">{format!("{} · {}", s.invoice_no.clone().unwrap_or(s.sale_no.clone()), ago(s.created_at))}</div>
+                                        <div class="sub clip">{format!("{}, {}", s.invoice_no.clone().unwrap_or(s.sale_no.clone()), ago(s.created_at))}</div>
                                         {(s.returned > 0).then(|| view! { <div class="tags"><Badge tone="warn">{format!("{} returned", rs(s.returned))}</Badge></div> })}
                                     </div>
                                 </button>
@@ -162,7 +162,7 @@ fn ReturnPanel(id: String, done: Callback<()>) -> impl IntoView {
             {move || detail.get().map(|d| view! {
                 <div class="section">
                     <h2>{d.sale.patient_name.clone().unwrap_or_else(|| "Walk-in".into())}</h2>
-                    <p class="muted">{format!("{} · {} · {}", d.sale.invoice_no.clone().unwrap_or_default(), d.sale.sale_no, rs(d.sale.total))}</p>
+                    <p class="muted">{format!("{}, {}, {}", d.sale.invoice_no.clone().unwrap_or_default(), d.sale.sale_no, rs(d.sale.total))}</p>
                 </div>
                 <ErrorNote error=error/>
                 {move || result.get().map(|v| view! {
@@ -188,7 +188,7 @@ fn ReturnPanel(id: String, done: Callback<()>) -> impl IntoView {
                             let n = move || pick(&it.get_value()).0;
                             let shelf = move || pick(&it.get_value()).1;
                             let change = move |f: Edit| set(it.get_value(), f);
-                            let before = if i.returned_quantity > 0 { format!(" · {} already back", i.returned_quantity) } else { String::new() };
+                            let before = if i.returned_quantity > 0 { format!(", {} already back", i.returned_quantity) } else { String::new() };
                             view! {
                                 <tr>
                                     <td><b>{i.name.clone()}</b><div class="sub">{format!("batch {}{before}", i.batch_no)}</div></td>
@@ -215,7 +215,7 @@ fn ReturnPanel(id: String, done: Callback<()>) -> impl IntoView {
                     <div class="section">
                         <h3>"Returned before"</h3>
                         {d.returns.iter().map(|r| view! {
-                            <div class="spread sub"><span>{format!("{} · {} · {} · {}", r.return_no, r.reason, r.returned_by_name.clone().unwrap_or_default(), ago(r.returned_at))}</span>
+                            <div class="spread sub"><span>{format!("{}, {}, {}, {}", r.return_no, r.reason, r.returned_by_name.clone().unwrap_or_default(), ago(r.returned_at))}</span>
                                 <span>{format!("− {}{}", rs(r.total), if r.off_due > 0 { format!(" ({} off what was owed)", rs(r.off_due)) } else if r.refunded > 0 { " given back".into() } else { String::new() })}</span></div>
                         }).collect_view()}
                     </div>

@@ -8,7 +8,7 @@ use crate::api::{self, Data, q};
 use crate::app::Ctx;
 use crate::model::Patient;
 use crate::util::clock;
-use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, rs};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, initials, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -143,7 +143,7 @@ fn slip(e: &Exam) -> Slip {
         scan: e.card.scan.clone(),
         when: e.card.starts_at.map(when),
         room: e.card.room.clone(),
-        patient: who(&e.card).replace(" ·", ","),
+        patient: who(&e.card),
         numbers: format!("{}, {}", e.card.mrn, e.card.order_no),
         number: e.card.accession_no.clone(),
         preparation: e.preparation.clone(),
@@ -154,7 +154,7 @@ fn who(c: &Card) -> String {
     format!(
         "{}{}{}",
         c.patient_name,
-        c.age.map(|a| format!(" · {a} y")).unwrap_or_default(),
+        c.age.map(|a| format!(", {a} y")).unwrap_or_default(),
         c.gender.as_deref().and_then(|g| g.chars().next()).map(|g| format!(" {}", g.to_ascii_uppercase())).unwrap_or_default()
     )
 }
@@ -227,24 +227,25 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
                 {desk.then(|| view! { <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New scan"</button> })}
             </div>
             <ErrorNote error=error/>
-            <div class="chips stages" role="radiogroup" aria-label="Stage">
+            <div class="tabs stages" role="radiogroup" aria-label="Stage">
                 {move || stages.get().into_iter().map(|s| {
                     let key = s.key.clone();
                     let k2 = s.key.clone();
                     view! {
-                        <button class="chip" role="radio" aria-checked=move || (stage.get() == key).to_string() class:on=move || stage.get() == k2
+                        <button class="tab" role="radio" aria-checked=move || (stage.get() == key).to_string() class:on=move || stage.get() == k2
                             on:click=move |_| { search.set(String::new()); open.set(None); stage.set(s.key.clone()); }>
                             {s.label.clone()}<span class="count">{s.count}</span>
                         </button>
                     }
                 }).collect_view()}
             </div>
-            <div class="lab-split" class:has-open=move || open.get().is_some()>
+            <div class="lab-split" style="--cols:76px minmax(180px,1.6fr) minmax(140px,1fr) minmax(180px,2fr) minmax(110px,1fr) 120px" class:has-open=move || open.get().is_some()>
                 <div class="panel lab-list">
                     {move || match cards.get() {
                         None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                         Some(list) if list.is_empty() => view! { <Empty title="Nothing here" hint="Scans move here as their work moves on."/> }.into_any(),
                         Some(list) => view! {
+                            <div class="thead" aria-hidden="true"><span>"Time"</span><span>"Patient"</span><span>"Scan no."</span><span>"Scan"</span><span>"Room"</span><span></span></div>
                             <div class="list" role="list">
                                 {list.into_iter().map(|c| {
                                     let id = c.id.clone();
@@ -254,17 +255,17 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
                                         _ => clock(c.created_at),
                                     };
                                     view! {
-                                        <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                        <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                            <span class="x mono">{side.clone()}</span>
+                                            <span class="who-cell grow"><span class="avatar" aria-hidden="true">{initials(&who(&c))}</span>
                                             <span class="grow">
                                                 <strong>{who(&c)}</strong>
-                                                <div class="sub mono">{c.accession_no.clone()}</div>
-                                                <div class="sub">{format!("{}{}", c.scan, c.room.clone().map(|r| format!(" · {r}")).unwrap_or_default())}</div>
-                                            </span>
-                                            {if c.priority == "urgent" {
-                                                view! { <Badge tone="bad">"Urgent"</Badge> }.into_any()
-                                            } else {
-                                                view! { <span class="muted small">{side}</span> }.into_any()
-                                            }}
+                                                <div class="sub side">{c.scan.clone()}</div>
+                                            </span></span>
+                                            <span class="x mono">{c.accession_no.clone()}</span>
+                                            <span class="x">{c.scan.clone()}</span>
+                                            <span class="x">{c.room.clone()}</span>
+                                            <span class="pair"><span class="sub side">{side}</span>{(c.priority == "urgent").then(|| view! { <Badge tone="bad">"Urgent"</Badge> })}</span>
                                         </button>
                                     }
                                 }).collect_view()}
@@ -413,7 +414,7 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                 let step_now = STEPS.iter().position(|(_, s)| s.contains(&status.as_str())).unwrap_or(0);
                 let signed = status == "reported";
                 let bill = match (e.bill_status.as_deref(), e.bill_balance, e.bill_total) {
-                    (Some("draft"), _, Some(t)) => format!("On the visit bill · {}", rs(t)),
+                    (Some("draft"), _, Some(t)) => format!("On the visit bill, {}", rs(t)),
                     (_, Some(0), Some(t)) => format!("Paid {}", rs(t)),
                     (_, Some(b), Some(_)) => format!("{} due", rs(b)),
                     _ => String::new(),
@@ -426,7 +427,7 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                         <div class="spread">
                             <div>
                                 <h2>{who(&e.card)}</h2>
-                                <p class="muted small">{format!("{} · {} · {}{}", e.card.mrn, e.card.order_no, sent, if bill.is_empty() { String::new() } else { format!(" · {bill}") })}</p>
+                                <p class="muted small">{format!("{}, {}, {}{}", e.card.mrn, e.card.order_no, sent, if bill.is_empty() { String::new() } else { format!(", {bill}") })}</p>
                                 {e.clinical_notes.clone().map(|n| view! { <p class="small">{n}</p> })}
                             </div>
                             <ol class="steps" aria-label="Progress">
@@ -438,13 +439,13 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                         </div>
                     </div>
                     <div class="section">
-                        <h3>{format!("{} · {} min", e.card.scan, e.duration_minutes)}<span class="muted small">{format!(" · {}", modality_label(&e.card.modality))}</span></h3>
+                        <h3>{format!("{}, {} min", e.card.scan, e.duration_minutes)}<span class="muted small">{format!(", {}", modality_label(&e.card.modality))}</span></h3>
                         <div class="spread"><p class="mono small">{e.card.accession_no.clone()}</p>
                             {paper.map(|p| view! { <button class="btn small" on:click=move |_| prints::print(Paper::Slip(p.clone()), printing)>"Print slip"</button> })}
                         </div>
-                        {e.card.starts_at.map(|t| view! { <p class="small">{format!("Booked {} · {}", when(t), e.card.room.clone().unwrap_or_default())}</p> })}
+                        {e.card.starts_at.map(|t| view! { <p class="small">{format!("Booked {}, {}", when(t), e.card.room.clone().unwrap_or_default())}</p> })}
                         {e.preparation.clone().map(|p| view! { <p class="muted small">{format!("Preparation: {p}")}</p> })}
-                        {e.started_at.map(|t| view! { <p class="small">{format!("Started {}{}", clock(t), e.done_at.map(|d| format!(" · done {}", clock(d))).unwrap_or_default())}</p> })}
+                        {e.started_at.map(|t| view! { <p class="small">{format!("Started {}{}", clock(t), e.done_at.map(|d| format!(", done {}", clock(d))).unwrap_or_default())}</p> })}
                         {e.notes.clone().map(|n| view! { <p class="small">{format!("Scan notes: {n}")}</p> })}
                     </div>
                     {(!e.images.is_empty() || (desk && matches!(s1.as_str(), "in_progress" | "done"))).then(|| view! {
@@ -512,7 +513,7 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                         "done" if reporter => view! {
                             <ReportForm findings=findings impression=impression advice=advice urgent=urgent/>
                             <div class="section lab-foot">
-                                <span class="muted small">{move || saved.get().map(|t| format!("Saved {t} · ")).unwrap_or_default()}"Signing freezes this version and tells the doctor."</span>
+                                <span class="muted small">{move || saved.get().map(|t| format!("Saved {t}. ")).unwrap_or_default()}"Signing freezes this version and tells the doctor."</span>
                                 <div class="toolbar">
                                     <button class="btn" on:click=save_draft>"Save draft"</button>
                                     <button class="btn primary" disabled=move || busy.get() || impression.get().trim().is_empty()
@@ -539,9 +540,9 @@ fn ExamPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                                                 {reports.iter().map(|r| view! {
                                                     <li>
                                                         <strong>{format!("Version {}", r.report_version)}</strong>
-                                                        {format!(" · {}{}", match r.status.as_str() { "superseded" => "replaced", "amended" => "amended", _ => "signed" }, r.signed_at.map(|t| format!(" · {}", clock(t))).unwrap_or_default())}
-                                                        {r.amendment_reason.clone().map(|a| format!(" · {a}"))}
-                                                        {(r.urgent == 1).then_some(" · urgent")}
+                                                        {format!(", {}{}", match r.status.as_str() { "superseded" => "replaced", "amended" => "amended", _ => "signed" }, r.signed_at.map(|t| format!(", {}", clock(t))).unwrap_or_default())}
+                                                        {r.amendment_reason.clone().map(|a| format!(", {a}"))}
+                                                        {(r.urgent == 1).then_some(", urgent")}
                                                     </li>
                                                 }).collect_view()}
                                             </ul>

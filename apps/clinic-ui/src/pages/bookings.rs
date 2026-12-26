@@ -275,16 +275,15 @@ pub fn Bookings() -> impl IntoView {
     view! {
         <div class="page">
             <div class="toolbar">
-                <div class="seg" role="group" aria-label="Show">
-                    <button class="chip" class:on=move || tab.get() == Tab::Day on:click=move |_| tab.set(Tab::Day)>"Bookings"</button>
-                    <button class="chip" class:on=move || tab.get() == Tab::Waitlist on:click=move |_| tab.set(Tab::Waitlist)>
-                        {move || format!("Waitlist {}", reply.get().map(|r| r.summary.waitlist).unwrap_or(0))}
+                <div class="tabs grow" role="group" aria-label="Show">
+                    <button class="tab" class:on=move || tab.get() == Tab::Day on:click=move |_| tab.set(Tab::Day)>"Bookings"</button>
+                    <button class="tab" class:on=move || tab.get() == Tab::Waitlist on:click=move |_| tab.set(Tab::Waitlist)>
+                        "Waitlist"<span class="count">{move || reply.get().map(|r| r.summary.waitlist).unwrap_or(0)}</span>
                     </button>
-                    <button class="chip" class:on=move || tab.get() == Tab::Requests on:click=move |_| tab.set(Tab::Requests)>
-                        {move || format!("Requests {}", reply.get().map(|r| r.summary.requests).unwrap_or(0))}
+                    <button class="tab" class:on=move || tab.get() == Tab::Requests on:click=move |_| tab.set(Tab::Requests)>
+                        "Requests"<span class="count">{move || reply.get().map(|r| r.summary.requests).unwrap_or(0)}</span>
                     </button>
                 </div>
-                <span class="grow"></span>
                 {move || can_change.get().then(|| view! {
                     <button class="btn" on:click=move |_| bulk.set(true)>"Cancel bookings"</button>
                     <button class="btn primary" on:click=move |_| new_booking.set(Some(Start { date: Some(date.get_untracked()), ..Default::default() }))><Icon name="plus"/>"New booking"</button>
@@ -303,7 +302,7 @@ pub fn Bookings() -> impl IntoView {
                             <strong>{move || {
                                 let d = date.get();
                                 let t = today.get();
-                                let rel = if d == t { "Today · " } else if add_days(&t, 1).as_deref() == Some(d.as_str()) { "Tomorrow · " } else { "" };
+                                let rel = if d == t { "Today, " } else if add_days(&t, 1).as_deref() == Some(d.as_str()) { "Tomorrow, " } else { "" };
                                 format!("{rel}{}", day_text(&d))
                             }}</strong>
                             {move || (date.get() != today.get()).then(|| view! { <button class="btn small" on:click=move |_| date.set(today.get_untracked())>"Back to today"</button> })}
@@ -327,10 +326,11 @@ pub fn Bookings() -> impl IntoView {
                         if r.summary.unconfirmed > 0 { bits.push(format!("{} upcoming not yet confirmed", r.summary.unconfirmed)); }
                         if r.summary.waitlist > 0 { bits.push(format!("{} on the waitlist", r.summary.waitlist)); }
                         if r.summary.requests > 0 { bits.push(format!("{} booking requests waiting for a time", r.summary.requests)); }
-                        (!bits.is_empty()).then(|| view! { <p class="muted small">{bits.join(" · ")}</p> })
+                        (!bits.is_empty()).then(|| view! { <p class="muted small">{bits.join(", ")}</p> })
                     })}
                     {move || reply.get().map(|r| r.closed.into_iter().map(|c| view! { <p class="note warn">{format!("Clinic closed, {}: {}", c.when(), c.reason)}</p> }).collect_view())}
-                    <div class="panel">
+                    <div class="panel" style="--cols:104px minmax(190px,1.6fr) minmax(150px,1.2fr) 100px 100px 150px 250px;--cols-m:104px minmax(150px,1fr) 140px 220px">
+                        <div class="thead" aria-hidden="true"><span>"Time"</span><span>"Patient"</span><span class="lg">"Doctor"</span><span class="lg">"Visit"</span><span class="lg">"Booked by"</span><span>"Status"</span><span></span></div>
                         <div role="list">
                             {move || {
                                 let Some(r) = reply.get() else { return super::settings::loading() };
@@ -388,12 +388,15 @@ fn Row(b: Booking, is_today: bool, can_change: Signal<bool>, open: RwSignal<Opti
     let open_now = matches!(b.status.as_str(), "booked" | "confirmed");
     let slip = if matches!(b.status.as_str(), "cancelled" | "no_show") { "token dim" } else { "token" };
     view! {
-        <div class="li brow" role="listitem">
+        <div class="li trow brow" role="listitem">
             <span class=slip>{b.when()}</span>
             <button class="grow plain who" on:click=move |_| open.set(Some(id.get_value()))>
                 <strong>{b.patient_name.clone()}</strong>" "<span class="mono muted small">{b.mrn.clone()}</span>
-                <div class="sub">{format!("{} · {} · {}", b.doctor_name, if b.visit_type == "follow_up" { "Follow-up" } else { "New visit" }, source_text(&b.source))}</div>
+                <div class="sub side">{format!("{}, {}", b.doctor_name, if b.visit_type == "follow_up" { "follow-up" } else { "new visit" })}</div>
             </button>
+            <span class="x lg">{b.doctor_name.clone()}</span>
+            <span class="x lg">{if b.visit_type == "follow_up" { "Follow-up" } else { "New visit" }}</span>
+            <span class="x lg">{source_text(&b.source)}</span>
             <Badge tone=tone>{text}</Badge>
             <div class="row-end">
                 {(can_change.get_untracked() && b.status == "booked").then(|| view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| run("confirm")>"Confirm"</button> })}
@@ -462,13 +465,13 @@ fn Details(id: String, is_today: Signal<bool>, can_change: Signal<bool>, on_move
                     view! {
                         <div class="chosen">
                             <span class="token">{b.when()}</span>
-                            <div class="grow"><strong>{b.patient_name.clone()}</strong><div class="muted small">{format!("{} · {}{}", b.mrn, b.phone.clone().unwrap_or_default(), b.age.map(|a| format!(" · {a} y")).unwrap_or_default())}</div></div>
+                            <div class="grow"><strong>{b.patient_name.clone()}</strong><div class="muted small">{format!("{}, {}{}", b.mrn, b.phone.clone().unwrap_or_default(), b.age.map(|a| format!(", {a} y")).unwrap_or_default())}</div></div>
                             <Badge tone=tone>{text}</Badge>
                         </div>
                         {b.hold_expires_at.filter(|_| b.status == "pending_payment").map(|t| view! { <p class="note warn">{format!("The time is kept until {} for the payment.", clock(t))}</p> })}
                         <dl class="facts">
                             <div><dt>"When"</dt><dd>{format!("{}, {}", day_text(&b.date()), b.token.clone().map(|t| format!("token {t}")).unwrap_or_else(|| time_text(b.starts_at.get(11..16).unwrap_or(""))))}</dd></div>
-                            <div><dt>"Doctor"</dt><dd>{format!("{} · {}", b.doctor_name, b.clinic_name)}</dd></div>
+                            <div><dt>"Doctor"</dt><dd>{format!("{}, {}", b.doctor_name, b.clinic_name)}</dd></div>
                             <div><dt>"Visit"</dt><dd>{if b.visit_type == "follow_up" { "Follow-up" } else { "New visit" }}</dd></div>
                             <div><dt>"Booked via"</dt><dd>{source_text(&b.source)}</dd></div>
                             <div><dt>"Booking no."</dt><dd class="mono">{b.appointment_no.clone()}</dd></div>
@@ -710,7 +713,7 @@ fn NewBooking(start: Start, doctors: Signal<Vec<Practitioner>>, on_done: Callbac
                                 }).collect_view()}
                                 {d.tokens.iter().cloned().map(|t| {
                                     let st = t.start.clone();
-                                    let label = format!("{} tokens {}–{} · {} · your token will be {}{}",
+                                    let label = format!("{} tokens {}–{}, {}, your token will be {}{}",
                                         part_text(&t.part), time_text(&t.start), time_text(&t.end),
                                         match t.left { Some(0) => "Full".to_owned(), Some(n) => format!("{n} left"), None => "open".to_owned() }, t.marker, t.next);
                                     view! {
@@ -729,7 +732,7 @@ fn NewBooking(start: Start, doctors: Signal<Vec<Practitioner>>, on_done: Callbac
                                             view! {
                                                 <div class="row-end">
                                                     {["any", "morning", "afternoon", "evening"].into_iter().map(|p| view! {
-                                                        <button class="btn small" disabled=move || picked.get().is_none() on:click=move |_| wait(p)>{format!("Waitlist · {}", part_text(p))}</button>
+                                                        <button class="btn small" disabled=move || picked.get().is_none() on:click=move |_| wait(p)>{format!("Waitlist, {}", part_text(p))}</button>
                                                     }).collect_view()}
                                                 </div>
                                             }.into_any()
@@ -901,7 +904,7 @@ fn WaitlistTab(can_change: Signal<bool>, on_book: Callback<Start>, reload: RwSig
                     view! {
                         <div class="li" role="listitem">
                             <span class="grow"><strong>{w.patient_name.clone()}</strong>" "<span class="mono muted small">{w.mrn.clone()}</span>
-                                <div class="sub">{format!("{} · {} – {} · {} · waiting since {}", w.doctor_name.clone().unwrap_or_else(|| "Any doctor".into()), day_text(&w.preferred_from), day_text(&w.preferred_to), part_text(&w.preferred_time), crate::util::ago(w.created_at))}</div></span>
+                                <div class="sub">{format!("{}, {} – {}, {}, waiting since {}", w.doctor_name.clone().unwrap_or_else(|| "Any doctor".into()), day_text(&w.preferred_from), day_text(&w.preferred_to), part_text(&w.preferred_time), crate::util::ago(w.created_at))}</div></span>
                             {w.offered_starts_at.clone().filter(|_| w.status == "offered").map(|o| view! { <Badge tone="warn">{format!("Offered {}, {}", day_text(&o[..10]), time_text(o.get(11..16).unwrap_or("")))}</Badge> })}
                             {can_change.get_untracked().then(|| view! {
                                 <div class="row-end">
@@ -951,7 +954,7 @@ fn RequestsTab(can_change: Signal<bool>, on_book: Callback<Start>, reload: RwSig
                     view! {
                         <div class="li" role="listitem">
                             <span class="grow"><strong>{r.patient_name.clone()}</strong>" "<span class="mono muted small">{r.mrn.clone()}</span>
-                                <div class="sub">{format!("{} · asked for {}, {} · {}", r.doctor_name, day_text(&r.preferred_date), part_text(&r.period), source_text(&r.source))}</div>
+                                <div class="sub">{format!("{}, asked for {}, {}, {}", r.doctor_name, day_text(&r.preferred_date), part_text(&r.period), source_text(&r.source))}</div>
                                 {r.answers.iter().map(|a| view! { <div class="sub">{format!("{} {}", a.question, a.answer)}</div> }).collect_view()}</span>
                             {can_change.get_untracked().then(|| view! {
                                 <div class="row-end">

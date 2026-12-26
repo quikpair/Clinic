@@ -72,21 +72,23 @@ pub fn PricesPart(company_admin: bool) -> impl IntoView {
                     }
                     let clinics = d.clinics;
                     view! {
+                        <div style="--cols:minmax(200px,2fr) minmax(120px,1fr) 80px minmax(140px,1.4fr) 110px 110px;--cols-m:minmax(180px,2fr) minmax(110px,1fr) 110px 110px">
+                        <div class="thead" aria-hidden="true"><span>"Service"</span><span>"Kind"</span><span class="lg">"GST"</span><span class="lg">"Other prices"</span><span class="end">"Price"</span><span></span></div>
                         <div class="list">{shown.into_iter().map(|s| {
-                            let mut sub = vec![s.category.clone()];
-                            if s.tax_rate > 0 {
-                                sub.push(format!("GST {} %", s.tax_rate));
-                            }
-                            sub.extend(s.clinics.iter().filter_map(|c| Some(format!("{} {}", clinics.iter().find(|x| x.id == c.clinic_id)?.name, rs(c.price?)))));
+                            let gst = (s.tax_rate > 0).then(|| format!("{} %", s.tax_rate));
+                            let mut own = Vec::new();
+                            own.extend(s.clinics.iter().filter_map(|c| Some(format!("{} {}", clinics.iter().find(|x| x.id == c.clinic_id)?.name, rs(c.price?)))));
                             let s2 = s.clone();
                             view! {
-                                <button class="li" on:click=move |_| open.set(Some(Some(s2.clone())))>
-                                    <span class="grow"><strong>{s.name}</strong><div class="sub">{sub.join(", ")}</div></span>
-                                    {(!s.is_active).then(|| view! { <Badge tone="plain">"Not in use"</Badge> })}
-                                    <strong>{rs(s.price)}</strong>
+                                <button class="li trow" on:click=move |_| open.set(Some(Some(s2.clone())))>
+                                    <span class="grow"><strong>{s.name}</strong><div class="sub side">{s.category.clone()}</div></span>
+                                    <span class="x">{s.category}</span>
+                                    <span class="x lg num">{gst}</span>
+                                    <span class="x lg">{own.join(", ")}</span>
+                                    <span class="pair"><b class="num end">{rs(s.price)}</b>{(!s.is_active).then(|| view! { <Badge tone="plain">"Not in use"</Badge> })}</span>
                                 </button>
                             }
-                        }).collect_view()}</div>
+                        }).collect_view()}</div></div>
                     }.into_any()
                 }
             }}

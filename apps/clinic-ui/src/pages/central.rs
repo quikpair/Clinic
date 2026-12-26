@@ -230,7 +230,7 @@ pub fn CentralStore(data: RwSignal<Option<Overview>>, reload: Callback<()>) -> i
                                         let id = StoredValue::new(l.medicine_id.clone());
                                         view! {
                                             <tr>
-                                                <td><b>{l.name.clone()}</b><div class="sub">{format!("{} of {}{}", super::stock::pack_word(&l.form), l.pack_size, l.cost_per_pack.map(|c| format!(" · last {}", rs(c))).unwrap_or_default())}</div></td>
+                                                <td><b>{l.name.clone()}</b><div class="sub">{format!("{} of {}{}", super::stock::pack_word(&l.form), l.pack_size, l.cost_per_pack.map(|c| format!(", last {}", rs(c))).unwrap_or_default())}</div></td>
                                                 <td class="num hide-sm">{l.on_shelf}</td><td class="num hide-sm">{l.promised}</td><td class="num hide-sm">{l.on_order}</td>
                                                 <td class="num"><input class="input" inputmode="numeric" autocomplete="off" aria-label=format!("Packs of {}", l.name)
                                                     prop:value=move || id.with_value(|i| typed(i, |t| &t.n))

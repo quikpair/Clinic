@@ -145,21 +145,27 @@ pub fn Transfers(list: RwSignal<Option<List>>, reload: Callback<()>) -> impl Int
                 <button class="btn primary" on:click=move |_| writing.set(Some(true))>"Ask for stock"</button>
             </div>
         </div>
-        <div class="lab-split" class:has-open=move || open.get().is_some()>
+        <div class="lab-split" style="--cols:minmax(130px,1fr) minmax(150px,1.5fr) minmax(150px,1.5fr) 100px minmax(110px,1fr) 170px" class:has-open=move || open.get().is_some()>
             <div class="panel lab-list">
                 {move || match list.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                     Some(l) if l.rows.is_empty() => view! { <Empty title="No transfers yet" hint="Ask another clinic for a medicine you are short of, or send them some."/> }.into_any(),
                     Some(l) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Transfer"</span><span>"From"</span><span>"To"</span><span class="end">"Medicines"</span><span>"When"</span><span>"Status"</span></div>
                         <div class="list" role="list">
                             {l.rows.into_iter().map(|t| {
                                 let (id, id2) = (t.id.clone(), t.id.clone());
                                 view! {
-                                    <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                    <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
                                         <span class="grow">
-                                            <strong>{format!("{} → {}", t.from_name, t.to_name)}</strong>
-                                            <div class="sub">{format!("{} · {} medicine{} · {}", t.transfer_no, t.medicines, if t.medicines == 1 { "" } else { "s" }, ago(t.created_at))}</div>
+                                            <strong class="mono">{t.transfer_no.clone()}</strong>
+                                            <div class="sub side">{format!("{} to {}", t.from_name, t.to_name)}</div>
+                                            <div class="sub side">{ago(t.created_at)}</div>
                                         </span>
+                                        <span class="x">{t.from_name.clone()}</span>
+                                        <span class="x">{t.to_name.clone()}</span>
+                                        <span class="x end num">{t.medicines}</span>
+                                        <span class="x">{ago(t.created_at)}</span>
                                         {badge(&t)}
                                     </button>
                                 }
@@ -221,7 +227,7 @@ fn Panel(id: String, close: Callback<()>, reload: Callback<()>) -> impl IntoView
                     .into_iter()
                     .filter_map(|(w, n)| n.as_ref().map(|n| format!("{w} {n}")))
                     .collect::<Vec<_>>()
-                    .join(" · ");
+                    .join(", ");
                 view! {
                     <div class="section spread">
                         <div><h2>{format!("{} → {}", t.from_name, t.to_name)}</h2><p class="muted">{t.transfer_no.clone()}</p></div>
@@ -253,7 +259,7 @@ fn Panel(id: String, close: Callback<()>, reload: Callback<()>) -> impl IntoView
                             <div class="table-wrap"><table class="grid gr-lines">
                                 <thead><tr><th>"Medicine"</th><th class="num">"Sent"</th>{(can.receive || t.status == "received").then(|| view! { <th class="num">"Came"</th> })}</tr></thead>
                                 <tbody>{d.batches.iter().map(|b| view! {
-                                    <tr><td><b>{b.name.clone()}</b><div class="sub">{format!("{} · {}", b.batch_no, month(&b.expiry_date))}</div></td>
+                                    <tr><td><b>{b.name.clone()}</b><div class="sub">{format!("{}, {}", b.batch_no, month(&b.expiry_date))}</div></td>
                                         <td class="num">{b.sent}</td>
                                         {can.receive.then(|| view! { <td class="num">{box_(b.id.clone(), b.sent, format!("{} {} came", b.name, b.batch_no))}</td> })}
                                         {b.received.map(|r| view! { <td class="num">{r}</td> })}</tr>
@@ -411,7 +417,7 @@ fn Editor(ask: bool, own: Option<String>, clinics: Vec<Place>, on_close: Callbac
                                     }
                                     find.set(String::new());
                                     found.set(vec![]);
-                                }><span class="grow">{m.name.clone()}</span><span class="muted small">{format!("{} {} · {} {}", heads.0, m.from_has, heads.1.to_lowercase(), m.to_has)}</span></button> }
+                                }><span class="grow">{m.name.clone()}</span><span class="muted small">{format!("{} {}, {} {}", heads.0, m.from_has, heads.1.to_lowercase(), m.to_has)}</span></button> }
                             }).collect_view()}
                         </div>
                     </Show>

@@ -141,12 +141,12 @@ pub(crate) fn Accounts() -> impl IntoView {
                                 <button class="btn" on:click=move |_| download(&format!("{} {} to {}.csv", file.account.name, file.from, file.to), &csv(&file))>"Download CSV"</button>
                             </div>
                         </div>
-                        <div class="section stock-sum big-sum">
-                            <span><b>{rs(s.before)}</b>" before"</span>
-                            <span><b>{rs(s.money_in)}</b>" in"</span>
-                            <span><b>{rs(s.money_out)}</b>" out"</span>
-                            <span><b>{rs(s.balance)}</b>" at the end"</span>
-                        </div>
+                        <dl class="strip">
+                            <div><dt>"Before"</dt><dd class="num">{rs(s.before)}</dd></div>
+                            <div><dt>"In"</dt><dd class="num">{rs(s.money_in)}</dd></div>
+                            <div><dt>"Out"</dt><dd class="num">{rs(s.money_out)}</dd></div>
+                            <div><dt>"At the end"</dt><dd class="num">{rs(s.balance)}</dd></div>
+                        </dl>
                         {if s.entries.is_empty() {
                             view! { <Empty title="No money in or out" hint="Try other days."/> }.into_any()
                         } else {

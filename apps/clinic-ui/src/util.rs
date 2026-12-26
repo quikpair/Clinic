@@ -38,6 +38,12 @@ pub fn today_text() -> String {
     js_sys::Date::new_0().to_locale_date_string("en-IN", &opts).into()
 }
 
+/// "strip" to "Strip".
+pub fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 /// Wait without blocking the page.
 pub async fn sleep_ms(ms: i32) {
     let p = js_sys::Promise::new(&mut |resolve, _| {

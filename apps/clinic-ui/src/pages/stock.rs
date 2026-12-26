@@ -6,7 +6,7 @@ use super::settings::{Sheet, save};
 use crate::api::{self, Data, q};
 use crate::app::Ctx;
 use crate::util::ago;
-use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, parse_rupees, rs};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, initials, parse_rupees, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -211,19 +211,18 @@ pub fn Stock() -> impl IntoView {
     let reload = Callback::new(move |_| load());
     let tabs = move || {
         let s = shelf.get();
-        let n = |f: fn(&Shelf) -> i64| s.as_ref().map(f).map(|n| format!(" · {n}")).unwrap_or_default();
-        let moving =
-            transfers.get().filter(|t| t.useful()).map(|t| ("transfers", if t.to_do > 0 { format!("Transfers · {}", t.to_do) } else { "Transfers".into() }));
+        let n = |f: fn(&Shelf) -> i64| s.as_ref().map(f).unwrap_or(0);
+        let moving = transfers.get().filter(|t| t.useful()).map(|t| ("transfers", "Transfers", t.to_do));
         let mut all = vec![
-            ("all", "On the shelf".to_string()),
-            ("low", format!("Low{}", n(|s| s.low))),
-            ("expiring", format!("Expiring{}", n(|s| s.expiring))),
-            ("orders", "Orders".into()),
-            ("suppliers", "Suppliers".into()),
-            ("received", "Received".into()),
+            ("all", "On the shelf", 0),
+            ("low", "Low", n(|s| s.low)),
+            ("expiring", "Expiring", n(|s| s.expiring)),
+            ("orders", "Orders", 0),
+            ("suppliers", "Suppliers", 0),
+            ("received", "Received", 0),
         ];
         if central.with(|c| c.as_ref().is_some_and(|c| c.useful())) {
-            all.insert(4, ("central", "Central store".into()));
+            all.insert(4, ("central", "Central store", 0));
         }
         if let Some(m) = moving {
             all.insert(4, m);
@@ -240,10 +239,10 @@ pub fn Stock() -> impl IntoView {
                 <button class="btn primary" on:click=move |_| receiving.set(true)>"Receive goods"</button>
             </div>
             <ErrorNote error=error/>
-            <div class="chips" role="radiogroup" aria-label="Show">
-                {move || tabs().into_iter().map(|(key, label)| view! {
-                    <button class="chip" role="radio" aria-checked=move || (tab.get() == key).to_string() class:on=move || tab.get() == key
-                        on:click=move |_| { open.set(None); if key == "central" { load_central(); } tab.set(key.into()); }>{label}</button>
+            <div class="tabs" role="radiogroup" aria-label="Show">
+                {move || tabs().into_iter().map(|(key, label, count)| view! {
+                    <button class="tab" role="radio" aria-checked=move || (tab.get() == key).to_string() class:on=move || tab.get() == key
+                        on:click=move |_| { open.set(None); if key == "central" { load_central(); } tab.set(key.into()); }>{label}{(count > 0).then(|| view! { <span class="count">{count}</span> })}</button>
                 }).collect_view()}
             </div>
             {move || match tab.get().as_str() {
@@ -253,31 +252,39 @@ pub fn Stock() -> impl IntoView {
                 "central" => view! { <super::central::CentralStore data=central reload=Callback::new(move |_| { load_central(); load_transfers(); })/> }.into_any(),
                 "transfers" => view! { <super::transfers::Transfers list=transfers reload=Callback::new(move |_| load_transfers())/> }.into_any(),
                 _ => view! {
-                    <div class="lab-split" class:has-open=move || open.get().is_some()>
+                    {move || shelf.get().map(|s| view! {
+                        <dl class="strip">
+                            <div><dt>"Medicines"</dt><dd class="num">{s.medicines}</dd></div>
+                            <div><dt>"Value at cost"</dt><dd class="num">{rs(s.value_cost)}</dd></div>
+                            <div><dt>"Value at MRP"</dt><dd class="num">{rs(s.value_mrp)}</dd></div>
+                            <div><dt>"Running low"</dt><dd class="num" class:bad={s.low > 0}>{s.low}</dd></div>
+                        </dl>
+                    })}
+                    <div class="lab-split" style="--cols:minmax(200px,2.2fr) minmax(130px,1.2fr) 80px 84px minmax(110px,1fr) 100px 110px 130px;--cols-m:minmax(180px,2fr) 80px 110px 100px 130px" class:has-open=move || open.get().is_some()>
                         <div class="panel lab-list">
-                            {move || shelf.get().map(|s| view! {
-                                <div class="section stock-sum">
-                                    <span><b>{s.medicines}</b>" medicines"</span>
-                                    <span><b>{rs(s.value_cost)}</b>" at cost"</span>
-                                    <span><b>{rs(s.value_mrp)}</b>" at MRP"</span>
-                                </div>
-                            })}
                             {move || match shelf.get() {
                                 None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                                 Some(s) if s.rows.is_empty() => view! { <Empty title="Nothing here" hint="Add a medicine, then receive goods from the supplier's bill."/> }.into_any(),
                                 Some(s) => view! {
+                                    <div class="thead" aria-hidden="true"><span>"Medicine"</span><span class="lg">"Pack"</span><span class="end">"On shelf"</span><span class="end lg">"Reorder at"</span><span class="lg">"Next batch"</span><span>"Expires"</span><span class="end">"MRP each"</span><span>"Status"</span></div>
                                     <div class="list" role="list">
                                         {s.rows.into_iter().map(|r| {
                                             let (id, id2) = (r.id.clone(), r.id.clone());
                                             let low = r.on_shelf <= r.reorder_level;
                                             let expiring = r.next_expiry.as_deref().is_some_and(soon);
                                             view! {
-                                                <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                                <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
                                                     <span class="grow">
                                                         <strong>{r.name.clone()}</strong>
-                                                        <div class="sub">{format!("{} · {} of {} · {} on shelf", r.form, pack_word(&r.form), r.pack_size, r.on_shelf)}</div>
-                                                        <div class="sub">{r.next_batch.clone().map(|b| format!("{b} · {} · {} a {}", month(r.next_expiry.as_deref().unwrap_or("")), rs(r.mrp), r.unit)).unwrap_or_else(|| "No stock".into())}</div>
+                                                        <div class="sub side">{format!("{} on shelf, {} of {}", r.on_shelf, pack_word(&r.form), r.pack_size)}</div>
                                                     </span>
+                                                    <span class="x lg">{format!("{} of {}", crate::util::cap(pack_word(&r.form)), r.pack_size)}</span>
+                                                    <b class="x end num">{r.on_shelf}</b>
+                                                    <span class="x end num lg">{r.reorder_level}</span>
+                                                    <span class="x mono lg">{r.next_batch.clone().unwrap_or_else(|| "—".into())}</span>
+                                                    <span class="x">{r.next_expiry.as_deref().map(month)}</span>
+                                                    <span class="x end num">{(r.mrp > 0).then(|| rs(r.mrp))}</span>
+                                                    <span class="tags">
                                                     {(r.expired > 0).then(|| view! { <Badge tone="bad">{format!("{} expired", r.expired)}</Badge> })}
                                                     {if r.on_shelf == 0 {
                                                         view! { <Badge tone="bad">"Out"</Badge> }.into_any()
@@ -288,6 +295,7 @@ pub fn Stock() -> impl IntoView {
                                                     } else {
                                                         ().into_any()
                                                     }}
+                                                    </span>
                                                 </button>
                                             }
                                         }).collect_view()}
@@ -346,11 +354,11 @@ fn kind_text(kind: &str, action: Option<&str>, bucket: &str, qty: i64) -> String
     };
     // Corrections move units between the shelf and the side piles; say which side this line is.
     let place = match bucket {
-        "available" if kind == "adjustment" => " · shelf",
+        "available" if kind == "adjustment" => ", shelf",
         "available" => "",
-        "damaged" => " · damaged pile",
-        "quarantine" => " · quarantine",
-        _ => " · kept aside",
+        "damaged" => ", damaged pile",
+        "quarantine" => ", quarantine",
+        _ => ", kept aside",
     };
     format!("{what}{place}")
 }
@@ -396,7 +404,7 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     });
     view! {
         <div class="panel lab-order">
-            <button class="btn small ghost only-phone" on:click=move |_| close.run(())>"← All medicines"</button>
+            <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"All medicines"</button>
             <ErrorNote error=error/>
             {move || data.get().map(|d| {
                 let m = d.medicine.clone();
@@ -405,11 +413,11 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
                         <div class="spread">
                             <div>
                                 <h2>{m.name.clone()}</h2>
-                                <p class="muted">{format!("{}{} · {} of {} {} · GST {}% · {}",
-                                    m.generic_name.clone().map(|g| format!("{g} · ")).unwrap_or_default(), m.form, pack_word(&m.form), m.pack_size, m.unit,
+                                <p class="muted">{format!("{}{}, {} of {} {}, GST {}%, {}",
+                                    m.generic_name.clone().map(|g| format!("{g}, ")).unwrap_or_default(), m.form, pack_word(&m.form), m.pack_size, m.unit,
                                     m.tax_rate, if m.schedule == "otc" { "OTC".to_string() } else { format!("Schedule {}", m.schedule.to_uppercase()) })}</p>
                             </div>
-                            <div class="stock-big"><b>{m.on_shelf}</b><span>{format!("on shelf · reorder at {}{}", m.reorder_level, m.refill_to.map(|r| format!(", up to {r}")).unwrap_or_default())}</span>
+                            <div class="stock-big"><b>{m.on_shelf}</b><span>{format!("on shelf, reorder at {}{}", m.reorder_level, m.refill_to.map(|r| format!(", up to {r}")).unwrap_or_default())}</span>
                                 <button class="btn small ghost" on:click=move |_| level.update(|l| *l = if l.is_some() { None } else { Some((m.reorder_level.to_string(), m.refill_to.map(|r| r.to_string()).unwrap_or_default())) })>"Change level"</button></div>
                         </div>
                         <Show when=move || level.with(Option::is_some)>
@@ -488,8 +496,8 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
                                         <li>
                                             <span class="grow">
                                                 <b>{kind_text(&mv.kind, mv.reference_type.as_deref(), &mv.bucket, mv.quantity)}</b>
-                                                <span class="muted">{format!(" · {}", mv.batch_no)}</span>
-                                                <div class="sub">{format!("{}{}{}", ago(mv.created_at), mv.user_name.clone().map(|u| format!(" · {u}")).unwrap_or_default(), mv.reason.clone().map(|r| format!(" · {r}")).unwrap_or_default())}</div>
+                                                <span class="muted">{format!(", {}", mv.batch_no)}</span>
+                                                <div class="sub">{format!("{}{}{}", ago(mv.created_at), mv.user_name.clone().map(|u| format!(", {u}")).unwrap_or_default(), mv.reason.clone().map(|r| format!(", {r}")).unwrap_or_default())}</div>
                                             </span>
                                             <b class=if mv.quantity < 0 { "neg" } else { "pos" }>{if mv.quantity > 0 { format!("+{}", mv.quantity) } else { mv.quantity.to_string() }}</b>
                                         </li>
@@ -890,21 +898,25 @@ fn Suppliers() -> impl IntoView {
     load();
     view! {
         <ErrorNote error=error/>
-        <div class="lab-split" class:has-open=move || open.get().is_some()>
+        <div class="lab-split" style="--cols:minmax(200px,2fr) minmax(160px,1.2fr) minmax(140px,1fr) 130px" class:has-open=move || open.get().is_some()>
             <div class="panel lab-list">
                 <div class="section spread"><b>"Suppliers"</b><button class="btn small" on:click=move |_| adding.set(true)><Icon name="plus"/>"Supplier"</button></div>
                 {move || match list.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                     Some(l) if l.is_empty() => view! { <Empty title="No suppliers yet" hint="Add one, or add a new supplier when you receive goods."/> }.into_any(),
                     Some(l) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Supplier"</span><span>"GSTIN"</span><span>"Phone"</span><span class="end">"You owe"</span></div>
                         <div class="list" role="list">
                             {l.into_iter().map(|s| {
                                 let (id, id2) = (s.id.clone(), s.id.clone());
                                 view! {
-                                    <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
-                                        <span class="grow"><strong>{s.name.clone()}</strong>
-                                            <div class="sub">{[s.gstin.clone(), s.phone.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")}</div></span>
-                                        <b>{rs(s.owed)}</b>
+                                    <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                        <span class="who-cell grow"><span class="avatar" aria-hidden="true">{initials(&s.name)}</span>
+                                            <span class="grow"><strong>{s.name.clone()}</strong>
+                                                <div class="sub side">{s.phone.clone().or(s.gstin.clone())}</div></span></span>
+                                        <span class="x mono">{s.gstin.clone()}</span>
+                                        <span class="x">{s.phone.clone()}</span>
+                                        <b class="end num">{rs(s.owed)}</b>
                                     </button>
                                 }
                             }).collect_view()}
@@ -983,7 +995,7 @@ fn SupplierPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     };
     view! {
         <div class="panel lab-order">
-            <button class="btn small ghost only-phone" on:click=move |_| close.run(())>"← All suppliers"</button>
+            <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"All suppliers"</button>
             <ErrorNote error=error/>
             {move || data.get().map(|a| view! {
                 <div class="section">
@@ -1021,10 +1033,10 @@ fn SupplierPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
                                 <tbody>
                                     {a.entries.into_iter().map(|e| {
                                         let what = match e.kind.as_str() {
-                                            "bill" => format!("Goods received · bill {}", e.reference_no.clone().unwrap_or_default()),
-                                            "payment" => format!("Paid by {}{}", method_word(e.method.as_deref()), e.reference_no.clone().map(|r| format!(" · ref {r}")).unwrap_or_default()),
-                                            _ => format!("Goods returned{}{}", e.reference_no.clone().map(|r| format!(" · credit note {r}")).unwrap_or_default(),
-                                                e.notes.clone().map(|n| format!(" · {n}")).unwrap_or_default()),
+                                            "bill" => format!("Goods received, bill {}", e.reference_no.clone().unwrap_or_default()),
+                                            "payment" => format!("Paid by {}{}", method_word(e.method.as_deref()), e.reference_no.clone().map(|r| format!(", ref {r}")).unwrap_or_default()),
+                                            _ => format!("Goods returned{}{}", e.reference_no.clone().map(|r| format!(", credit note {r}")).unwrap_or_default(),
+                                                e.notes.clone().map(|n| format!(", {n}")).unwrap_or_default()),
                                         };
                                         view! {
                                             <tr>
@@ -1047,11 +1059,11 @@ fn SupplierPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     }
 }
 
-/// "Owed ₹193.74 · 0–30 days ₹193.74": only the age buckets that hold money.
+/// "Owed ₹193.74, 0–30 days ₹193.74": only the age buckets that hold money.
 fn owed_text(owed: i64, ageing: [i64; 4]) -> String {
     let parts: Vec<String> =
         ["0–30 days", "31–60 days", "61–90 days", "over 90 days"].iter().zip(ageing).filter(|(_, v)| *v > 0).map(|(k, v)| format!("{k} {}", rs(v))).collect();
-    if parts.is_empty() { format!("Owed {}", rs(owed)) } else { format!("Owed {} · {}", rs(owed), parts.join(" · ")) }
+    if parts.is_empty() { format!("Owed {}", rs(owed)) } else { format!("Owed {}, {}", rs(owed), parts.join(", ")) }
 }
 
 fn method_word(m: Option<&str>) -> &'static str {
@@ -1082,10 +1094,10 @@ fn Received() -> impl IntoView {
                                 <tr data-id=r.id.clone()>
                                     <td class="mono">{r.receipt_no.clone()}</td>
                                     <td>{r.supplier_name.clone()}</td>
-                                    <td>{format!("{} · {}", r.bill_no, crate::pages::bookings::day_text(&r.bill_date))}</td>
+                                    <td>{format!("{}, {}", r.bill_no, crate::pages::bookings::day_text(&r.bill_date))}</td>
                                     <td class="num hide-sm">{r.lines}</td>
                                     <td class="num">{rs(r.total)}</td>
-                                    <td class="hide-sm">{format!("{}{}", ago(r.created_at), r.received_by.clone().map(|u| format!(" · {u}")).unwrap_or_default())}</td>
+                                    <td class="hide-sm">{format!("{}{}", ago(r.created_at), r.received_by.clone().map(|u| format!(", {u}")).unwrap_or_default())}</td>
                                 </tr>
                             }).collect_view()}
                         </tbody>

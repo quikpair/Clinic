@@ -59,13 +59,17 @@ h1{font-size:18px} h2{font-size:16px} h3{font-size:var(--fs)}
 select.input{appearance:none;padding-right:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231B2430' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-position:right 10px center;background-size:16px}
 .fields{display:grid;grid-template-columns:minmax(0,1fr) 150px 84px;gap:10px}
+/* On a page the boxes share the width; in a side sheet they keep the short last box. */
+.page .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
+.page dialog .fields{grid-template-columns:minmax(0,1fr) 150px 84px}
+.lab-order .fields{max-width:760px}
 .check{display:flex;align-items:center;gap:10px;min-height:var(--ctl);cursor:pointer}
 input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(--blue)}
 
 .chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{min-height:calc(var(--ctl) - 4px);padding:0 13px;border-radius:999px;border:1px solid var(--edge);background:var(--paper);font-weight:700;font-size:var(--fs-s);white-space:nowrap}
-.chip:hover{border-color:var(--ink)}
-.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.chip{min-height:calc(var(--ctl) - 4px);padding:0 13px;border-radius:999px;border:1px solid transparent;background:var(--chrome);color:var(--ink-2);font-weight:700;font-size:var(--fs-s);white-space:nowrap}
+.chip:hover{border-color:var(--edge)}
+.chip.on{background:var(--blue-soft);border-color:var(--blue);color:var(--blue-d)}
 /* The same chips as one joined control (Inbox | Number). */
 .seg .chips{display:inline-flex;gap:0;flex-wrap:nowrap;padding:3px;border-radius:9px;background:var(--chrome)}
 .seg .chip{border-color:transparent;background:transparent;border-radius:6px}
@@ -99,7 +103,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .avatar.wa{background:var(--wa-soft);color:var(--wa)}
 
 /* A token is a little paper slip: notched at both ends, haldi like the printed ones. */
-.token{display:inline-grid;place-items:center;min-width:58px;padding:4px 12px;font:700 var(--fs) var(--mono);background:var(--haldi-soft);color:var(--haldi-ink);border-radius:5px;flex:none;
+.token{display:inline-grid;place-items:center;white-space:nowrap;min-width:58px;padding:4px 12px;font:700 var(--fs) var(--mono);background:var(--haldi-soft);color:var(--haldi-ink);border-radius:5px;flex:none;
   -webkit-mask:radial-gradient(circle 5px at 0 50%,#0000 96%,#000) left/51% 100% no-repeat,radial-gradient(circle 5px at 100% 50%,#0000 96%,#000) right/51% 100% no-repeat;
   mask:radial-gradient(circle 5px at 0 50%,#0000 96%,#000) left/51% 100% no-repeat,radial-gradient(circle 5px at 100% 50%,#0000 96%,#000) right/51% 100% no-repeat}
 .token.live{background:var(--ink);color:#fff}
@@ -126,18 +130,30 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .signin-form .brand{display:none}
 .signin-form .input,.signin-form .btn.primary{min-height:44px}
 
-/* ---------- shell: rail on desktop and tablet, bottom tabs on phone ---------- */
-.shell{display:grid;grid-template:"rail top" auto "rail main" minmax(0,1fr) "rail status" auto/76px minmax(0,1fr);height:100%;font-size:var(--fs)}
-.rail{grid-area:rail;background:var(--ink);display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 0;overflow:auto}
-.rail .mark{margin-bottom:12px}
-.rail :focus-visible{outline-color:var(--haldi)}
-.nav{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:64px;min-height:56px;padding:6px 2px;border:0;border-radius:9px;background:transparent;color:#AFC0C8;font-size:11.5px;font-weight:700;flex:none;position:relative}
-.nav .ico{width:22px;height:22px}
+/* ---------- shell: named menu on a wide window, icon rail on a small one, bottom tabs on phone ---------- */
+.shell{display:grid;grid-template:"rail top" auto "rail main" minmax(0,1fr) "rail status" auto/216px minmax(0,1fr);height:100%;font-size:var(--fs)}
+.rail{grid-area:rail;background:var(--ink);display:flex;flex-direction:column;min-height:0;padding:12px 0 8px;overflow:auto}
+.rail :focus-visible{outline-color:var(--haldi);outline-offset:-2px}
+.rail-brand{display:flex;align-items:center;gap:10px;padding:0 14px 10px;color:#fff;font-weight:700;font-size:17px;flex:none}
+.rail .mark{width:34px;height:34px;border-radius:8px;padding:4px}
+.rail>.mark{margin:0 14px 12px}
+.rail-list{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ink-2) transparent;padding-bottom:8px}
+.nav-group+.nav-group{margin-top:8px}
+.nav-head{padding:4px 18px 3px;font-size:12px;color:#93A6B0}
+.nav{display:flex;align-items:center;gap:12px;width:calc(100% - 16px);margin:0 8px;min-height:34px;padding:0 10px;border:0;border-radius:var(--r-s);background:transparent;color:#C3D0D6;font-size:14px;font-weight:700;text-align:left;flex:none;position:relative}
+.nav .ico{width:19px;height:19px}
 .rail .nav:hover{color:#fff;background:rgba(255,255,255,.06)}
 .rail .nav.on{background:var(--ink-2);color:#fff}
-.rail .nav.on::before{content:"";position:absolute;left:-6px;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--haldi)}
-.rail-end{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:12px}
+.rail .nav.on::before{content:"";position:absolute;left:-8px;top:7px;bottom:7px;width:3px;border-radius:0 2px 2px 0;background:var(--haldi)}
+.nav .dot{min-width:20px;height:20px;border-radius:10px;background:var(--bad);color:#fff;font:700 11px var(--mono);display:grid;place-items:center;padding:0 5px;margin-left:auto}
+.rail-end{margin-top:auto;padding-top:8px;border-top:1px solid var(--ink-2);display:flex;align-items:center;padding-right:8px;flex:none}
+.rail-end .nav{width:36px;margin:0;padding:0;justify-content:center}
+.rail-end .nav>span{display:none}
 .rail-end .avatar{background:var(--ink-2);color:#fff}
+.rail-end .me{display:flex;align-items:center;gap:10px;flex:1;min-width:0;margin:0 4px 0 8px;padding:5px 6px;border-radius:var(--r-s);color:#fff;text-align:left}
+.rail-end .me:hover{background:rgba(255,255,255,.06)}
+.me-who{display:grid;min-width:0;line-height:1.25}
+.me-who span{color:#93A6B0;font-size:12px}
 .me{border:0;background:none;padding:4px;border-radius:50%;cursor:pointer}
 .top{grid-area:top;display:flex;align-items:center;gap:10px;min-height:60px;padding:8px var(--pad);background:var(--paper);border-bottom:1px solid var(--line);position:relative;z-index:5}
 .top-title{flex:1;min-width:0;display:grid;gap:1px}
@@ -147,15 +163,15 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .conn::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ok)}
 .conn.off{color:var(--haldi-ink)}
 .conn.off::before{background:var(--haldi)}
-.top .conn{display:none;padding:5px 11px;border-radius:999px;background:var(--ok-soft)}
+.top .conn{padding:5px 11px;border-radius:999px;background:var(--ok-soft)}
 .top .conn.off{background:var(--haldi-soft)}
 .top .signout{display:none}
-.content{grid-area:main;min-height:0;min-width:0;overflow:auto}
+.content{grid-area:main;min-height:0;min-width:0;overflow:auto;container:main/inline-size}
 .status{grid-area:status;display:flex;align-items:center;gap:18px;min-height:28px;padding:0 14px;background:var(--chrome);border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
 .status .end{margin-left:auto}
-.tabs-bottom{display:none}
+.tabs-bottom,.more-menu{display:none}
 .bell{position:relative}
-.bell .dot,.nav .dot{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:9px;background:var(--bad);color:#fff;font:700 11px var(--mono);display:grid;place-items:center;padding:0 4px;border:2px solid var(--paper);box-sizing:content-box;pointer-events:none}
+.bell .dot{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:9px;background:var(--bad);color:#fff;font:700 11px var(--mono);display:grid;place-items:center;padding:0 4px;border:2px solid var(--paper);box-sizing:content-box;pointer-events:none}
 /* Notifications: a modal dialog (focus stays inside, Esc closes) that sits under the bell like a menu. */
 .drop{position:fixed;inset:66px var(--pad) auto auto;margin:0;padding:0;width:380px;max-height:min(70vh,560px);overflow:auto;background:var(--paper);color:var(--ink);font-size:var(--fs);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--lift)}
 .drop::backdrop{background:transparent}
@@ -167,7 +183,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;flex:none;accent-color:var(
 .drop .item:not(.unread) strong{font-weight:400}
 
 /* ---------- panels and lists ---------- */
-.page{padding:var(--pad);display:grid;gap:16px;max-width:1180px;align-content:start}
+.page{padding:var(--pad);display:grid;grid-template-columns:minmax(0,1fr);gap:14px;max-width:2400px;align-content:start}
 .page.narrow{max-width:760px}
 .panel{background:var(--paper);border:1px solid var(--line);border-radius:var(--r);min-width:0}
 .section{padding:14px 16px;border-bottom:1px solid var(--line);display:grid;gap:10px}
@@ -232,6 +248,7 @@ dialog.sheet::backdrop{background:rgba(27,36,48,.42)}
 .counter,.inbox{display:grid;grid-template-columns:320px minmax(0,1fr);height:100%}
 .pane-list{background:var(--paper);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;min-width:0}
 .pane-list>.list{flex:1;overflow:auto}
+.pane-head .spread{flex-wrap:wrap}
 .pane-head{padding:14px 16px;border-bottom:1px solid var(--line);display:grid;gap:10px}
 .pane-work{min-width:0;min-height:0;overflow:auto}
 .pane-work>.empty{height:100%;align-content:center}
@@ -287,6 +304,10 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 .facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 18px;margin:0}
 .facts dt{color:var(--muted)}
 .facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.form-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+/* Short cards side by side, each column filling on its own. */
+.two-up{columns:2;column-gap:16px}
+.two-up>*{break-inside:avoid;margin-bottom:16px;display:block}
 .form2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .places{display:grid;gap:8px}
 .place{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-s);background:var(--paper);cursor:pointer;text-align:left;font:inherit;color:inherit}
@@ -301,22 +322,35 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 @container app (max-width:1099px){
   .shell,.signin{--fs:16px;--fs-s:14px;--ctl:44px;--row:60px;--pad:16px}
   .chip,.btn.small{min-height:var(--ctl)}
-  .shell{grid-template:"rail top" auto "rail main" minmax(0,1fr)/84px minmax(0,1fr)}
-  .status{display:none}
-  .top .conn{display:inline-flex}
-  .nav{width:72px;min-height:64px;font-size:12px}
+    .status{display:none}
   .counter,.inbox{grid-template-columns:290px minmax(0,1fr)}
   .qrow .who{flex-direction:column;gap:0;align-items:flex-start}
   .qrow .who strong{max-width:100%}
+  .signin-art{padding:36px}
+  .slip:nth-child(n){margin-left:0}
+}
+/* Icon rail: tablets and small desktop windows. */
+@container app (max-width:1279px){
   /* Money goes under the bill, and Pay stays in reach at the bottom of the pane. */
   .bill-grid{display:flex;flex-direction:column;height:auto;min-height:100%;background:var(--paper)}
   .bill-main{overflow:visible;background:var(--base);border-bottom:1px solid var(--line)}
   .bill-pay{display:contents}
   .bill-pay>*{margin:16px var(--pad) 0}
   .bill-pay>.paybar{position:sticky;bottom:0;margin:16px 0 0;padding:12px var(--pad);background:var(--paper);border-top:1px solid var(--line)}
-  .signin-art{padding:36px}
-  .slip:nth-child(n){margin-left:0}
+  .shell{grid-template:"rail top" auto "rail main" minmax(0,1fr) "rail status" auto/84px minmax(0,1fr)}
+  .rail-brand{justify-content:center;padding:0 0 10px}
+  .rail-brand>span:last-child,.nav-head,.me-who{display:none}
+  .rail>.mark{margin:0 auto 12px}
+  .nav-group+.nav-group{margin-top:6px;padding-top:6px;border-top:1px solid var(--ink-2)}
+  .rail .nav{flex-direction:column;justify-content:center;gap:3px;width:76px;margin:0 4px;min-height:54px;padding:5px 2px;font-size:12px;text-align:center}
+  .rail .nav .ico{width:22px;height:22px}
+  .rail .nav.on::before{left:-4px;top:12px;bottom:12px}
+  .rail .nav .dot{position:absolute;top:3px;left:calc(50% + 5px);margin:0;min-width:18px;height:18px;padding:0 4px}
+  .rail-end{flex-direction:column;padding-right:0}
+  .rail-end .me{justify-content:center;margin:0}
+  .rail .rail-end .nav{width:76px;min-height:40px}
 }
+@container app (max-width:1099px){.shell{grid-template:"rail top" auto "rail main" minmax(0,1fr)/84px minmax(0,1fr)}.rail .nav{min-height:60px}}
 /* ---------- phone: bottom tabs, one pane at a time ---------- */
 @container app (max-width:699px){
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -329,14 +363,30 @@ table.lines .c-qty{width:1%;white-space:nowrap}
   .top .signout{display:inline-flex}
   .top-sub span+span{display:none}
   .tabs-bottom{grid-area:tabs;display:flex;overflow-x:auto;scrollbar-width:none;min-width:0;background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-  .tabs-bottom .nav{flex:1 0 64px;width:auto;min-height:58px;border-radius:0;color:var(--muted)}
+  .tabs-bottom .nav{flex:1 1 0;min-width:0;flex-direction:column;justify-content:center;gap:3px;width:auto;margin:0;padding:6px 2px;min-height:60px;border-radius:0;color:var(--muted);font-size:12px}
+  .tabs-bottom .nav .ico{width:23px;height:23px}
+  .tabs-bottom .nav .dot{position:absolute;top:4px;left:calc(50% + 5px);margin:0;min-width:18px;height:18px;padding:0 4px}
+  .more-menu{grid-area:main;position:relative;z-index:6;display:block;overflow:auto;background:var(--paper);padding:8px 0 16px}
+  .more-menu .nav-head{padding:14px 20px 4px;font-size:14px;color:var(--muted)}
+  .more-menu .nav{width:100%;margin:0;border-radius:0;min-height:54px;padding:0 20px;gap:16px;font-size:16px;color:var(--ink)}
+  .more-menu .nav .ico{width:22px;height:22px;color:var(--blue-d)}
+  .more-menu .nav.on{background:var(--blue-soft)}
+  .pf .tabs-bottom .nav{flex:1 0 86px}
   .tabs-bottom .nav.on{color:var(--blue-d)}
   .tabs-bottom .nav.on::before{content:"";position:absolute;top:0;left:22%;right:22%;height:3px;border-radius:0 0 3px 3px;background:var(--blue)}
   .drop{inset:66px 8px auto 8px;width:auto}
   .now{flex-direction:column;gap:14px;padding:16px}
   .tally{border-left:0;border-top:1px solid var(--ink-2);padding-top:12px}
   .tally div{padding-left:0;flex:1}
-  .toolbar{flex-direction:column-reverse;align-items:stretch}
+  /* Search or tabs on one line, the buttons side by side under it. */
+  .toolbar{flex-wrap:wrap}
+  .toolbar>.input,.toolbar>.grow,.toolbar>.tabs,.toolbar>.chips,.toolbar>.day{flex:1 1 100%}
+  .toolbar>.btn{flex:1 1 auto}
+  /* Filters stay on one line and slide sideways, as in a chat list. */
+  .page .chips,.pane-head .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;max-width:100%}
+  .page dialog .chips,.qcol .chips{flex-wrap:wrap;overflow:visible}
+  .chips .chip{flex:none}
+  .top .btn.icon{border-color:transparent;background:none}
   .qhead{display:none}
   .qrow{grid-template:"token who badge" auto "token doc time" auto/auto minmax(0,1fr) auto;gap:2px 12px;padding:10px 14px}
   .qrow .token{grid-area:token}
@@ -347,8 +397,10 @@ table.lines .c-qty{width:1%;white-space:nowrap}
   .qrow .badge{grid-area:badge;justify-self:end}
   dialog.sheet{width:100%;border-left:0}
   .sheet-foot .btn{flex:1}
-  .fields{grid-template-columns:minmax(0,1fr) 84px}
+  .fields,.page dialog .fields{grid-template-columns:minmax(0,1fr) 84px}
   .fields>:first-child{grid-column:1/-1}
+  .page .fields>:first-child{grid-column:auto}
+  .page dialog .fields>:first-child{grid-column:1/-1}
   .counter,.inbox{display:block}
   .pane-list{height:100%;border-right:0}
   .pane-work,.chat{height:100%}
@@ -380,8 +432,8 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 .setup-way{margin:0 0 14px;width:min(380px,100%)}.setup-way .chips{display:flex;width:100%}.setup-way .chip{flex:1;justify-content:center;white-space:normal;text-align:center}
 
 /* Settings (admins): a side list on desktop, a scrolling row of chips on tablet and phone. */
-.settings{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;padding:var(--pad);max-width:1180px;align-items:start}
-.set-nav{display:grid;gap:2px;position:sticky;top:0}
+.settings{display:grid;grid-template-columns:200px minmax(0,1fr);gap:24px;padding:var(--pad);max-width:1760px;align-items:start}
+.set-nav{display:grid;gap:2px;position:sticky;top:var(--pad);max-height:calc(100vh - 104px);overflow:auto;scrollbar-width:thin;padding:1px}
 .set-item{text-align:left;min-height:var(--ctl);padding:0 12px;border:0;border-radius:var(--r-s);background:transparent;font-weight:700;color:var(--muted)}
 .set-item:hover{background:var(--zebra);color:var(--ink)}
 .set-item.on{background:var(--paper);color:var(--ink);box-shadow:inset 3px 0 0 var(--blue),0 0 0 1px var(--line)}
@@ -402,10 +454,10 @@ table.lines .c-qty{width:1%;white-space:nowrap}
 textarea.input.area{padding:9px 11px;min-height:84px;resize:vertical}
 label.check.muted{cursor:not-allowed}
 @container app (max-width:1099px){
-  .settings{grid-template-columns:minmax(0,1fr)}
-  .set-nav{display:flex;gap:6px;overflow-x:auto;position:static;padding-bottom:2px}
-  .set-item{flex:none;border-radius:999px;border:1px solid var(--edge);background:var(--paper);font-size:var(--fs-s);padding:0 14px}
-  .set-item.on{background:var(--ink);border-color:var(--ink);color:#fff;box-shadow:none}
+  .settings{grid-template-columns:minmax(0,1fr);gap:14px}
+  .set-nav{display:flex;gap:6px;overflow-x:auto;position:static;padding-bottom:2px;scrollbar-width:none}
+  .set-item{flex:none;border-radius:999px;border:1px solid transparent;background:var(--chrome);color:var(--ink-2);font-size:var(--fs-s);padding:0 14px}
+  .set-item.on{background:var(--blue-soft);border-color:var(--blue);color:var(--blue-d);box-shadow:none}
 }
 @container app (max-width:699px){
   .set-two{grid-template-columns:minmax(0,1fr)}
@@ -418,7 +470,10 @@ label.check.muted{cursor:not-allowed}
 /* ---------- patients and doctors (docs/mockups/patients-doctors.html) ---------- */
 .pfind{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pfind .input{min-width:220px;flex:1}
-.prow{gap:12px}
+.prow{position:relative}
+.prow:hover{background:var(--zebra)}
+.prow .plink::after{content:"";position:absolute;inset:0}
+.prow .btn{position:relative;z-index:1}
 .plink{border:0;background:none;padding:0;text-align:left;min-width:0;cursor:pointer}
 .plink:hover strong{color:var(--blue-d);text-decoration:underline}
 .avatar.big{width:48px;height:48px;font-size:16px}
@@ -449,11 +504,11 @@ label.check.muted{cursor:not-allowed}
   .phead .avatar.big{display:none}
   .phead .more{order:1;margin-left:auto}
   .phead .grow{order:2;flex-basis:100%}
+  .phead>.btn:not(.ghost){order:3;flex:1}
   .pname{font-size:18px}
   .mgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .mgrid>span:first-child{display:none}
   .mgrid>span.small:not(.muted){grid-column:1/-1;font-weight:700;margin-top:6px}
-  .prow .avatar{display:none}
   .wname{width:36px}
 }
 .seg[role=group]{display:inline-flex;gap:0;flex-wrap:nowrap;padding:3px;border-radius:9px;background:var(--chrome);justify-self:start}
@@ -466,11 +521,11 @@ label.check.muted{cursor:not-allowed}
 .slot:hover:not(:disabled){border-color:var(--blue)}
 .slot.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .slot:disabled{color:var(--muted);background:var(--zebra);text-decoration:line-through;cursor:default}
-.brow{flex-wrap:wrap}
+.brow>.note{grid-column:1/-1}
 .brow .token{min-width:72px;text-align:center}
 button.plain{border:0;background:none;padding:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .facts div{display:contents}
-@container (max-width:699px){.brow .row-end{width:100%;justify-content:flex-end}}
+@container app (max-width:699px){.trow.brow{flex-wrap:wrap}.brow .row-end{width:100%}}
 /* Online booking for patients (/book/<company>) */
 .public{max-width:560px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
 .public-head{display:flex;align-items:center;gap:12px}
@@ -481,12 +536,12 @@ button.plain{border:0;background:none;padding:0;text-align:left;font:inherit;col
 @media print{.rail,.toolbar,.row-end,.sheet-foot,.sheet-head button,.public-head{display:none!important}}
 
 /* ---------- queue (port step 4) */
-.qcols{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;align-items:start}
-.qcols.solo{grid-template-columns:minmax(0,560px)}
-.qcol{padding:14px;display:flex;flex-direction:column;gap:10px}
+.qcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px;align-items:start}
+.qcols.solo{grid-template-columns:minmax(0,760px)}
+.qcol{max-width:760px;width:100%;padding:14px;display:flex;flex-direction:column;gap:10px}
 .qcol-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.qnow{display:grid;gap:2px}
-.qbig{font-size:40px;font-weight:800;line-height:1.1}
+.qnow{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
+.qbig{font-size:36px;font-weight:800;line-height:1.1}
 .qlist .li{padding:6px 0;gap:8px}
 .li.radio{cursor:pointer}
 .li.radio.on{background:var(--haldi-soft)}
@@ -531,7 +586,6 @@ pre.log{margin:0;font:13px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:a
 .restore ol{margin:0;padding-left:20px;display:grid;gap:6px}.restore code{font:13px var(--mono);overflow-wrap:anywhere;background:var(--chrome);padding:2px 6px;border-radius:4px}
 
 /* ---------- tasks */
-.nav .dot{top:4px;right:auto;left:calc(50% + 5px);border:0;min-width:10px}
 .tasks{grid-template-columns:minmax(0,1fr) 340px;align-items:start}
 .task-form{display:grid;gap:14px}
 .task-found{border:1px solid var(--line);border-radius:var(--r-s);margin-top:6px}
@@ -582,13 +636,75 @@ ul.plain{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .consult-foot>.note p{margin:0 0 8px}
 
 /* Laboratory: queue beside the open order (port step 6a). */
-.stages{margin:12px 0}
-.stages .count{margin-left:6px}
-.chip.on .count{background:#fff;color:var(--ink)}
-.lab-split{display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;align-items:start}
-.lab-list{max-height:calc(100vh - 210px);overflow:auto}
+/* One list, two shapes. Nothing open: a full-width table. A row open: the list narrows to one line of name and one of
+   detail (like a chat list) and the record fills the rest, each side scrolling by itself. */
+.lab-split{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+.lab-split.has-open{flex:1 1 0;min-height:460px;grid-template-columns:350px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:0;align-items:stretch;background:var(--paper);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.lab-split.has-open>*{overflow:auto;border:0;border-radius:0;min-width:0}
+.lab-split.has-open>.lab-list{border-right:1px solid var(--line)}
+.page:has(>.lab-split.has-open){display:flex;flex-direction:column;height:100%}
+.page:has(>.lab-split.has-open)>*{flex:none}
+.page:has(>.lab-split.has-open)>.lab-split{flex:1 1 0}
+.page:has(>.lab-split.has-open)>.strip{display:none}
+.thead,.trow{display:grid;grid-template-columns:var(--cols);gap:18px;align-items:center}
+.thead{min-height:36px;padding:0 16px;font-size:var(--fs-s);color:var(--muted);background:var(--zebra);border-bottom:1px solid var(--line);border-radius:var(--r) var(--r) 0 0;position:sticky;top:0;z-index:2}
+.thead .end,.trow .end{text-align:right;justify-self:end}
+.trow{min-height:44px;padding:6px 16px}
+.trow>.x{min-width:0;overflow-wrap:anywhere;color:var(--ink-2)}
+.trow>.x.clip{overflow-wrap:normal}
+.trow .side{display:none}
+.trow .pair{display:contents}
+.trow>.tags{margin:0}
+.trow .badge{justify-self:start}
+.who-cell{display:flex;align-items:center;gap:12px;min-width:0}
+.who-cell .avatar{width:32px;height:32px;font-size:12px}
+.lab-split.has-open .thead{display:none}
+.lab-split.has-open .trow{display:flex;gap:12px;min-height:64px;padding:10px 14px}
+.lab-split.has-open .trow .x{display:none}
+.lab-split.has-open .trow>.grow{flex:1}
+.lab-split.has-open .trow .side{display:block}
+.lab-split.has-open .trow .pair{display:grid;justify-items:end;gap:4px;flex:none}
+.lab-split.has-open .who-cell .avatar{width:40px;height:40px;font-size:14px}
+/* Columns that only fit a wide page (.lg) drop out before the rest gets cramped. */
+@container main (max-width:1179px){.thead,.trow{grid-template-columns:var(--cols-m,var(--cols));gap:14px}.lg{display:none}}
+/* Sections of a page: underlined tabs with counts. */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.tab{display:inline-flex;align-items:center;gap:7px;min-height:calc(var(--ctl) + 2px);padding:0 12px;border:0;border-bottom:3px solid transparent;border-top:3px solid transparent;background:none;font-weight:700;color:var(--muted);white-space:nowrap}
+.tab:hover{color:var(--ink)}
+.tab:focus-visible{outline-offset:-2px}
+.tab.on{color:var(--ink);border-bottom-color:var(--blue)}
+.tab.on .count{background:var(--blue-soft);color:var(--blue-d)}
+/* Totals over a table or under a patient's name. */
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin:0;background:var(--paper);border:1px solid var(--line);border-radius:var(--r)}
+.strip>div{padding:11px 16px;display:grid;gap:1px;min-width:0}
+.strip>div+div{border-left:1px solid var(--line)}
+.strip dt{font-size:var(--fs-s);color:var(--muted)}
+.strip dd{margin:0;font-size:19px;font-weight:700;line-height:1.25;overflow-wrap:anywhere}
+.strip dd.bad{color:var(--bad-d)}
+.panel>.strip{border:0;border-top:1px solid var(--line);border-radius:0}
+/* A record: what happened on the left, who it is on the right. */
+.rec-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.rec-grid>div{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+.rec-grid .facts{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:9px 14px}
+@container app (max-width:1099px){.rec-grid{grid-template-columns:minmax(0,1fr)}.lab-split.has-open{grid-template-columns:290px minmax(0,1fr)}.trow{min-height:var(--row)}}
+@container app (max-width:699px){
+  .thead{display:none}
+  .trow,.lab-split.has-open .trow{display:flex;gap:12px;min-height:68px;padding:10px 16px}
+  .trow .x{display:none}
+  .trow>.grow{flex:1}
+  .trow .side{display:block}
+  .trow .pair{display:grid;justify-items:end;gap:4px;flex:none}
+  .who-cell .avatar{width:42px;height:42px;font-size:14px}
+  .strip{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .strip>div:nth-child(odd){border-left:0}
+  .strip>div:nth-child(n+3){border-top:1px solid var(--line)}
+  /* An open record takes the whole screen, with a way back at its top. */
+  .page:has(>.lab-split.has-open){padding:0;gap:0}
+  .page:has(>.lab-split.has-open)>:not(.lab-split,dialog){display:none}
+  .lab-split.has-open{border:0;border-radius:0;min-height:0}
+}
+.lab-split:not(.has-open)>.lab-list{overflow:clip}
 .lab-list .li.sel{background:var(--blue-soft);box-shadow:inset 3px 0 0 var(--blue)}
-.lab-list .li .sub{display:block}
 .lab-order{min-width:0}
 .lab-head h2{margin-bottom:2px}
 .lab-head .spread{flex-wrap:wrap}
@@ -610,19 +726,16 @@ ul.plain{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .lab-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line)}
 .picks:empty{display:none}
 .picks{margin-top:6px;border:1px solid var(--line);border-radius:var(--r-s)}
-.only-phone{display:none}
+.only-phone{margin:8px 0 0 8px;justify-self:start}
 .pre{white-space:pre-line}
 .scan-report{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-s);background:var(--zebra);margin-bottom:10px}
 .slots{flex-wrap:wrap}
 @container app (max-width:1099px){
-  .lab-split{grid-template-columns:280px minmax(0,1fr)}
   .lab-res .input{width:90px}
 }
 @container app (max-width:699px){
-  .lab-split{grid-template-columns:minmax(0,1fr)}
+  .lab-split.has-open{grid-template-columns:minmax(0,1fr)}
   .lab-split.has-open .lab-list{display:none}
-  .lab-list{max-height:none}
-  .only-phone{display:inline-flex;margin-bottom:8px}
   .lab-head .spread{flex-direction:column;align-items:flex-start}
   .lab-head .spread>div{flex:none}
   .lab-res th:nth-child(3),.lab-res td:nth-child(3){display:none}
@@ -631,8 +744,10 @@ ul.plain{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 
 /* Pharmacy stock (port step 7a) */
 .grid{width:100%;border-collapse:collapse;font-size:var(--fs)}
-.grid th{text-align:left;font-size:var(--fs-s);color:var(--muted);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-.grid td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.grid th{text-align:left;font-size:var(--fs-s);color:var(--muted);font-weight:400;padding:8px 16px;background:var(--zebra);border-bottom:1px solid var(--line);white-space:nowrap}
+.grid tbody tr:hover{background:var(--zebra)}
+.grid tr:last-child td{border-bottom:0}
+.grid td{padding:9px 16px;border-bottom:1px solid var(--line);vertical-align:middle}
 .grid th.num,.grid td.num{text-align:right}
 .grid .sub{font-size:var(--fs-s);color:var(--muted)}
 .table-wrap{overflow-x:auto}
@@ -674,12 +789,12 @@ dialog.sheet:has(.sheet-body.wide){width:min(980px,100%)}
 .collect-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0}
 .big-sum{gap:8px 32px}.big-sum b{font-size:22px}
 @container app (max-width:1099px){.collect-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container app (max-width:699px){.collect-grid{grid-template-columns:minmax(0,1fr)}.inline-field{flex:1}.inline-field .input{flex:1}}
-.bill-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px}
+@container app (max-width:699px){.collect-grid{grid-template-columns:minmax(0,1fr)}.bill-filters .grow{flex-basis:100%}.inline-field{flex:1 1 130px;min-width:0;flex-direction:column;align-items:stretch;gap:3px}.inline-field .input{width:100%;min-width:0}}
+.bill-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
 .bill-filters .grow{flex:1 1 260px}
 
 /* Cash drawer and payouts (port step 7c) */
-.drawer-open{display:grid;gap:12px;max-width:520px}
+.drawer-open{display:grid;gap:12px;max-width:520px;width:100%;margin:24px auto}
 .collect-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .section .two{row-gap:12px}
 @container app (max-width:899px){.collect-grid.two{grid-template-columns:minmax(0,1fr)}}
@@ -704,7 +819,7 @@ tr.muted td{color:var(--muted)}
 .bar{flex:1;min-width:0;padding:0 1px;border:0;background:none;display:flex;align-items:flex-end;justify-content:center;cursor:default}
 .bar i{display:block;width:100%;max-width:24px;background:var(--blue);border-radius:4px 4px 0 0}
 .bar:hover i,.bar:focus-visible i{background:var(--blue-d)}
-@media print{.reports>.chips,.reports .bill-filters,.no-print{display:none!important}}
+@media print{.reports .bill-filters,.no-print{display:none!important}}
 /* Port step 9b: import */
 .import .section{display:grid;gap:10px}.import p{margin:0}.import .section.actions{display:flex;align-items:center}
 .file-btn{position:relative;cursor:pointer}.file-btn input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.file-btn:focus-within{outline:2px solid var(--blue-d);outline-offset:2px}
@@ -782,3 +897,16 @@ tr.muted td{color:var(--muted)}
 .li .sub.mono{white-space:normal;overflow-wrap:anywhere}
 .test-chat .msgs{max-height:420px;overflow-y:auto}
 .test-chat .taps{flex-wrap:wrap;gap:6px;justify-content:flex-end}
+@container main (max-width:899px){.two-up{columns:1}}
+/* Phone details */
+@container app (max-width:699px){
+  .more-menu .nav-head{display:block}
+  .more-menu .nav-group{border-color:var(--line)}
+  .grid th,.grid td{padding-left:8px;padding-right:8px}
+  .qlist .li{flex-wrap:wrap}
+  .qlist .li .grow{flex:1 1 calc(100% - 100px)}
+  .thead+.list>.li:first-child,.panel>.list:first-child>.li:first-child{border-radius:var(--r) var(--r) 0 0}
+}
+.trow .mono,.pname .mono{white-space:nowrap}
+/* On a tablet the side list drops its avatars so names and numbers fit. */
+@container main (max-width:859px){.lab-split.has-open .who-cell>.avatar{display:none}}

@@ -6,7 +6,7 @@ use super::bookings::day_text;
 use super::settings::save;
 use super::stock::get;
 use crate::util::ago;
-use clinicflow_ui_kit::{Empty, ErrorNote, parse_rupees, rs};
+use clinicflow_ui_kit::{Empty, ErrorNote, Icon, initials, parse_rupees, rs};
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -97,13 +97,13 @@ fn share_text(kind: &str, value: i64) -> String {
 fn line_view(l: Line) -> impl IntoView {
     let back = l.kind == "taken_back";
     let how = match (l.rule_kind.as_deref(), l.rule_value) {
-        (Some(k), Some(v)) if !back => format!(" · {} of {}", share_text(k, v), rs(l.base)),
+        (Some(k), Some(v)) if !back => format!(", {} of {}", share_text(k, v), rs(l.base)),
         _ => String::new(),
     };
     let sub = if back {
-        format!("{} · given back on {}", l.refund_no.clone().unwrap_or_default(), l.invoice_no.clone().unwrap_or_default())
+        format!("{}, given back on {}", l.refund_no.clone().unwrap_or_default(), l.invoice_no.clone().unwrap_or_default())
     } else {
-        format!("{} · {}{}", l.invoice_no.clone().unwrap_or_default(), l.patient_name.clone().unwrap_or_default(), how)
+        format!("{}, {}{}", l.invoice_no.clone().unwrap_or_default(), l.patient_name.clone().unwrap_or_default(), how)
     };
     view! {
         <div class="li"><span class="grow">{if back { "Taken back".to_string() } else { l.description.clone().unwrap_or_default() }}<div class="sub">{sub}</div></span>
@@ -116,9 +116,9 @@ pub fn PayoutsPage() -> impl IntoView {
     let tab = RwSignal::new("owed");
     view! {
         <div class="page">
-            <div class="chips" role="radiogroup" aria-label="Show">
+            <div class="tabs" role="radiogroup" aria-label="Show">
                 {[("owed", "Owed to doctors"), ("paid", "Paid"), ("shares", "Shares")].into_iter().map(|(k, label)| view! {
-                    <button class="chip" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
+                    <button class="tab" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
                 }).collect_view()}
             </div>
             {move || match tab.get() {
@@ -150,22 +150,25 @@ fn Owed() -> impl IntoView {
         </div>
         <ErrorNote error=error/>
         {move || done.get().map(|t| view! { <p class="note-ok">{t}</p> })}
-        <div class="lab-split" class:has-open=move || open.get().is_some()>
+        <div class="lab-split" style="--cols:minmax(200px,2fr) 110px 150px 150px" class:has-open=move || open.get().is_some()>
             <div class="panel lab-list">
                 {move || match data.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                     Some(v) if v.is_empty() => view! { <Empty title="Nothing owed" hint="Doctors earn a share when a bill with their name is paid. Set shares under Shares."/> }.into_any(),
                     Some(v) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Doctor"</span><span class="end">"Bill lines"</span><span class="end">"Taken back"</span><span class="end">"Owed"</span></div>
                         <div class="list" role="list">
                             {v.into_iter().map(|d| {
                                 let (pick, id2) = (d.clone(), d.practitioner_id.clone());
                                 view! {
-                                    <button class="li" role="listitem" class:sel=move || open.get().is_some_and(|o| o.practitioner_id == id2)
+                                    <button class="li trow" role="listitem" class:sel=move || open.get().is_some_and(|o| o.practitioner_id == id2)
                                         on:click=move |_| { done.set(None); open.set(Some(pick.clone())); }>
-                                        <span class="grow"><strong>{d.name.clone().unwrap_or_default()}</strong>
-                                            <div class="sub">{format!("{} line{}{}", d.lines, if d.lines == 1 { "" } else { "s" },
-                                                if d.taken_back > 0 { format!(" · less {} taken back", rs(d.taken_back)) } else { String::new() })}</div></span>
-                                        <b class="mono" class:neg=d.amount < 0>{rs(d.amount)}</b>
+                                        <span class="who-cell grow"><span class="avatar" aria-hidden="true">{initials(d.name.as_deref().unwrap_or_default())}</span>
+                                            <span class="grow"><strong>{d.name.clone().unwrap_or_default()}</strong>
+                                                <div class="sub side">{format!("{} bill line{}", d.lines, if d.lines == 1 { "" } else { "s" })}</div></span></span>
+                                        <span class="x end num">{d.lines}</span>
+                                        <span class="x end num">{if d.taken_back > 0 { rs(d.taken_back) } else { "—".into() }}</span>
+                                        <b class="end num" class:neg=d.amount < 0>{rs(d.amount)}</b>
                                     </button>
                                 }
                             }).collect_view()}
@@ -196,12 +199,12 @@ fn Statement(due: Due, upto: String, close: Callback<()>, paid: Callback<String>
         let body =
             json!({"practitioner_id": id.get_value(), "upto": upto.get_value(), "method": method.get_untracked(), "reference": reference.get_untracked()});
         save("/payouts".into(), body, busy, error, move |v| {
-            paid.run(format!("Paid {} · {}", rs(v["amount"].as_i64().unwrap_or(0)), v["payout_no"].as_str().unwrap_or_default()));
+            paid.run(format!("Paid {}, {}", rs(v["amount"].as_i64().unwrap_or(0)), v["payout_no"].as_str().unwrap_or_default()));
         });
     };
     view! {
         <div class="panel lab-order">
-            <button class="btn small ghost only-phone" on:click=move |_| close.run(())>"← Everyone"</button>
+            <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"Everyone"</button>
             <div class="section spread">
                 <div><h2>{name}</h2><p class="muted">{format!("Up to {}", day_text(&upto.get_value()))}</p></div>
                 <div class="stock-big"><b>{rs(amount)}</b><span>"owed"</span></div>
@@ -237,21 +240,25 @@ fn Paid() -> impl IntoView {
     get("/payouts".into(), data, error);
     view! {
         <ErrorNote error=error/>
-        <div class="lab-split" class:has-open=move || open.get().is_some()>
+        <div class="lab-split" style="--cols:minmax(200px,2fr) minmax(150px,1.2fr) minmax(140px,1fr) minmax(110px,1fr) 140px" class:has-open=move || open.get().is_some()>
             <div class="panel lab-list">
                 {move || match data.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                     Some(v) if v.is_empty() => view! { <Empty title="No payouts yet"/> }.into_any(),
                     Some(v) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Doctor"</span><span>"Payout no."</span><span>"Paid by"</span><span>"When"</span><span class="end">"Amount"</span></div>
                         <div class="list" role="list">
                             {v.into_iter().map(|p| {
                                 let (id, id2) = (p.id.clone(), p.id.clone());
                                 view! {
-                                    <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
-                                        <span class="grow"><strong>{p.practitioner_name.clone().unwrap_or_default()}</strong>
-                                            <div class="sub mono">{p.payout_no.clone()}</div>
-                                            <div class="sub">{format!("{} · {}", method_label(&p.method_code), ago(p.paid_at))}</div></span>
-                                        <b class="mono">{rs(p.amount)}</b>
+                                    <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                        <span class="who-cell grow"><span class="avatar" aria-hidden="true">{initials(p.practitioner_name.as_deref().unwrap_or_default())}</span>
+                                            <span class="grow"><strong>{p.practitioner_name.clone().unwrap_or_default()}</strong>
+                                                <div class="sub side">{format!("{}, {}", method_label(&p.method_code), ago(p.paid_at))}</div></span></span>
+                                        <span class="x mono">{p.payout_no.clone()}</span>
+                                        <span class="x">{method_label(&p.method_code)}</span>
+                                        <span class="x">{ago(p.paid_at)}</span>
+                                        <b class="end num">{rs(p.amount)}</b>
                                     </button>
                                 }
                             }).collect_view()}
@@ -271,15 +278,15 @@ fn PayoutPanel(id: String, close: Callback<()>) -> impl IntoView {
     get(format!("/payouts/{id}"), data, error);
     view! {
         <div class="panel lab-order">
-            <button class="btn small ghost only-phone" on:click=move |_| close.run(())>"← All payouts"</button>
+            <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"All payouts"</button>
             <ErrorNote error=error/>
             {move || data.get().map(|d| {
                 let p = d.payout.clone();
                 view! {
                     <div class="section spread">
                         <div><h2 class="mono">{p.payout_no.clone()}</h2>
-                            <p class="muted">{format!("{} · up to {} · {}{}{}", p.practitioner_name.clone().unwrap_or_default(), day_text(&p.upto), method_label(&p.method_code),
-                                p.reference.clone().map(|r| format!(" · ref {r}")).unwrap_or_default(), p.paid_by_name.clone().map(|u| format!(" · by {u}")).unwrap_or_default())}</p></div>
+                            <p class="muted">{format!("{}, up to {}, {}{}{}", p.practitioner_name.clone().unwrap_or_default(), day_text(&p.upto), method_label(&p.method_code),
+                                p.reference.clone().map(|r| format!(", ref {r}")).unwrap_or_default(), p.paid_by_name.clone().map(|u| format!(", by {u}")).unwrap_or_default())}</p></div>
                         <div class="stock-big"><b>{rs(p.amount)}</b><span>{format!("{} lines", p.lines)}</span></div>
                     </div>
                     {d.items.into_iter().map(line_view).collect_view()}

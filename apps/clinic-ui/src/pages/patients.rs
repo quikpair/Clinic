@@ -46,7 +46,7 @@ fn g(gender: &Option<String>) -> &'static str {
     }
 }
 
-/// "M · 36 y · Spouse of Ahmed K · last visit 2 days ago"
+/// "M, 36 y, Spouse of Ahmed K, last visit 2 days ago"
 fn card_line(c: &Card) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !g(&c.gender).is_empty() {
@@ -61,9 +61,9 @@ fn card_line(c: &Card) -> String {
         parts.push(c.clinics.join(", "));
     }
     if let Some(v) = c.last_visit_at {
-        parts.push(format!("last visit {}", ago_text(v)));
+        parts.push(format!("last here {}", ago_text(v)));
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -172,14 +172,7 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
     };
     view! {
         <div class="page">
-            <div class="toolbar">
-                <p class="muted grow">"One record per person across all your clinics. Search by phone first."</p>
-                {can_edit.then(|| view! {
-                    <button class="btn primary" on:click=move |_| register.set(Some((String::new(), false)))><Icon name="plus"/>"Register patient"</button>
-                })}
-            </div>
-            <div class="panel">
-                <div class="section pfind">
+            <div class="pfind">
                     <div class="seg" role="group" aria-label="Search by">
                         <button class="chip" class:on=move || by.get() == By::Phone aria-pressed=move || (by.get() == By::Phone).to_string() on:click=move |_| by.set(By::Phone)>"Phone"</button>
                         <button class="chip" class:on=move || by.get() == By::Name aria-pressed=move || (by.get() == By::Name).to_string() on:click=move |_| by.set(By::Name)>"Name or MRN"</button>
@@ -188,7 +181,12 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
                         inputmode=move || if by.get() == By::Phone { "tel" } else { "text" }
                         placeholder=move || if by.get() == By::Phone { "Mobile number" } else { "Name, MRN or old file no." }
                         prop:value=move || term.get() on:input=move |ev| term.set(event_target_value(&ev))/>
-                </div>
+                {can_edit.then(|| view! {
+                    <button class="btn" on:click=move |_| register.set(Some((String::new(), true)))>"Unknown patient"</button>
+                    <button class="btn primary" on:click=move |_| register.set(Some((String::new(), false)))><Icon name="plus"/>"Register patient"</button>
+                })}
+            </div>
+            <div class="panel" style="--cols:minmax(220px,2fr) minmax(130px,1fr) 90px minmax(130px,1fr) minmax(160px,1.5fr) minmax(100px,.8fr) 100px;--cols-m:minmax(200px,1.6fr) 70px 140px 100px 100px">
                 {move || (by.get() == By::Phone && !term.get().trim().is_empty()).then(|| view! {
                     <p class="section muted small">"Everyone registered on this number is listed — families often share one phone."</p>
                 })}
@@ -203,17 +201,25 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
                     None => super::settings::loading(),
                     Some(list) if list.is_empty() => view! { <Empty title="Nobody found" hint="Check the number, search by name, or register the patient."/> }.into_any(),
                     Some(list) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Patient"</span><span class="lg">"MRN"</span><span>"Age"</span><span>"Phone"</span><span class="lg">"Clinic"</span><span>"Last here"</span><span></span></div>
                         <div class="list" role="list">
                             {list.into_iter().map(|c| {
                                 let id = c.id.clone();
                                 let p = c.patient();
+                                let age = [Some(g(&c.gender).to_owned()).filter(|x| !x.is_empty()), c.age.map(|a| format!("{a} y"))].into_iter().flatten().collect::<Vec<_>>().join(", ");
                                 view! {
-                                    <div class="li prow" role="listitem">
-                                        <span class="avatar" aria-hidden="true">{initials(&c.name)}</span>
-                                        <button class="grow plink" on:click=move |_| open.set(Some(id.clone()))>
-                                            <strong>{c.name.clone()}</strong>" "<span class="mono muted small">{c.mrn.clone()}</span>
-                                            <div class="sub">{card_line(&c)}</div>
+                                    <div class="li trow prow" role="listitem">
+                                        <button class="grow plink who-cell" on:click=move |_| open.set(Some(id.clone()))>
+                                            <span class="avatar" aria-hidden="true">{initials(&c.name)}</span>
+                                            <span class="grow"><strong>{c.name.clone()}</strong>
+                                                <div class="sub side">{card_line(&c)}</div>
+                                                <div class="sub side mono">{c.mrn.clone()}</div></span>
                                         </button>
+                                        <span class="x mono lg">{c.mrn.clone()}</span>
+                                        <span class="x">{age}</span>
+                                        <span class="x">{c.phone.clone()}</span>
+                                        <span class="x lg">{c.relation.clone().unwrap_or_else(|| c.clinics.join(", "))}</span>
+                                        <span class="x">{c.last_visit_at.map(|t| crate::util::cap(&ago_text(t)))}</span>
                                         {may_check_in.then(|| view! { <button class="btn small" on:click=move |_| check_in.set(Some(p.clone()))>"Check in"</button> })}
                                     </div>
                                 }
@@ -221,12 +227,6 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
                         </div>
                     }.into_any(),
                 }}
-                {can_edit.then(|| view! {
-                    <div class="section row-end">
-                        <button class="btn" on:click=move |_| { by.set(By::Name); term.set(String::new()); }>"Continue without phone"</button>
-                        <button class="btn" on:click=move |_| register.set(Some((String::new(), true)))>"Unknown patient"</button>
-                    </div>
-                })}
             </div>
             {move || register.get().map(|(phone, unknown)| view! {
                 <RegisterSheet phone=phone unknown=unknown
@@ -481,7 +481,7 @@ impl Rec {
         if !self.clinics.is_empty() {
             p.push(self.clinics.iter().map(|c| c.name.clone()).collect::<Vec<_>>().join(", "));
         }
-        p.join(" · ")
+        p.join(", ")
     }
 }
 
@@ -498,7 +498,7 @@ enum Tab {
 impl Tab {
     fn label(self) -> &'static str {
         match self {
-            Tab::General => "General",
+            Tab::General => "Overview",
             Tab::Visits => "Visits",
             Tab::Family => "Family",
             Tab::Documents => "Documents",
@@ -527,6 +527,16 @@ fn Record(id: String, options: Options, open: RwSignal<Option<String>>) -> impl 
     let menu = RwSignal::new(false);
     let note = RwSignal::new(None::<String>);
     let rid = id.clone();
+    let check_in = RwSignal::new(None::<Patient>);
+    let doctors = RwSignal::new(Vec::<Practitioner>::new());
+    let may_check_in = super::today::may_check_in();
+    if may_check_in {
+        spawn_local(async move {
+            if let Ok(d) = api::get::<Data<Vec<Practitioner>>>("/practitioners").await {
+                doctors.set(d.data);
+            }
+        });
+    }
     let first = StoredValue::new(true);
     let reload = move || {
         let id = rid.clone();
@@ -558,7 +568,7 @@ fn Record(id: String, options: Options, open: RwSignal<Option<String>>) -> impl 
                 view! {
                     <div class="panel">
                         <div class="section phead">
-                            <button class="btn ghost small" on:click=move |_| open.set(None)>"‹ Patients"</button>
+                            <button class="btn ghost small" on:click=move |_| open.set(None)><Icon name="back"/>"Patients"</button>
                             <span class="avatar big" aria-hidden="true">{initials(&r.name)}</span>
                             <div class="grow">
                                 <h2 class="pname">{r.name.clone()}" "<span class="mono muted">{r.patient.mrn.clone()}</span>
@@ -566,12 +576,16 @@ fn Record(id: String, options: Options, open: RwSignal<Option<String>>) -> impl 
                                 </h2>
                                 <div class="muted">{r.line()}</div>
                             </div>
+                            {(may_check_in && !archived).then(|| {
+                                let p = Patient { id: r.patient.id.clone(), mrn: r.patient.mrn.clone(), name: r.name.clone(), phone: r.patient.phone_e164.clone(), age: None };
+                                view! { <button class="btn primary" on:click=move |_| check_in.set(Some(p.clone()))>"Check in"</button> }
+                            })}
+                            {o.can_edit.then(|| view! { <button class="btn" on:click=move |_| sheet.set(Open::Edit)>"Edit"</button> })}
                             {(o.can_edit || o.can_merge).then(|| view! {
                                 <div class="more">
                                     <button class="btn" aria-expanded=move || menu.get().to_string() on:click=move |_| menu.update(|m| *m = !*m)>"More ▾"</button>
                                     <Show when=move || menu.get()>
                                         <div class="menu" role="menu">
-                                            {o.can_edit.then(|| view! { <button role="menuitem" on:click=move |_| { menu.set(false); sheet.set(Open::Edit); }>"Edit patient"</button> })}
                                             {o.can_merge.then(|| view! { <button role="menuitem" on:click=move |_| { menu.set(false); sheet.set(Open::Merge(None)); }>"Merge a duplicate"</button> })}
                                             {o.can_edit.then(|| {
                                                 let pid = pid.clone();
@@ -594,6 +608,12 @@ fn Record(id: String, options: Options, open: RwSignal<Option<String>>) -> impl 
                         {move || note.get().map(|n| view! { <p class="section note ok" role="status">{n}</p> })}
                         {(!r.care.open && o.clinical).then(|| view! { <ClosedRecord id=r.patient.id.clone() can_open=r.care.can_open reload=reload/> })}
                         {r.care.until.map(|t| view! { <p class="section note warn">{format!("Another clinic's record, open for you until {}. Everything you open is noted.", crate::util::clock(t))}</p> })}
+                        <dl class="strip">
+                            <div><dt>"First here"</dt><dd>{r.clinics.iter().filter_map(|c| c.first_visit_at).min().map(|t| crate::util::cap(&ago_text(t))).unwrap_or_else(|| "Not yet".into())}</dd></div>
+                            <div><dt>"Last here"</dt><dd>{r.clinics.iter().filter_map(|c| c.last_visit_at).max().map(|t| crate::util::cap(&ago_text(t))).unwrap_or_else(|| "Not yet".into())}</dd></div>
+                            <div><dt>"Billed"</dt><dd class="num">{rs(r.money.billed)}</dd></div>
+                            <div><dt>"Due"</dt><dd class="num" class:bad={r.money.due > 0}>{rs(r.money.due)}</dd></div>
+                        </dl>
                         <div class="ptabs" role="tablist">
                             {tabs.into_iter().map(|t| view! {
                                 <button role="tab" class="ptab" class:on=move || tab.get() == t aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{t.label()}</button>
@@ -605,11 +625,11 @@ fn Record(id: String, options: Options, open: RwSignal<Option<String>>) -> impl 
             {move || {
                 let o = o2.clone();
                 rec.get().map(|r| match tab.get() {
-                    Tab::General => view! { <General r=r o=o sheet=sheet reload=reload error=error/> }.into_any(),
-                    Tab::Visits => view! { <Visits id=r.patient.id.clone() clinics=r.clinics.clone()/> }.into_any(),
+                    Tab::General => view! { <General r=r o=o sheet=sheet reload=reload error=error tab=tab/> }.into_any(),
+                    Tab::Visits => view! { <div class="rec-grid"><div><Visits id=r.patient.id.clone()/></div><div><SeenAt clinics=r.clinics.clone()/></div></div> }.into_any(),
                     Tab::Family => view! { <Family r=r o=o sheet=sheet reload=reload error=error open=open/> }.into_any(),
                     Tab::Documents => view! { <Documents id=r.patient.id.clone() o=o sheet=sheet/> }.into_any(),
-                    Tab::Bills => view! { <Bills id=r.patient.id.clone() money=r.money.clone()/> }.into_any(),
+                    Tab::Bills => view! { <Bills id=r.patient.id.clone()/> }.into_any(),
                     Tab::Opened => view! { <Opened id=r.patient.id.clone()/> }.into_any(),
                 })
             }}
@@ -633,6 +653,9 @@ fn Record(id: String, options: Options, open: RwSignal<Option<String>>) -> impl 
                     Open::Contact => view! { <ContactSheet id=r.patient.id.clone() on_close=close/> }.into_any(),
                 }
             }}
+            {move || check_in.get().map(|p| view! {
+                <super::today::CheckIn doctors=doctors start=p on_done=move || { check_in.set(None); reload.run(()); }/>
+            })}
         </div>
     }
 }
@@ -649,7 +672,7 @@ fn system_label(s: &str) -> &str {
 }
 
 #[component]
-fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, error: RwSignal<Option<String>>) -> impl IntoView {
+fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, error: RwSignal<Option<String>>, tab: RwSignal<Tab>) -> impl IntoView {
     let pid = r.patient.id.clone();
     let pid_abha = pid.clone();
     let abdm = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("abdm")));
@@ -657,8 +680,6 @@ fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, erro
     let birth = r.patient.birth_date.clone().map(|b| if r.patient.birth_date_estimated == 1 { format!("{b} (estimated)") } else { b });
     let lang = LANGS.iter().find(|(k, _)| *k == r.patient.preferred_language).map(|(_, l)| *l).unwrap_or("English");
     let facts: Vec<(&str, String)> = vec![
-        ("First name", r.patient.given_name.clone().unwrap_or_default()),
-        ("Last name", r.patient.family_name.clone().unwrap_or_default()),
         ("Gender", GENDERS.iter().find(|(k, _)| Some(*k) == r.patient.gender.as_deref()).map(|(_, l)| (*l).to_owned()).unwrap_or_default()),
         ("Date of birth", birth.unwrap_or_default()),
         ("Phone", r.patient.phone_e164.clone().unwrap_or_default()),
@@ -668,6 +689,7 @@ fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, erro
     ];
     let dups = r.duplicates.clone();
     view! {
+        <div class="rec-grid"><div>
         {(!dups.is_empty()).then(|| view! {
             <div class="panel">
                 <div class="section"><span class="section-title">"Possible duplicate"</span></div>
@@ -692,10 +714,13 @@ fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, erro
                 </div>
             </div>
         })}
+        <Visits id=r.patient.id.clone() all=tab/>
+        <RecentBills id=r.patient.id.clone() all=tab/>
+        </div><div>
         <div class="panel">
             <div class="section"><span class="section-title">"Details"</span></div>
             <dl class="facts section">
-                {facts.into_iter().map(|(k, v)| view! { <div><dt>{k}</dt><dd>{if v.is_empty() { "—".to_owned() } else { v }}</dd></div> }).collect_view()}
+                {facts.into_iter().filter(|(k, v)| !v.is_empty() || *k == "Phone").map(|(k, v)| view! { <div><dt>{k}</dt><dd>{if v.is_empty() { "Not given".to_owned() } else { v }}</dd></div> }).collect_view()}
             </dl>
         </div>
         <div class="panel">
@@ -713,7 +738,7 @@ fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, erro
                             let (pid, cid) = (pid.clone(), c.id.clone());
                             view! {
                                 <div class="li">
-                                    <span class="grow">{c.value.clone()}<div class="sub">{format!("{}{}", if c.kind == "email" { "Email" } else { "Phone" }, c.label.clone().map(|l| format!(" · {l}")).unwrap_or_default())}</div></span>
+                                    <span class="grow">{c.value.clone()}<div class="sub">{format!("{}{}", if c.kind == "email" { "Email" } else { "Phone" }, c.label.clone().map(|l| format!(", {l}")).unwrap_or_default())}</div></span>
                                     {o.can_edit.then(|| view! { <button class="btn small ghost" on:click=move |_| {
                                         let busy = RwSignal::new(false);
                                         save(format!("/patients/{pid}/contacts/{cid}/remove"), json!({}), busy, error, move |_| reload.run(()));
@@ -730,6 +755,7 @@ fn General(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, erro
         </div>
         <Consents id=r.patient.id.clone() can_edit=o.can_edit/>
         {abdm.then(|| view! { <super::abdm::AbhaCard patient_id=pid_abha.clone() can_edit=o.can_edit reload=reload/> })}
+        </div></div>
     }
 }
 
@@ -743,8 +769,27 @@ struct Visit {
     doctor: Option<String>,
 }
 
+/// Clinics the patient has been to, beside their visits.
 #[component]
-fn Visits(id: String, clinics: Vec<ClinicVisit>) -> impl IntoView {
+fn SeenAt(clinics: Vec<ClinicVisit>) -> impl IntoView {
+    view! {
+        <div class="panel">
+            <div class="section"><span class="section-title">"Clinics"</span></div>
+            {if clinics.is_empty() {
+                view! { <p class="section muted">"Not seen at a clinic yet."</p> }.into_any()
+            } else {
+                view! { <div class="list">{clinics.into_iter().map(|c| view! {
+                    <div class="li"><span class="grow"><strong>{c.name}</strong>
+                        <div class="sub">{format!("First visit {}, last {}", c.first_visit_at.map(ago_text).unwrap_or("—".into()), c.last_visit_at.map(ago_text).unwrap_or("—".into()))}</div></span></div>
+                }).collect_view()}</div> }.into_any()
+            }}
+        </div>
+    }
+}
+
+/// Visits, newest first. `all`: only the latest few, with a button to the Visits tab.
+#[component]
+fn Visits(id: String, #[prop(optional)] all: Option<RwSignal<Tab>>) -> impl IntoView {
     let list = RwSignal::new(None::<Vec<Visit>>);
     let error = RwSignal::new(None::<String>);
     spawn_local(async move {
@@ -753,30 +798,27 @@ fn Visits(id: String, clinics: Vec<ClinicVisit>) -> impl IntoView {
             Err(e) => error.set(Some(e)),
         }
     });
+    let few = if all.is_some() { 5 } else { usize::MAX };
     view! {
-        <div class="panel">
-            <div class="section"><span class="section-title">"Clinics"</span></div>
-            {if clinics.is_empty() {
-                view! { <p class="section muted">"Not seen at a clinic yet."</p> }.into_any()
-            } else {
-                view! { <div class="list">{clinics.into_iter().map(|c| view! {
-                    <div class="li"><strong class="grow">{c.name}</strong>
-                        <span class="sub">{format!("First {} · last {}", c.first_visit_at.map(ago_text).unwrap_or("—".into()), c.last_visit_at.map(ago_text).unwrap_or("—".into()))}</span></div>
-                }).collect_view()}</div> }.into_any()
-            }}
-        </div>
-        <div class="panel">
-            <div class="section"><span class="section-title">"Visits"</span></div>
+        <div class="panel" style="--cols:120px minmax(130px,1fr) minmax(130px,1.2fr) minmax(130px,1.2fr) 130px;--cols-m:110px minmax(120px,1fr) minmax(120px,1fr) 130px">
+            <div class="section spread"><span class="section-title">{if all.is_some() { "Latest visits" } else { "Visits" }}</span>
+                {all.map(|t| view! { <button class="btn small ghost" on:click=move |_| t.set(Tab::Visits)>"All visits"</button> })}</div>
             <ErrorNote error=error/>
             {move || match list.get() {
                 None => super::settings::loading(),
                 Some(v) if v.is_empty() => view! { <Empty title="No visits yet" hint="Check in the patient to start a visit."/> }.into_any(),
-                Some(v) => view! { <div class="list">{v.into_iter().map(|x| {
+                Some(v) => view! {
+                    <div class="thead" aria-hidden="true"><span>"Date"</span><span class="lg">"Visit no."</span><span>"Doctor"</span><span>"Clinic"</span><span>"Status"</span></div>
+                    <div class="list">{v.into_iter().take(few).map(|x| {
                     let (tone, text) = super::today::status_badge(&x.status);
                     view! {
-                        <div class="li" data-id=x.id>
-                            <span class="grow"><strong>{x.visit_date}</strong>" "<span class="mono muted small">{x.encounter_no}</span>
-                                <div class="sub">{format!("{}{}", x.clinic.unwrap_or_default(), x.doctor.map(|d| format!(" · {d}")).unwrap_or_default())}</div></span>
+                        <div class="li trow" data-id=x.id>
+                            <span class="grow"><strong>{super::bookings::day_text(&x.visit_date)}</strong>
+                                <div class="sub side">{x.doctor.clone()}</div>
+                                <div class="sub side">{x.clinic.clone()}</div></span>
+                            <span class="x mono lg">{x.encounter_no}</span>
+                            <span class="x">{x.doctor}</span>
+                            <span class="x">{x.clinic}</span>
                             <Badge tone=tone>{text}</Badge>
                         </div>
                     }
@@ -795,6 +837,54 @@ struct Bill {
     total: i64,
     balance: i64,
     clinic: Option<String>,
+}
+
+const BILL_COLS: &str = "--cols:minmax(170px,1.3fr) 120px minmax(130px,1.2fr) 120px 150px;--cols-m:minmax(150px,1.2fr) 110px 120px 140px";
+
+fn bill_rows(list: Vec<Bill>) -> impl IntoView {
+    view! {
+        <div class="thead" aria-hidden="true"><span>"Bill no."</span><span>"Date"</span><span class="lg">"Clinic"</span><span class="end">"Total"</span><span>"Status"</span></div>
+        <div class="list">{list.into_iter().map(|b| {
+            let day = super::bookings::day_text(&b.visit_date);
+            view! {
+                <div class="li trow" data-id=b.id>
+                    <span class="grow"><strong class="mono">{b.invoice_no.unwrap_or_else(|| "—".into())}</strong>
+                        <div class="sub side">{day.clone()}</div></span>
+                    <span class="x">{day}</span>
+                    <span class="x lg">{b.clinic}</span>
+                    <span class="pair"><b class="num end">{rs(b.total)}</b>
+                    {if b.balance > 0 { view! { <Badge tone="warn">{format!("Due {}", rs(b.balance))}</Badge> }.into_any() }
+                     else if b.status == "void" { view! { <Badge tone="muted">"Void"</Badge> }.into_any() }
+                     else { view! { <Badge tone="ok">"Paid"</Badge> }.into_any() }}</span>
+                </div>
+            }
+        }).collect_view()}</div>
+    }
+}
+
+/// The latest few bills, on the overview.
+#[component]
+fn RecentBills(id: String, all: RwSignal<Tab>) -> impl IntoView {
+    let list = RwSignal::new(None::<Vec<Bill>>);
+    let error = RwSignal::new(None::<String>);
+    spawn_local(async move {
+        match api::get::<Data<Vec<Bill>>>(&format!("/patients/{id}/bills")).await {
+            Ok(v) => list.set(Some(v.data)),
+            Err(e) => error.set(Some(e)),
+        }
+    });
+    view! {
+        <div class="panel" style=BILL_COLS>
+            <div class="section spread"><span class="section-title">"Latest bills"</span>
+                <button class="btn small ghost" on:click=move |_| all.set(Tab::Bills)>"All bills"</button></div>
+            <ErrorNote error=error/>
+            {move || match list.get() {
+                None => super::settings::loading(),
+                Some(v) if v.is_empty() => view! { <p class="section muted">"No bills yet."</p> }.into_any(),
+                Some(v) => bill_rows(v.into_iter().take(5).collect()).into_any(),
+            }}
+        </div>
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -872,7 +962,7 @@ fn PrintedStatement(s: Statement) -> impl IntoView {
 }
 
 #[component]
-fn Bills(id: String, money: Money) -> impl IntoView {
+fn Bills(id: String) -> impl IntoView {
     let pid = StoredValue::new(id.clone());
     let to = RwSignal::new(super::bills::today());
     let from = RwSignal::new(clinicflow_domain::booking::add_days(&to.get_untracked(), -90).unwrap_or_default());
@@ -908,12 +998,7 @@ fn Bills(id: String, money: Money) -> impl IntoView {
         });
     };
     view! {
-        <div class="panel">
-            <dl class="tally section">
-                <div><dt>"Billed"</dt><dd>{rs(money.billed)}</dd></div>
-                <div><dt>"Paid"</dt><dd>{rs(money.paid)}</dd></div>
-                <div><dt>"Due"</dt><dd>{rs(money.due)}</dd></div>
-            </dl>
+        <div class="panel" style=BILL_COLS>
             <div class="section bill-filters">
                 <label class="inline-field">"From"<input class="input" type="date" prop:value=move || from.get() on:change=move |ev| from.set(event_target_value(&ev))/></label>
                 <label class="inline-field">"To"<input class="input" type="date" prop:value=move || to.get() on:change=move |ev| to.set(event_target_value(&ev))/></label>
@@ -924,16 +1009,7 @@ fn Bills(id: String, money: Money) -> impl IntoView {
             {move || match list.get() {
                 None => super::settings::loading(),
                 Some(v) if v.is_empty() => view! { <Empty title="No bills yet"/> }.into_any(),
-                Some(v) => view! { <div class="list">{v.into_iter().map(|b| view! {
-                    <div class="li" data-id=b.id>
-                        <span class="grow"><strong class="mono">{b.invoice_no.unwrap_or_else(|| "—".into())}</strong>
-                            <div class="sub">{format!("{}{}", b.visit_date, b.clinic.map(|c| format!(" · {c}")).unwrap_or_default())}</div></span>
-                        <span class="num">{rs(b.total)}</span>
-                        {if b.balance > 0 { view! { <Badge tone="warn">{format!("Due {}", rs(b.balance))}</Badge> }.into_any() }
-                         else if b.status == "void" { view! { <Badge tone="muted">"Void"</Badge> }.into_any() }
-                         else { view! { <Badge tone="ok">"Paid"</Badge> }.into_any() }}
-                    </div>
-                }).collect_view()}</div> }.into_any(),
+                Some(v) => bill_rows(v).into_any(),
             }}
         </div>
     }
@@ -963,13 +1039,17 @@ fn Opened(id: String) -> impl IntoView {
             <ErrorNote error=error/>
             {move || match list.get() {
                 None => super::settings::loading(),
-                Some(v) => view! { <div class="list">{v.into_iter().map(|a| view! {
-                    <div class="li">
-                        <span class="grow"><strong>{a.user_name.unwrap_or_else(|| "ClinicFlow".into())}</strong>
-                            <div class="sub">{match a.action.as_str() { "open" => "Opened the record".to_owned(), _ => a.detail.unwrap_or(a.action) }}</div></span>
-                        <span class="sub">{ago_text(a.at)}</span>
+                Some(v) => view! { <div style="--cols:minmax(180px,1fr) minmax(220px,2.4fr) 140px">
+                    <div class="thead" aria-hidden="true"><span>"Who"</span><span>"What they did"</span><span class="end">"When"</span></div>
+                    <div class="list">{v.into_iter().map(|a| {
+                    let what = match a.action.as_str() { "open" => "Opened the record".to_owned(), _ => a.detail.unwrap_or(a.action) };
+                    view! {
+                    <div class="li trow">
+                        <span class="grow"><strong>{a.user_name.unwrap_or_else(|| "ClinicFlow".into())}</strong><div class="sub side">{what.clone()}</div></span>
+                        <span class="x">{what}</span>
+                        <span class="sub end">{ago_text(a.at)}</span>
                     </div>
-                }).collect_view()}</div> }.into_any(),
+                }}).collect_view()}</div></div> }.into_any(),
             }}
         </div>
     }
@@ -1072,9 +1152,9 @@ fn Family(r: Rec, o: Options, sheet: RwSignal<Open>, reload: Callback<()>, error
                     let (pid, mid) = (pid.clone(), m.id.clone());
                     let other = m.patient_id.clone();
                     let sub = match (&m.mrn, m.shares_phone) {
-                        (Some(_), true) => format!("{} · Uses the same phone", m.label),
-                        (Some(_), false) => format!("{}{}", m.label, m.phone.clone().map(|p| format!(" · {p}")).unwrap_or_default()),
-                        (None, _) => format!("{} · Not a patient{}", m.label, m.phone.clone().map(|p| format!(" · {p}")).unwrap_or_default()),
+                        (Some(_), true) => format!("{}, Uses the same phone", m.label),
+                        (Some(_), false) => format!("{}{}", m.label, m.phone.clone().map(|p| format!(", {p}")).unwrap_or_default()),
+                        (None, _) => format!("{}, Not a patient{}", m.label, m.phone.clone().map(|p| format!(", {p}")).unwrap_or_default()),
                     };
                     view! {
                         <div class="li">
@@ -1166,7 +1246,7 @@ fn FamilySheet(r: Rec, rels: Vec<(String, String)>, on_close: Callback<bool>) ->
                         <div>
                             {move || match picked.get() {
                                 Some(c) => view! {
-                                    <div class="chosen"><div class="grow"><strong>{c.name.clone()}</strong><div class="muted small">{format!("{} · {}", c.mrn, card_line(&c))}</div></div>
+                                    <div class="chosen"><div class="grow"><strong>{c.name.clone()}</strong><div class="muted small">{format!("{}, {}", c.mrn, card_line(&c))}</div></div>
                                         <button class="btn small" on:click=move |_| picked.set(None)>"Change"</button></div>
                                 }.into_any(),
                                 None => view! {
@@ -1174,7 +1254,7 @@ fn FamilySheet(r: Rec, rels: Vec<(String, String)>, on_close: Callback<bool>) ->
                                         <input id="fam-q" class="input" autocomplete="off" placeholder="Phone, name or MRN" prop:value=move || term.get() on:input=move |ev| term.set(event_target_value(&ev))/></div>
                                     <div class="list results">{move || found.get().into_iter().map(|c| {
                                         let c2 = c.clone();
-                                        view! { <button class="li" on:click=move |_| picked.set(Some(c2.clone()))><strong class="grow">{c.name.clone()}</strong><span class="sub">{format!("{} · {}", c.mrn, card_line(&c))}</span></button> }
+                                        view! { <button class="li" on:click=move |_| picked.set(Some(c2.clone()))><strong class="grow">{c.name.clone()}</strong><span class="sub">{format!("{}, {}", c.mrn, card_line(&c))}</span></button> }
                                     }).collect_view()}</div>
                                 }.into_any(),
                             }}
@@ -1330,7 +1410,7 @@ fn Documents(id: String, o: Options, sheet: RwSignal<Open>) -> impl IntoView {
                             view! {
                                 <div class="li">
                                     <span class="grow"><strong>{x.title.clone()}</strong>
-                                        <div class="sub">{format!("{} · {} · {kind}", label(&x.category), x.document_date.clone().unwrap_or_else(|| ago_text(x.created_at)))}</div></span>
+                                        <div class="sub">{format!("{}, {}, {kind}", label(&x.category), x.document_date.clone().unwrap_or_else(|| ago_text(x.created_at)))}</div></span>
                                     {(x.classification == "clinical").then(|| view! { <Badge tone="info">"Clinical"</Badge> })}
                                     {portal.then(|| {
                                         let (path, reload) = (format!("/patients/{pid}/documents/{xid}/portal"), reload.clone());
@@ -1549,7 +1629,7 @@ fn MergeSheet(r: Rec, other: Option<String>, on_close: Callback<Option<String>>)
                                 <input id="merge-q" class="input" autocomplete="off" placeholder="Phone, name or MRN" prop:value=move || term.get() on:input=move |ev| term.set(event_target_value(&ev))/></div>
                             <div class="list results">{move || found.get().into_iter().map(|c| {
                                 let id = c.id.clone();
-                                view! { <button class="li" on:click=move |_| dup.set(Some(id.clone()))><strong class="grow">{c.name.clone()}</strong><span class="sub">{format!("{} · {}", c.mrn, card_line(&c))}</span></button> }
+                                view! { <button class="li" on:click=move |_| dup.set(Some(id.clone()))><strong class="grow">{c.name.clone()}</strong><span class="sub">{format!("{}, {}", c.mrn, card_line(&c))}</span></button> }
                             }).collect_view()}</div>
                         </div>
                     }.into_any(),
@@ -1579,7 +1659,7 @@ fn MergeSheet(r: Rec, other: Option<String>, on_close: Callback<Option<String>>)
                                         } else {
                                             view! {
                                                 <div class="mgrid">
-                                                    <span></span><span class="small muted">{format!("Keeps · {}", p.keep.mrn)}</span><span class="small muted">{format!("Duplicate · {}", p.duplicate.mrn)}</span>
+                                                    <span></span><span class="small muted">{format!("Keeps {}", p.keep.mrn)}</span><span class="small muted">{format!("Duplicate, {}", p.duplicate.mrn)}</span>
                                                     {p.differences.into_iter().map(|d| {
                                                         let (f1, f2) = (d.field.clone(), d.field.clone());
                                                         let (f3, f4) = (d.field.clone(), d.field.clone());
@@ -1596,7 +1676,7 @@ fn MergeSheet(r: Rec, other: Option<String>, on_close: Callback<Option<String>>)
                                     </div>
                                     <div>
                                         <span class="label">{format!("What moves ({total})")}</span>
-                                        <p class="small">{if moves.is_empty() { "Nothing else — only the record itself.".to_owned() } else { moves.join(" · ") }}</p>
+                                        <p class="small">{if moves.is_empty() { "Nothing else — only the record itself.".to_owned() } else { moves.join(", ") }}</p>
                                         {text("Reason", reason, "reason")}
                                     </div>
                                     {move || sure.get().then(|| view! {

@@ -128,7 +128,7 @@ pub fn Orders() -> impl IntoView {
                                     <td class="num">{s.on_shelf}</td>
                                     <td class="num">{s.on_order}</td>
                                     <td class="num">{format!("{} × {}", s.suggested_packs, s.pack_size)}</td>
-                                    <td>{s.supplier_name.clone().map(|n| format!("{n} · {}", rs(s.cost_per_pack.unwrap_or(0)))).unwrap_or_else(|| "—".into())}</td>
+                                    <td>{s.supplier_name.clone().map(|n| format!("{n}, {}", rs(s.cost_per_pack.unwrap_or(0)))).unwrap_or_else(|| "—".into())}</td>
                                     <td><button class="btn small" on:click=move |_| {
                                         let s = s2.clone();
                                         editing.set(Some((None, Start {
@@ -144,22 +144,27 @@ pub fn Orders() -> impl IntoView {
                 </table></div>
             </div>
         })}
-        <div class="lab-split" class:has-open=move || open.get().is_some()>
+        <div class="lab-split" style="--cols:minmax(130px,1fr) minmax(180px,2fr) minmax(130px,1.2fr) minmax(110px,1fr) 120px 150px" class:has-open=move || open.get().is_some()>
             <div class="panel lab-list">
                 {move || match orders.get() {
                     None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                     Some(v) if v.is_empty() => view! { <Empty title="No orders yet" hint="Start a new order, or order what is running low."/> }.into_any(),
                     Some(v) => view! {
+                        <div class="thead" aria-hidden="true"><span>"Order"</span><span>"Supplier"</span><span>"Made by"</span><span>"When"</span><span class="end">"Total"</span><span>"Status"</span></div>
                         <div class="list" role="list">
                             {v.into_iter().map(|o| {
                                 let (id, id2) = (o.id.clone(), o.id.clone());
                                 view! {
-                                    <button class="li" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                                    <button class="li trow" role="listitem" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
                                         <span class="grow">
                                             <strong>{o.order_no.clone()}</strong>
-                                            <div class="sub">{format!("{} · by {} · {}", o.supplier_name.clone().unwrap_or_default(), o.created_by_name.clone().unwrap_or_default(), ago(o.created_at))}</div>
+                                            <div class="sub side">{o.supplier_name.clone()}</div>
+                                            <div class="sub side">{ago(o.created_at)}</div>
                                         </span>
-                                        <span class="right"><b>{rs(o.total)}</b><div>{status_badge(&o.status)}</div></span>
+                                        <span class="x">{o.supplier_name.clone()}</span>
+                                        <span class="x">{o.created_by_name.clone()}</span>
+                                        <span class="x">{ago(o.created_at)}</span>
+                                        <span class="pair"><b class="end num">{rs(o.total)}</b>{status_badge(&o.status)}</span>
                                     </button>
                                 }
                             }).collect_view()}
@@ -416,7 +421,7 @@ fn Editor(id: Option<String>, start: Start, on_close: Callback<Option<String>>) 
                                     find.set(String::new());
                                     found.set(vec![]);
                                 }>
-                                    <span class="grow">{m.name.clone()}</span><span class="muted small">{format!("{} of {} · {} on shelf", pack_word(&m.form), m.pack_size, m.on_shelf)}</span></button> }
+                                    <span class="grow">{m.name.clone()}</span><span class="muted small">{format!("{} of {}, {} on shelf", pack_word(&m.form), m.pack_size, m.on_shelf)}</span></button> }
                             }).collect_view()}
                         </div>
                     </Show>

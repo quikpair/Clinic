@@ -123,7 +123,7 @@ fn Sale(
                 c.items
                     .iter()
                     .map(|i| SaleLine {
-                        written_as: Some(format!("{} · {} × {} d", i.medicine_name, i.frequency, i.duration_days)),
+                        written_as: Some(format!("{}, {} × {} d", i.medicine_name, i.frequency, i.duration_days)),
                         medicine: i.medicine.clone(),
                         qty: i.quantity,
                     })

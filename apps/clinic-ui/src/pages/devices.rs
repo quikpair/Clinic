@@ -126,14 +126,14 @@ pub fn DevicesPart() -> impl IntoView {
                             let (id, d2, d3) = (d.id.clone(), d.clone(), d.clone());
                             let (tone, state) = match (d.status.as_str(), d.last_seen_at) {
                                 ("pending", _) => ("warn", "Waiting for its code".to_owned()),
-                                (_, Some(at)) => ("ok", format!("Paired · seen {}", ago_text(at))),
+                                (_, Some(at)) => ("ok", format!("Paired, seen {}", ago_text(at))),
                                 _ => ("ok", "Paired".to_owned()),
                             };
                             view! {
                                 <div class="li">
                                     <span class="grow">
                                         <strong>{d.name.clone()}</strong>
-                                        <div class="sub">{format!("{} · {}", if d.kind == "tv" { "TV" } else { "Kiosk" }, d.clinic_name)}</div>
+                                        <div class="sub">{format!("{}, {}", if d.kind == "tv" { "TV" } else { "Kiosk" }, d.clinic_name)}</div>
                                     </span>
                                     <Badge tone=tone>{state}</Badge>
                                     {(d.kind == "kiosk").then(|| view! { <button class="btn small" on:click=move |_| setting.set(Some(d3.clone()))>"Settings"</button> })}

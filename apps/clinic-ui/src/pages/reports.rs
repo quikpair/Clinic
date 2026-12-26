@@ -178,8 +178,16 @@ pub fn ReportsPage() -> impl IntoView {
     };
 
     view! {
-        <div class="page reports">
-            <Chips options=kinds selected=kind label="Report"/>
+        <div class="settings reports">
+        <nav class="set-nav no-print" aria-label="Reports">
+            {kinds.into_iter().map(|(k, label)| {
+                let (k1, k2, k3) = (k.clone(), k.clone(), k);
+                view! {
+                    <button class="set-item" class:on=move || kind.get() == k1 aria-current=move || (kind.get() == k2).then_some("page") on:click=move |_| kind.set(k3.clone())>{label}</button>
+                }
+            }).collect_view()}
+        </nav>
+        <div class="set-body">
             <div class="bill-filters">
                 <Chips options=vec![("month".into(), "This month".into()), ("last".into(), "Last month".into()), ("week".into(), "Last 7 days".into()), ("custom".into(), "Choose dates".into())] selected=period label="Period"/>
                 <Show when=move || period.get() == "custom">
@@ -205,7 +213,7 @@ pub fn ReportsPage() -> impl IntoView {
             {move || (kind.get() == "summary").then(|| view! { <ByEmail/> })}
             {move || table.get().map(|t| view! { <TableView t=t/> })}
             {move || (summary.with(Option::is_none) && table.with(Option::is_none) && error.with(Option::is_none)).then(|| view! { <p class="muted">"Loading…"</p> })}
-        </div>
+        </div></div>
     }
 }
 
