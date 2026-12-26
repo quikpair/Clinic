@@ -50,7 +50,7 @@ impl Web {
             payments: payments.clone(),
             abdm: clinicflow_abdm::Abdm::new(Arc::new(clinicflow_abdm::Fake::default()), tenants.clone()),
             max_discount_pct: 20,
-            ui_dir: None,
+            ui_dir: Some(dir.join("ui")),
             first_run_setup: false,
             files_dir: dir.join("files"),
             links: Default::default(),

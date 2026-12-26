@@ -42,6 +42,11 @@ pub(crate) mod transfers;
 mod whatsapp;
 
 use crate::{AppState, Auth};
+use axum::extract::Request;
+use axum::http::HeaderValue;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, VARY};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -111,6 +116,21 @@ pub(crate) fn api() -> Router<AppState> {
         .merge(deploy::routes())
 }
 
+/// The app's code has a new file name in every version, so browsers may keep it. All else is asked for again, so that a
+/// new version shows at once.
+async fn keep_app_files(r: Request, next: Next) -> Response {
+    let versioned = r.uri().path().starts_with("/clinicflow-clinic-ui-");
+    let mut r = next.run(r).await;
+    // An old name gets index.html, which must not be kept under it.
+    let page = r.headers().get(CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"text/html"));
+    let keep = versioned && r.status().is_success() && !page;
+    let value = if keep { "public, max-age=31536000, immutable" } else { "no-cache" };
+    r.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static(value));
+    // The same address has a compressed and a plain copy.
+    r.headers_mut().append(VARY, HeaderValue::from_static("accept-encoding"));
+    r
+}
+
 pub fn router(state: AppState) -> Router {
     let mut app = Router::new()
         .nest("/api", api())
@@ -121,7 +141,9 @@ pub fn router(state: AppState) -> Router {
         .merge(legal::routes());
     if let Some(dir) = &state.ui_dir {
         // The web app (PWA); unknown paths get index.html so client-side routes work on reload.
-        app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
+        // The .br and .gz copies are made when a release is installed (deploy/install.sh).
+        let files = ServeDir::new(dir).precompressed_br().precompressed_gzip().fallback(ServeFile::new(dir.join("index.html")));
+        app = app.fallback_service(Router::new().fallback_service(files).layer(axum::middleware::from_fn(keep_app_files)));
     }
     operations::started();
     // The desktop and mobile apps call the API from their own origin.
