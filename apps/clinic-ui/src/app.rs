@@ -145,7 +145,7 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     if s.is(&["receptionist", "billing_staff", "accountant", "pharmacist", "pharmacy_manager", "lab_manager", "radiologist"]) {
         v.push(Page::Drawer);
     }
-    if s.is(&["accountant"]) || (s.has("pharmacy") && s.is(&["pharmacy_manager"])) {
+    if s.sees_reports() || s.sees_pharmacy_reports() {
         v.push(Page::Reports);
     }
     if s.has("whatsapp") && s.is(&["receptionist", "booking_operator"]) {

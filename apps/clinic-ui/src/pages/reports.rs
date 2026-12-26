@@ -1,5 +1,5 @@
 //! Reports (mock-up docs/mockups/reports.html, port step 9a): a period against the one before, visits and money by
-//! day, then tables that print and download as CSV. The pharmacy manager gets the pharmacy's tables.
+//! day, then tables that print and download as CSV. Who pays suppliers gets the pharmacy's tables.
 
 use super::bookings::day_text;
 use super::stock::get;
@@ -95,7 +95,7 @@ pub(crate) fn download(name: &str, text: &str) {
 pub fn ReportsPage() -> impl IntoView {
     let session = expect_context::<Ctx>().session;
     let (full, billing, pharmacy, rated) = session.with_untracked(|s| {
-        s.as_ref().map(|s| (s.is(&["accountant"]), s.has("billing"), s.has("pharmacy"), s.has("patient_portal") || s.has("whatsapp"))).unwrap_or_default()
+        s.as_ref().map(|s| (s.sees_reports(), s.has("billing"), s.sees_pharmacy_reports(), s.has("patient_portal") || s.has("whatsapp"))).unwrap_or_default()
     });
     let mut kinds: Vec<(String, String)> = vec![];
     let mut add = |on: bool, list: &[(&str, &str)]| {

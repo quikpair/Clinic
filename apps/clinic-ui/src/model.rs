@@ -51,6 +51,14 @@ impl Session {
     pub fn is_admin(&self) -> bool {
         self.user.roles.iter().chain(std::iter::once(&self.user.role)).any(|r| r == "company_admin" || r == "clinic_admin")
     }
+    /// May open all the reports. By permission, not role: Settings › Roles can give or take it.
+    pub fn sees_reports(&self) -> bool {
+        self.can("reports.view")
+    }
+    /// May open the pharmacy's reports; the server allows the same two permissions.
+    pub fn sees_pharmacy_reports(&self) -> bool {
+        self.has("pharmacy") && (self.sees_reports() || self.can("pharmacy.suppliers"))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -244,4 +252,42 @@ pub struct Message {
     pub status: String,
     pub error: Option<String>,
     pub created_at: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{Page, pages_for};
+    use clinicflow_domain::roles::{Permission, Role, effective};
+
+    fn session(role: Role, changes: &[(Permission, bool)], modules: &[&str]) -> Session {
+        let permissions = effective(role, changes).into_iter().map(|p| p.as_str().to_string()).collect();
+        let role = role.as_str().to_string();
+        let user =
+            User { id: "u".into(), name: "U".into(), email: "u@demo".into(), roles: vec![role.clone()], role, permissions, helper: None, read_only: false };
+        Session {
+            token: String::new(),
+            user,
+            clinic: ClinicInfo { slug: "demo".into(), name: "Demo".into(), modules: modules.iter().map(|m| (*m).into()).collect() },
+        }
+    }
+
+    #[test]
+    fn reports_follow_permissions() {
+        // The menu, all reports, the pharmacy's reports.
+        let see = |s: Session| (pages_for(&s).contains(&Page::Reports), s.sees_reports(), s.sees_pharmacy_reports());
+        for role in Role::ALL {
+            let expected = match role {
+                Role::CompanyAdmin | Role::ClinicAdmin | Role::Accountant => (true, true, true),
+                Role::PharmacyManager | Role::PurchaseOfficer => (true, false, true),
+                _ => (false, false, false),
+            };
+            assert_eq!(see(session(role, &[], &["pharmacy"])), expected, "{role:?}");
+        }
+        let changed = |role, allowed| see(session(role, &[(Permission::ReportsView, allowed)], &["pharmacy"]));
+        assert_eq!(changed(Role::Receptionist, true), (true, true, true), "given in Settings");
+        assert_eq!(changed(Role::Accountant, false), (false, false, false), "taken away in Settings");
+        assert_eq!(see(session(Role::PurchaseOfficer, &[], &["billing"])), (false, false, false), "no pharmacy in the plan");
+        assert_eq!(see(session(Role::Accountant, &[], &["billing"])), (true, true, false));
+    }
 }
