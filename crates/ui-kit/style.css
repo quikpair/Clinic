@@ -910,3 +910,17 @@ tr.muted td{color:var(--muted)}
 .trow .mono,.pname .mono{white-space:nowrap}
 /* On a tablet the side list drops its avatars so names and numbers fit. */
 @container main (max-width:859px){.lab-split.has-open .who-cell>.avatar{display:none}}
+
+/* Super admin, Deployment */
+.dep-steps{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;list-style:none;margin:0;padding:0}
+.dep-steps li{border-top:4px solid var(--line);padding-top:8px;color:var(--muted)}
+.dep-steps strong{display:block}
+.dep-steps li.done{border-color:var(--ok)}.dep-steps li.running{border-color:var(--blue)}.dep-steps li.failed{border-color:var(--bad)}
+.dep-steps li:not(.waiting) strong{color:var(--ink)}
+.dep-log{max-height:220px;overflow:auto;background:var(--zebra);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.dep-log.tall{max-height:60vh}
+@container app (max-width:699px){.dep-steps{grid-auto-flow:row}.dep-steps li{border-top:0;border-left:4px solid var(--line);padding:2px 0 2px 12px}}
+.dep-new{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:8px;max-height:260px;overflow:auto}
+.dep-new li{display:flex;gap:12px;justify-content:space-between;padding:8px 12px}
+.dep-new li+li{border-top:1px solid var(--line)}
+.dep-new .small{white-space:nowrap}

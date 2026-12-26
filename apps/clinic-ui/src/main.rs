@@ -6,6 +6,7 @@ mod live;
 mod model;
 mod pages;
 mod platform;
+mod platform_deploy;
 mod platform_ops;
 mod platform_plans;
 mod platform_storage;

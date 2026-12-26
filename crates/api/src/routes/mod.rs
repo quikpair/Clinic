@@ -10,6 +10,7 @@ pub(crate) mod bookings;
 mod cash;
 mod clinic;
 pub(crate) mod clinical;
+mod deploy;
 mod doctor_tools;
 mod doctors;
 mod download;
@@ -105,6 +106,7 @@ pub(crate) fn api() -> Router<AppState> {
         .merge(ai::routes())
         .merge(tasks::routes())
         .merge(operations::routes())
+        .merge(deploy::routes())
 }
 
 pub fn router(state: AppState) -> Router {
