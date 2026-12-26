@@ -80,7 +80,7 @@ pub fn portal_link() -> String {
 /// ClinicFlow online, for the phone app (another address: set CLINICFLOW_CLOUD_URL when building it).
 const CLOUD: &str = match option_env!("CLINICFLOW_CLOUD_URL") {
     Some(url) => url,
-    None => "https://clinic-dev.quikpair.com",
+    None => "https://clinic.quikpair.com",
 };
 
 fn href() -> String {
