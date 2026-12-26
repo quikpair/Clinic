@@ -20,6 +20,7 @@ enum Part {
     Doctors,
     Staff,
     Roles,
+    Attendance,
     Prices,
     Tests,
     Scans,
@@ -47,6 +48,7 @@ impl Part {
             Part::Doctors => "Doctors",
             Part::Staff => "Staff",
             Part::Roles => "Roles",
+            Part::Attendance => "Attendance rules",
             Part::Prices => "Services and prices",
             Part::Tests => "Lab tests",
             Part::Scans => "Scans and rooms",
@@ -89,6 +91,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Doctors,
             Part::Staff,
             Part::Roles,
+            Part::Attendance,
             Part::Prices,
             Part::Tests,
             Part::Scans,
@@ -113,6 +116,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Doctors,
             Part::Staff,
             Part::Roles,
+            Part::Attendance,
             Part::Prices,
             Part::Tests,
             Part::Scans,
@@ -126,6 +130,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
         ]
     };
     let has = |module: &str| expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has(module)));
+    let can = |what: &str| expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.can(what)));
     let parts: Vec<Part> = parts
         .into_iter()
         .filter(|p| match p {
@@ -137,6 +142,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
             Part::Scans => has("radiology"),
             Part::Templates => has("reception"),
             Part::Steps => has("booking"),
+            Part::Attendance => has("hrm") && can("hrm.attendance"),
             _ => true,
         })
         .collect();
@@ -157,6 +163,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Doctors => view! { <super::doctors::DoctorsPart/> }.into_any(),
                     Part::Staff => view! { <StaffPart company_admin=company_admin/> }.into_any(),
                     Part::Roles => view! { <RolesPart/> }.into_any(),
+                    Part::Attendance => view! { <super::attendance_settings::RulesPart/> }.into_any(),
                     Part::Prices => view! { <super::prices::PricesPart company_admin=company_admin/> }.into_any(),
                     Part::Activity => view! { <super::activity::ActivityPart/> }.into_any(),
                     Part::Templates => view! { <super::doctor_tools::TemplatesPart/> }.into_any(),
@@ -445,6 +452,7 @@ struct ClinicFull {
 #[component]
 fn ClinicDetail(id: String, open: RwSignal<Option<String>>, on_saved: Callback<()>) -> impl IntoView {
     let booking = expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("booking")));
+    let attendance = expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("hrm") && s.can("hrm.attendance")));
     let is_new = id.is_empty();
     let form = RwSignal::new(if is_new { json!({"open": true, "call_order": "booked", "timezone": "Asia/Kolkata"}) } else { Value::Null });
     let depts = RwSignal::new(Vec::<Dept>::new());
@@ -537,6 +545,7 @@ fn ClinicDetail(id: String, open: RwSignal<Option<String>>, on_saved: Callback<(
                 </div>
             }.into_any() }}
         </div>
+        {(!is_new && attendance).then(|| view! { <super::attendance_settings::PlacePanel clinic_id=cid.get_value()/> })}
         {(!is_new && booking).then(|| view! { <ClosuresPanel clinic_id=cid.get_value()/> })}
         {(!is_new).then(|| view! {
             <div class="set-two">

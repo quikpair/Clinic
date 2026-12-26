@@ -12,7 +12,9 @@ use clinicflow_domain::whatsapp::{self as rules, COEXISTENCE_SYNCS, Content, Eve
 use clinicflow_store::repo::notifications::{self, New, To};
 use clinicflow_store::repo::patient_messages::{Choices, Timing};
 use clinicflow_store::repo::whatsapp::{self as wa, ConnectRow, ConvUpdate, NewMessage, Number, NumberField};
-use clinicflow_store::repo::{bookings, feedback, patient_messages, portal, prescription, reminders, report_email, reservations, staff_push, stock_alerts};
+use clinicflow_store::repo::{
+    attendance, bookings, feedback, patient_messages, portal, prescription, reminders, report_email, reservations, staff_push, stock_alerts,
+};
 use clinicflow_store::{Db, StoreError, Tenant, Tenants, now_ms, outbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1100,6 +1102,9 @@ impl WhatsApp {
                     }
                     if t.has_module("pharmacy") {
                         n += stock_alerts::morning(&db, now_ms()).await?;
+                    }
+                    if t.has_module("hrm") {
+                        n += attendance::sweep(&db, now_ms()).await?;
                     }
                     if t.has_module("patient_portal") || t.has_module("whatsapp") {
                         n += reminders::ask_feedback(&db, now_ms()).await?;

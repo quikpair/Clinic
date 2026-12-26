@@ -28,6 +28,8 @@ pub enum Page {
     WhatsApp,
     TimeOff,
     Tasks,
+    Attendance,
+    Staff,
     Settings,
     /// One's own account: opened from the name, not in the menu.
     Account,
@@ -46,6 +48,8 @@ impl Page {
             Page::Patients => "Patients",
             Page::TimeOff => "Time off",
             Page::Tasks => "Tasks",
+            Page::Attendance => "Attendance",
+            Page::Staff => "Staff",
             Page::Billing => "Billing",
             Page::Bills => "Bills",
             Page::Drawer => "Drawer",
@@ -62,7 +66,7 @@ impl Page {
         match self {
             Page::Today => "today",
             Page::Queue => "queue",
-            Page::Vitals => "activity",
+            Page::Vitals => "pulse",
             Page::Consult => "overview",
             Page::Lab => "lab",
             Page::Scans => "scan",
@@ -70,6 +74,8 @@ impl Page {
             Page::Patients => "patients",
             Page::TimeOff => "calendar",
             Page::Tasks => "tasks",
+            Page::Attendance => "activity",
+            Page::Staff => "user",
             Page::Billing => "billing",
             Page::Bills => "receipt",
             Page::Drawer => "cash",
@@ -89,7 +95,7 @@ const GROUPS: [(&str, &[Page]); 4] = [
     ("Front desk", &[Page::Today, Page::Queue, Page::Vitals, Page::Consult, Page::Bookings, Page::Patients]),
     ("Money", &[Page::Billing, Page::Bills, Page::Drawer, Page::Payouts]),
     ("Departments", &[Page::Lab, Page::Scans, Page::Pharmacy, Page::Stock]),
-    ("Office", &[Page::Reports, Page::WhatsApp, Page::Tasks, Page::TimeOff, Page::Settings]),
+    ("Office", &[Page::Attendance, Page::Staff, Page::Reports, Page::WhatsApp, Page::Tasks, Page::TimeOff, Page::Settings]),
 ];
 
 /// Pages this person may open (role and the clinic's plan).
@@ -148,6 +154,12 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     // Doctors ask for their own time off (shown only once their login is linked to a doctor).
     if s.user.role == "doctor" || s.user.roles.iter().any(|r| r == "doctor") {
         v.push(Page::TimeOff);
+    }
+    if s.has("hrm") {
+        v.push(Page::Attendance);
+        if s.can("hrm.attendance") {
+            v.push(Page::Staff);
+        }
     }
     v.push(Page::Tasks);
     if s.is_admin() {
@@ -328,12 +340,36 @@ fn Shell(session: Session) -> impl IntoView {
     load_due();
     crate::live::refresh(&["tasks"], 300, load_due);
 
-    let sign_out = move |_| {
+    // My check-in, and for a manager how many days wait: both beside the menu.
+    let mine = RwSignal::new(None::<pages::attendance::Mine>);
+    let waiting = RwSignal::new(0_i64);
+    if allowed.contains(&Page::Attendance) {
+        pages::attendance::watch(mine);
+    }
+    if allowed.contains(&Page::Staff) {
+        let load = move || {
+            spawn_local(async move {
+                if let Ok(d) = api::get::<api::Data<i64>>("/staff-attendance/waiting").await {
+                    waiting.set(d.data);
+                }
+            })
+        };
+        load();
+        crate::live::refresh(&["attendance_punches", "attendance_requests"], 300, load);
+    }
+
+    let leave = Callback::new(move |()| {
         spawn_local(async move {
             let _ = api::post::<serde_json::Value>("/auth/logout", json!({})).await;
             api::set_token(None);
             ctx.session.set(None);
         })
+    });
+    let leaving = RwSignal::new(None::<i64>);
+    let helping = session.user.helper.is_some();
+    let sign_out = move |_| match mine.with_untracked(|m| m.as_ref().and_then(|m| m.open.as_ref().map(|o| o.start))) {
+        Some(since) if !helping => leaving.set(Some(since)),
+        _ => leave.run(()),
     };
 
     // The browser tells us when the network drops; staff see it before a save fails.
@@ -362,12 +398,16 @@ fn Shell(session: Session) -> impl IntoView {
 
     // Phone: every page that does not fit at the bottom, as a full-screen list.
     let more = RwSignal::new(false);
+    // Doctors see Attendance only where they check in too.
+    let only_doctor = session.user.role == "doctor" && session.user.roles.iter().all(|r| r == "doctor");
     let item = move |p: Page| {
+        let gone = move || p == Page::Attendance && !mine.with(|m| m.as_ref().map(|m| m.applies).unwrap_or(!only_doctor));
         view! {
-            <button class="nav" class:on=move || page.get() == p on:click=move |_| { more.set(false); page.set(p); } aria-current=move || (page.get() == p).then_some("page")>
+            <button class="nav" hidden=gone class:on=move || page.get() == p on:click=move |_| { more.set(false); page.set(p); } aria-current=move || (page.get() == p).then_some("page")>
                 <Icon name=p.icon()/>
                 <span>{p.label()}</span>
                 {move || (p == Page::Tasks && due.get() > 0).then(|| view! { <span class="dot" aria-label=format!("{} due", due.get())>{due.get()}</span> })}
+                {move || (p == Page::Staff && waiting.get() > 0).then(|| view! { <span class="dot" aria-label=format!("{} to review", waiting.get())>{waiting.get()}</span> })}
             </button>
         }
     };
@@ -391,7 +431,11 @@ fn Shell(session: Session) -> impl IntoView {
                 .collect_view()
         }
     };
-    let bottom: Vec<Page> = allowed.iter().copied().take(if few { 5 } else { 4 }).collect();
+    let mut bottom: Vec<Page> = allowed.iter().copied().take(if few { 5 } else { 4 }).collect();
+    // Everyone checks in on their phone: one tap away.
+    if !few && !only_doctor && allowed.contains(&Page::Attendance) && !bottom.contains(&Page::Attendance) {
+        bottom[3] = Page::Attendance;
+    }
     let on_bottom = bottom.clone();
     let menu2 = menu.clone();
 
@@ -482,6 +526,7 @@ fn Shell(session: Session) -> impl IntoView {
                     <div class="helping" role="status"><span>{format!("ClinicFlow team, as {name}. {}", if look { "You can look but not change anything." } else { "What you change is real." })}</span>
                         <button class="btn small" on:click=sign_out>"Leave"</button></div>
                 })}
+                {(!helping).then(|| view! { <pages::attendance::AttendanceStrip mine=mine/> })}
                 {move || match page.get() {
                     Page::Today => view! { <pages::today::Today/> }.into_any(),
                     Page::Queue => view! { <pages::queue::Queue doctor_view=doctor_view/> }.into_any(),
@@ -491,6 +536,8 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Scans => view! { <pages::scans::Scans/> }.into_any(),
                     Page::Bookings => view! { <pages::bookings::Bookings/> }.into_any(),
                     Page::Patients => view! { <pages::patients::Patients/> }.into_any(),
+                    Page::Attendance => view! { <pages::attendance::Attendance/> }.into_any(),
+                    Page::Staff => view! { <pages::staff::Staff/> }.into_any(),
                     Page::Tasks => view! { <pages::tasks::Tasks/> }.into_any(),
                     Page::TimeOff => view! { <pages::doctors::MyTimeOff/> }.into_any(),
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
@@ -505,6 +552,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Settings => view! { <pages::settings::Settings company_admin=company_admin/> }.into_any(),
                 }}
             </main>
+            {move || leaving.get().map(|since| view! { <pages::attendance::SignOutSheet since=since sign_out=leave on_close=Callback::new(move |()| leaving.set(None))/> })}
             {move || more.get().then(|| view! { <nav class="more-menu" aria-label="All pages">{menu2()}</nav> })}
             <nav class="tabs-bottom" aria-label="Main">
                 {bottom.into_iter().map(item).collect_view()}
