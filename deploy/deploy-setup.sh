@@ -5,6 +5,7 @@
 set -euo pipefail
 REPO="${1:?the repository, e.g. git@github.com:quikpair/Clinic.git}"; BRANCH="${2:-main}"
 TRUNK=0.22.3
+WASM_OPT=version_131 # the one this trunk asks for
 H=/var/lib/clinicflow2-build
 OUT=/var/www/clinicflow2/shared/deploy
 id clinicflow2-build >/dev/null 2>&1 || useradd --system --create-home --home-dir "$H" --shell /usr/sbin/nologin clinicflow2-build
@@ -25,6 +26,17 @@ fi
 as "$H/.cargo/bin/rustup" update stable
 if ! as "$H/.cargo/bin/trunk" --version 2>/dev/null | grep -q "$TRUNK"; then
   curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK/trunk-x86_64-unknown-linux-gnu.tar.gz" | as tar -xz -C "$H/.cargo/bin" trunk
+fi
+
+# trunk's own download of this large file times out on the server, so it is put where trunk looks for it.
+W="$H/.cache/trunk/wasm-opt-$WASM_OPT"
+if [ ! -x "$W/bin/wasm-opt" ]; then
+  T="$(mktemp -d)"; F="binaryen-$WASM_OPT-x86_64-linux.tar.gz"
+  for f in "$F" "$F.sha256"; do curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/$WASM_OPT/$f" -o "$T/$f"; done
+  ( cd "$T" && sha256sum -c --quiet "$F.sha256" && tar -xzf "$F" --no-same-owner )
+  as mkdir -p "$W/bin"
+  install -m 755 -o clinicflow2-build -g clinicflow2-build "$T/binaryen-$WASM_OPT/bin/wasm-opt" "$W/bin/wasm-opt"
+  rm -rf "${T:?}"
 fi
 
 install -d -m 755 "$OUT" "$OUT/logs"

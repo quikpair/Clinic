@@ -14,6 +14,7 @@ Nice=19
 IOSchedulingClass=idle
 CPUQuota=100%
 CPUWeight=20
-MemoryHigh=3500M
-MemoryMax=4G
+# No MemoryHigh: near it a build crawls and fills the swap of the other apps. It is better that it stops.
+MemoryMax=3500M
+MemorySwapMax=256M
 PrivateTmp=yes
