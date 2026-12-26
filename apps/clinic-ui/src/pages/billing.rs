@@ -7,7 +7,7 @@ use crate::model::{CreditAccount, InvoiceOut, ReadyCard, Service};
 use crate::util::ago;
 use clinicflow_domain::Paise;
 use clinicflow_domain::billing::{Line, split_price, totals};
-use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, Stepper, parse_rupees, rs};
+use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, Pick, Stepper, parse_rupees, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -90,6 +90,17 @@ pub fn Billing() -> impl IntoView {
         }
     });
 
+    let doctor_options = Signal::derive(move || {
+        let mut opts = vec![(String::new(), "All doctors".to_owned())];
+        for c in cards.get() {
+            if let (Some(id), Some(name)) = (c.practitioner_id, c.practitioner_name)
+                && !opts.iter().any(|(s, _)| *s == id)
+            {
+                opts.push((id, name));
+            }
+        }
+        opts
+    });
     let shown = move || {
         let d = doctor.get();
         cards.get().into_iter().filter(|c| d.is_empty() || c.practitioner_id.as_deref() == Some(d.as_str())).collect::<Vec<_>>()
@@ -100,19 +111,7 @@ pub fn Billing() -> impl IntoView {
             <section class="pane-list" aria-label="Ready to bill">
                 <div class="pane-head">
                     <div class="spread"><h2>"Ready to bill"</h2><span class="count">{move || shown().len()}</span></div>
-                    {move || {
-                        let mut seen = Vec::<(String, String)>::new();
-                        for c in cards.get() {
-                            if let (Some(id), Some(name)) = (&c.practitioner_id, &c.practitioner_name)
-                                && !seen.iter().any(|(s, _)| s == id)
-                            {
-                                seen.push((id.clone(), name.clone()));
-                            }
-                        }
-                        let mut opts = vec![(String::new(), "All".to_owned())];
-                        opts.extend(seen);
-                        view! { <Chips options=opts selected=doctor label="Doctor"/> }
-                    }}
+                    <Pick options=doctor_options selected=doctor label="Doctor"/>
                     <ErrorNote error=error/>
                 </div>
                 <div class="list">

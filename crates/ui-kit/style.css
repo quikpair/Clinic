@@ -485,9 +485,6 @@ label.check.muted{cursor:not-allowed}
 .menu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:200px;display:grid;padding:4px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-s);box-shadow:var(--lift)}
 .menu button{border:0;background:none;text-align:left;padding:9px 12px;border-radius:5px;min-height:var(--ctl)}
 .menu button:hover{background:var(--zebra)}
-.ptabs{display:flex;gap:2px;padding:0 12px;border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
-.ptab{border:0;background:none;padding:12px 12px 10px;font-weight:700;color:var(--muted);border-bottom:3px solid transparent;white-space:nowrap;min-height:var(--ctl)}
-.ptab.on{color:var(--ink);border-bottom-color:var(--blue)}
 .btn.left{justify-self:start;text-align:left;white-space:normal}
 .mgrid{display:grid;grid-template-columns:max-content minmax(0,1fr) minmax(0,1fr);gap:8px 14px;align-items:center}
 .mgrid .check{overflow-wrap:anywhere}
@@ -958,3 +955,68 @@ details>summary{cursor:pointer}
 .opt .input{width:130px}.sheet-body.decide{flex:none;border-top:1px solid var(--line);max-height:60%}.set-two.shifts{align-items:start}
 @container app (max-width:1099px){.att,.att-place{grid-template-columns:minmax(0,1fr)}.ring{max-width:280px}.month th,.month td{height:48px}}
 @container app (max-width:699px){.who-row{flex-wrap:wrap;gap:6px 12px}.who-row .grow{flex:1 1 calc(100% - 190px)}.who-row .t{order:3;flex:1;min-width:0;text-align:left;padding-left:48px;color:var(--muted);font-size:var(--fs-s)}.who-row .btn{order:4}.month .n{min-width:112px}.month .s{min-width:48px}.punch{padding:18px 16px}}
+
+/* ---------- tabs that stay, filters on one line ---------- */
+/* The sections of a page run edge to edge under the title bar and stay there while the list scrolls. */
+.page:has(>.tabs,>.tab-line){--stick:calc(var(--ctl) + 3px)}
+.page>.tabs,.page>.tab-line{position:sticky;top:0;z-index:4;margin:0 calc(-1*var(--pad));padding:0 calc(var(--pad) - 8px);background:var(--paper);border-bottom:1px solid var(--line)}
+.page>.tabs:first-child,.page>.tab-line:first-child{margin-top:calc(-1*var(--pad))}
+.page>.tab-line{padding-right:var(--pad)}
+.tab-line .tabs{border-bottom:0}
+.tab-line .btn{min-height:calc(var(--ctl) - 6px)}
+.tab-line{--stick:0px}
+.thead{top:var(--stick,0px)}
+.set-body>.tabs{position:sticky;top:0;z-index:3;background:var(--base)}
+.set-body:has(>.tabs){--stick:calc(var(--ctl) + 3px)}
+.fbar{display:grid;gap:8px;min-width:0}
+.frow{display:flex;align-items:center;gap:10px;min-width:0}
+.frow>.input:not(.pick){flex:1 1 200px}
+.frow>.day{flex:1;min-width:0;flex-wrap:nowrap}
+.fin{display:none;align-items:center;gap:10px;flex:none}
+.pick{width:auto;max-width:230px;text-overflow:ellipsis}
+.pick.on{border-color:var(--blue);background-color:var(--blue-soft);color:var(--blue-d);font-weight:700}
+.fbtn{flex:none;margin-left:auto}
+.fbtn.on{border-color:var(--blue);background:var(--blue-soft);color:var(--blue-d)}
+.fbtn .count{background:var(--blue);color:#fff}
+.fbar.n0 .fbtn{display:none}
+.fchosen{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.fchosen .chip{display:inline-flex;align-items:center;gap:6px;flex:none}
+.fchosen .ico{width:14px;height:14px}
+.day-line{display:none}
+/* The patient's own page scrolls as a whole. */
+.portal>.tabs{position:sticky;top:0;z-index:4;margin:0 -16px;padding:0 8px;background:var(--base)}
+/* More filters need more room before they come out onto the line. */
+@container main (min-width:560px){.fbar.n1 .fin{display:flex}.fbar.n1 :is(.fbtn,.fchosen){display:none}}
+@container main (min-width:880px){.fbar:is(.n2,.n3) .fin{display:flex}.fbar:is(.n2,.n3) :is(.fbtn,.fchosen){display:none}}
+.filters .sheet-body>.inline-field{display:grid;gap:5px;color:var(--ink)}
+.filters .inline-field .input{width:100%}
+.pfind>.pick{display:none}
+@container main (max-width:899px){.pfind .seg{display:none}.pfind>.pick{display:block;flex:none;min-width:0;width:104px}.pfind>.input:not(.pick){min-width:150px}}
+.pane-head>.pick{display:block;width:100%;max-width:none}
+.pane-head .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.pane-head .chip{flex:none}
+@container app (max-width:1099px){
+  .set-nav{position:sticky;top:0;z-index:4;background:var(--base);margin:calc(-1*var(--pad)) calc(-1*var(--pad)) 0;padding:8px var(--pad);border-bottom:1px solid var(--line)}
+  .set-body{--stick:calc(var(--ctl) + 17px)}
+  .set-body>.tabs{top:calc(var(--ctl) + 17px)}
+  .set-body:has(>.tabs){--stick:calc(2*var(--ctl) + 20px)}
+}
+@container app (max-width:699px){
+  .fword,.day .wide-only{display:none}
+  .fbtn{padding:0 12px}
+  .day-line{display:flex}
+  .day .input{flex:1;min-width:0}
+  .toolbar>.pick{flex:1 1 140px;max-width:none}
+  .pfind>.input:not(.pick){flex:1 1 calc(100% - 114px);min-width:0}
+  .pfind>.btn{flex:1;padding:0 10px}
+  /* The buttons beside the tabs scroll away; the tabs stay. */
+  .page>.tab-line{padding:10px var(--pad) 0;gap:8px 12px;top:calc(-1*(var(--ctl) + 18px))}
+  .tab-line .btn{order:-1;min-height:var(--ctl)}
+  .tab-line .tabs{margin:0 -8px}
+  /* Filters come up from the bottom, under the thumb. */
+  dialog.sheet.filters{inset:auto 0 0;height:auto;max-height:85%;border-radius:16px 16px 0 0}
+  dialog.sheet.filters[open]{animation-name:sheet-up}
+  .filters .sheet-body{flex:0 1 auto}
+}
+@keyframes sheet-up{from{transform:translateY(40px);opacity:0}}
+@media print{.portal .tabs,.fbar{display:none!important}.page>.tabs,.page>.tab-line,.set-nav{position:static}.thead{position:static}}

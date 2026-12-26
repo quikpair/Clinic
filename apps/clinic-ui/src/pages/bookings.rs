@@ -9,7 +9,7 @@ use crate::util::clock;
 use clinicflow_domain::Paise;
 use clinicflow_domain::booking::{Day, add_days, weekday};
 use clinicflow_domain::booking_steps::Answer;
-use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon};
+use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Filter, FilterBar, Icon};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -270,11 +270,44 @@ pub fn Bookings() -> impl IntoView {
             date.set(d);
         }
     };
+    let day_name = move || {
+        let d = date.get();
+        let t = today.get();
+        let rel = if d == t {
+            "Today, "
+        } else if add_days(&t, 1).as_deref() == Some(d.as_str()) {
+            "Tomorrow, "
+        } else {
+            ""
+        };
+        format!("{rel}{}", day_text(&d))
+    };
     let count = move |s: &str| reply.get().map(|r| r.data.iter().filter(|b| s.is_empty() || b.status == s).count()).unwrap_or(0);
+    let doctor_options = Signal::derive(move || {
+        let mut opts = vec![(String::new(), "All doctors".to_owned())];
+        opts.extend(doctors.get().into_iter().map(|d| (doctor_key(&d), d.name)));
+        opts
+    });
+    let status_options = Signal::derive(move || {
+        [
+            ("", "Any status"),
+            ("pending_payment", "Waiting for payment"),
+            ("booked", "Booked"),
+            ("confirmed", "Confirmed"),
+            ("checked_in", "Arrived"),
+            ("completed", "Done"),
+            ("no_show", "No-show"),
+            ("cancelled", "Cancelled"),
+        ]
+        .into_iter()
+        .filter(|(k, _)| *k != "pending_payment" || count(k) > 0)
+        .map(|(k, t)| (k.to_owned(), format!("{t} ({})", count(k))))
+        .collect::<Vec<_>>()
+    });
 
     view! {
         <div class="page">
-            <div class="toolbar">
+            <div class="toolbar tab-line">
                 <div class="tabs grow" role="group" aria-label="Show">
                     <button class="tab" class:on=move || tab.get() == Tab::Day on:click=move |_| tab.set(Tab::Day)>"Bookings"</button>
                     <button class="tab" class:on=move || tab.get() == Tab::Waitlist on:click=move |_| tab.set(Tab::Waitlist)>
@@ -294,33 +327,19 @@ pub fn Bookings() -> impl IntoView {
                 Tab::Waitlist => view! { <WaitlistTab can_change=can_change on_book=Callback::new(move |s: Start| new_booking.set(Some(s))) reload=reload/> }.into_any(),
                 Tab::Requests => view! { <RequestsTab can_change=can_change on_book=Callback::new(move |s: Start| new_booking.set(Some(s))) reload=reload/> }.into_any(),
                 Tab::Day => view! {
-                    <div class="toolbar">
+                    <FilterBar filters=vec![Filter::choice("Doctor", doctor, doctor_options), Filter::choice("Status", status, status_options)]>
                         <div class="day">
                             <button class="btn icon" aria-label="Previous day" on:click=move |_| shift(-1)>"‹"</button>
                             <input class="input" type="date" aria-label="Choose a date" prop:value=move || date.get() on:change=move |ev| date.set(event_target_value(&ev))/>
                             <button class="btn icon" aria-label="Next day" on:click=move |_| shift(1)>"›"</button>
-                            <strong>{move || {
-                                let d = date.get();
-                                let t = today.get();
-                                let rel = if d == t { "Today, " } else if add_days(&t, 1).as_deref() == Some(d.as_str()) { "Tomorrow, " } else { "" };
-                                format!("{rel}{}", day_text(&d))
-                            }}</strong>
-                            {move || (date.get() != today.get()).then(|| view! { <button class="btn small" on:click=move |_| date.set(today.get_untracked())>"Back to today"</button> })}
+                            <strong class="wide-only">{day_name}</strong>
+                            {move || (date.get() != today.get()).then(|| view! { <button class="btn small wide-only" on:click=move |_| date.set(today.get_untracked())>"Back to today"</button> })}
                         </div>
-                        {move || {
-                            let mut opts = vec![(String::new(), "All doctors".to_owned())];
-                            opts.extend(doctors.get().into_iter().map(|d| (doctor_key(&d), d.name)));
-                            view! { <Chips options=opts selected=doctor label="Doctor"/> }
-                        }}
+                    </FilterBar>
+                    // On a phone the line above has room for the day box only.
+                    <div class="day-line spread"><strong>{day_name}</strong>
+                        {move || (date.get() != today.get()).then(|| view! { <button class="btn small" on:click=move |_| date.set(today.get_untracked())>"Back to today"</button> })}
                     </div>
-                    {move || {
-                        let opts: Vec<(String, String)> = [("", "All"), ("pending_payment", "Waiting for payment"), ("booked", "Booked"), ("confirmed", "Confirmed"), ("checked_in", "Arrived"), ("completed", "Done"), ("no_show", "No-show"), ("cancelled", "Cancelled")]
-                            .into_iter()
-                            .filter(|(k, _)| *k != "pending_payment" || count(k) > 0)
-                            .map(|(k, t)| (k.to_owned(), format!("{t} {}", count(k))))
-                            .collect();
-                        view! { <Chips options=opts selected=status label="Filter by status"/> }
-                    }}
                     {move || reply.get().map(|r| {
                         let mut bits = vec![];
                         if r.summary.unconfirmed > 0 { bits.push(format!("{} upcoming not yet confirmed", r.summary.unconfirmed)); }

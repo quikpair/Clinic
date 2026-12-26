@@ -4,7 +4,7 @@
 
 use crate::api::{self, Data, q};
 use crate::pages::bookings::{day_text, time_text};
-use clinicflow_ui_kit::{Badge, CSS, Chips, Empty, ErrorNote, Logo, rs};
+use clinicflow_ui_kit::{Badge, CSS, Chips, Empty, ErrorNote, Logo, Tabs, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -549,7 +549,7 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
     view! {
         {(names.len() > 1).then(|| view! { <Chips options=names.clone() selected=who label="Whose records"/> })}
         {(names.len() == 1).then(|| view! { <p class="muted">{format!("{}, {}", people[0].name, people[0].mrn)}</p> })}
-        <Chips options=vec![("home".into(), "Home".into()), ("visits".into(), "Visits".into()), ("reports".into(), "Reports".into()), ("documents".into(), "Documents".into()), ("bills".into(), "Bills".into())] selected=tab label="Show"/>
+        <Tabs options=vec![("home".into(), "Home".into()), ("visits".into(), "Visits".into()), ("reports".into(), "Reports".into()), ("documents".into(), "Documents".into()), ("bills".into(), "Bills".into())] selected=tab label="Show"/>
         <ErrorNote error=error/>
         {move || {
             if let Some(r) = opened.get() {

@@ -231,6 +231,12 @@ pub fn Stock() -> impl IntoView {
     };
     view! {
         <div class="page">
+            <div class="tabs" role="radiogroup" aria-label="Show">
+                {move || tabs().into_iter().map(|(key, label, count)| view! {
+                    <button class="tab" role="radio" aria-checked=move || (tab.get() == key).to_string() class:on=move || tab.get() == key
+                        on:click=move |_| { open.set(None); if key == "central" { load_central(); } tab.set(key.into()); }>{label}{(count > 0).then(|| view! { <span class="count">{count}</span> })}</button>
+                }).collect_view()}
+            </div>
             <div class="toolbar">
                 <input class="input grow" type="search" placeholder="Search medicine, generic name, code or barcode" aria-label="Search medicines"
                     prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
@@ -239,12 +245,6 @@ pub fn Stock() -> impl IntoView {
                 <button class="btn primary" on:click=move |_| receiving.set(true)>"Receive goods"</button>
             </div>
             <ErrorNote error=error/>
-            <div class="tabs" role="radiogroup" aria-label="Show">
-                {move || tabs().into_iter().map(|(key, label, count)| view! {
-                    <button class="tab" role="radio" aria-checked=move || (tab.get() == key).to_string() class:on=move || tab.get() == key
-                        on:click=move |_| { open.set(None); if key == "central" { load_central(); } tab.set(key.into()); }>{label}{(count > 0).then(|| view! { <span class="count">{count}</span> })}</button>
-                }).collect_view()}
-            </div>
             {move || match tab.get().as_str() {
                 "suppliers" => view! { <Suppliers/> }.into_any(),
                 "orders" => view! { <super::orders::Orders/> }.into_any(),

@@ -6,7 +6,7 @@ use super::settings::save;
 use super::stock::get;
 use crate::app::Ctx;
 use crate::util::{ago, clock};
-use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, initials, parse_rupees, rs};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Filter, FilterBar, Icon, initials, parse_rupees, rs};
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -271,7 +271,7 @@ fn BillsPart() -> impl IntoView {
     let search = RwSignal::new(String::new());
     let from = RwSignal::new(first_of_month());
     let to = RwSignal::new(today());
-    let status = RwSignal::new("");
+    let status = RwSignal::new(String::new());
     let data = RwSignal::new(None::<Bills>);
     let error = RwSignal::new(None::<String>);
     let open = RwSignal::new(None::<String>);
@@ -287,24 +287,21 @@ fn BillsPart() -> impl IntoView {
     };
     Effect::new(move |_| {
         status.track();
+        open.set(None);
         from.track();
         to.track();
         load();
     });
     let reload = Callback::new(move |_| load());
+    let statuses = Signal::derive(|| {
+        [("", "All bills"), ("due", "Due"), ("paid", "Paid"), ("refunded", "Refunded"), ("void", "Void")].map(|(k, t)| (k.to_owned(), t.to_owned())).to_vec()
+    });
     view! {
-        <div class="bill-filters">
-            <input class="input grow" type="search" placeholder="Bill no., MRN, name, phone or account" aria-label="Search bills"
+        <FilterBar filters=vec![Filter::choice("Status", status, statuses), Filter::day("From", from), Filter::day("To", to)]>
+            <input class="input" type="search" placeholder="Bill no., MRN, name, phone or account" aria-label="Search bills"
                 prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev)) on:keydown=move |ev| if ev.key() == "Enter" { load(); }/>
-            <label class="inline-field">"From"<input class="input" type="date" prop:value=move || from.get() on:change=move |ev| from.set(event_target_value(&ev))/></label>
-            <label class="inline-field">"To"<input class="input" type="date" prop:value=move || to.get() on:change=move |ev| to.set(event_target_value(&ev))/></label>
-        </div>
+        </FilterBar>
         <ErrorNote error=error/>
-        <div class="chips" role="radiogroup" aria-label="Which bills">
-            {[("", "All"), ("due", "Due"), ("paid", "Paid"), ("refunded", "Refunded"), ("void", "Void")].into_iter().map(|(k, label)| view! {
-                <button class="chip" role="radio" aria-checked=move || (status.get() == k).to_string() class:on=move || status.get() == k on:click=move |_| { open.set(None); status.set(k); }>{label}</button>
-            }).collect_view()}
-        </div>
         {move || data.get().map(|b| view! {
             <dl class="strip">
                 <div><dt>"Bills"</dt><dd>{b.rows.len()}</dd></div>

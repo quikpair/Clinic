@@ -219,14 +219,6 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
     let reload = Callback::new(move |_| load());
     view! {
         <div class="page">
-            <div class="toolbar">
-                <input class="input grow" type="search" placeholder="Scan a slip barcode, or search scan no., MRN, name, phone" aria-label="Search scans"
-                    prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
-                    on:keydown=move |ev| if ev.key() == "Enter" { load(); }/>
-                {role(&["radiologist"]).then(|| view! { <button class="btn" on:click=move |_| on_lists.run(())>"Scans and rooms"</button> })}
-                {desk.then(|| view! { <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New scan"</button> })}
-            </div>
-            <ErrorNote error=error/>
             <div class="tabs stages" role="radiogroup" aria-label="Stage">
                 {move || stages.get().into_iter().map(|s| {
                     let key = s.key.clone();
@@ -239,6 +231,14 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
                     }
                 }).collect_view()}
             </div>
+            <div class="toolbar">
+                <input class="input grow" type="search" placeholder="Scan a slip barcode, or search scan no., MRN, name, phone" aria-label="Search scans"
+                    prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
+                    on:keydown=move |ev| if ev.key() == "Enter" { load(); }/>
+                {role(&["radiologist"]).then(|| view! { <button class="btn" on:click=move |_| on_lists.run(())>"Scans and rooms"</button> })}
+                {desk.then(|| view! { <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New scan"</button> })}
+            </div>
+            <ErrorNote error=error/>
             <div class="lab-split" style="--cols:76px minmax(180px,1.6fr) minmax(140px,1fr) minmax(180px,2fr) minmax(110px,1fr) 120px" class:has-open=move || open.get().is_some()>
                 <div class="panel lab-list">
                     {move || match cards.get() {

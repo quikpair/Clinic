@@ -173,6 +173,10 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
     view! {
         <div class="page">
             <div class="pfind">
+                    <select class="input pick" aria-label="Search by" on:change=move |ev| by.set(if event_target_value(&ev) == "name" { By::Name } else { By::Phone })>
+                        <option value="phone" prop:selected=move || by.get() == By::Phone>"Phone"</option>
+                        <option value="name" prop:selected=move || by.get() == By::Name>"Name"</option>
+                    </select>
                     <div class="seg" role="group" aria-label="Search by">
                         <button class="chip" class:on=move || by.get() == By::Phone aria-pressed=move || (by.get() == By::Phone).to_string() on:click=move |_| by.set(By::Phone)>"Phone"</button>
                         <button class="chip" class:on=move || by.get() == By::Name aria-pressed=move || (by.get() == By::Name).to_string() on:click=move |_| by.set(By::Name)>"Name or MRN"</button>
@@ -186,7 +190,7 @@ fn Finder(options: Options, open: RwSignal<Option<String>>) -> impl IntoView {
                     <button class="btn primary" on:click=move |_| register.set(Some((String::new(), false)))><Icon name="plus"/>"Register patient"</button>
                 })}
             </div>
-            <div class="panel" style="--cols:minmax(220px,2fr) minmax(130px,1fr) 90px minmax(130px,1fr) minmax(160px,1.5fr) minmax(100px,.8fr) 100px;--cols-m:minmax(200px,1.6fr) 70px 140px 100px 100px">
+            <div class="panel" style="--cols:minmax(220px,2fr) minmax(130px,1fr) 90px minmax(130px,1fr) minmax(160px,1.5fr) minmax(100px,.8fr) 100px;--cols-m:minmax(150px,1.6fr) 56px 128px 92px 98px">
                 {move || (by.get() == By::Phone && !term.get().trim().is_empty()).then(|| view! {
                     <p class="section muted small">"Everyone registered on this number is listed — families often share one phone."</p>
                 })}
@@ -614,11 +618,11 @@ fn Record(id: String, options: Options, open: RwSignal<Option<String>>) -> impl 
                             <div><dt>"Billed"</dt><dd class="num">{rs(r.money.billed)}</dd></div>
                             <div><dt>"Due"</dt><dd class="num" class:bad={r.money.due > 0}>{rs(r.money.due)}</dd></div>
                         </dl>
-                        <div class="ptabs" role="tablist">
-                            {tabs.into_iter().map(|t| view! {
-                                <button role="tab" class="ptab" class:on=move || tab.get() == t aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{t.label()}</button>
-                            }).collect_view()}
-                        </div>
+                    </div>
+                    <div class="tabs" role="tablist">
+                        {tabs.into_iter().map(|t| view! {
+                            <button role="tab" class="tab" class:on=move || tab.get() == t aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{t.label()}</button>
+                        }).collect_view()}
                     </div>
                 }
             })}
