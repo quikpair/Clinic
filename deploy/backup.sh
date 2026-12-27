@@ -6,7 +6,7 @@
 # format, plus the data folder (uploaded documents, the sealing key, the device id; not the logs).
 # How: one tar, compressed, encrypted with a fresh random key; that key is encrypted to deploy/backup-public.pem.
 # The server can make backups but cannot read them: the private key stays with the owner (restore.sh).
-# Where: /var/backups/clinicflow2/<UTC time>/ — the 14 newest are kept.
+# Where: /var/backups/clinicflow2/<UTC time>/ — the 14 newest are kept. Then to a bucket, if backup-offsite.sh is on.
 # history.log lists each run: "<time> ok <size> N databases" or "<time> failed <why>". A copy the app may read is in
 # shared/ops/, a folder only root writes to.
 set -euo pipefail
@@ -61,10 +61,18 @@ make_backup() {
 set +e
 ( set -e; make_backup ) 2> "$WORK/errors"
 CODE=$?
+COPIED=0
+if [ "$CODE" = 0 ]; then
+  bash "$ROOT/shared/backup-offsite.sh" copy "$OUT/$STAMP" 2> "$WORK/errors"
+  COPIED=$?
+fi
 set -e
 rm -rf "${OUT:?}"/*.partial
 cat "$WORK/errors" >&2
-if [ "$CODE" = 0 ]; then
+if [ "$COPIED" != 0 ]; then
+  CODE=1
+  LINE="$STAMP failed Saved on this server, but not copied to the other storage: $(tail -n 1 "$WORK/errors" | tr -s '\n\t' '  ' | cut -c1-200)"
+elif [ "$CODE" = 0 ]; then
   LINE="$STAMP $(cat "$WORK/result")"
 else
   WHY="$(tail -n 3 "$WORK/errors" | tr -s '\n\t' '  ' | cut -c1-300)"

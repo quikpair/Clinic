@@ -30,6 +30,8 @@ find "$DEST/dist" -type f \( -name '*.js' -o -name '*.wasm' \) -exec gzip -9 -k 
 install -m 644 "$HERE/clinicflow2.service" /etc/systemd/system/clinicflow2.service
 # Nightly encrypted backups (backup.sh); the private key to open them is not on this server.
 install -m 700 "$HERE/backup.sh" "$ROOT/shared/backup.sh"
+install -m 700 "$HERE/backup-offsite.sh" "$ROOT/shared/backup-offsite.sh"
+install -m 700 "$HERE/email.sh" "$ROOT/shared/email.sh"
 install -m 644 "$HERE/backup-public.pem" "$ROOT/shared/backup-public.pem"
 install -m 644 "$HERE/clinicflow2-backup.service" /etc/systemd/system/clinicflow2-backup.service
 install -m 644 "$HERE/clinicflow2-backup.timer" /etc/systemd/system/clinicflow2-backup.timer
