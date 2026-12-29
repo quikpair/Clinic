@@ -547,7 +547,10 @@ fn Side(c: Consultation, reload: Callback<()>, printing: RwSignal<Option<Letter>
             </section>
             {(!c.problems.is_empty()).then(|| view! {
                 <section><h3>"Long-term problems"</h3>
-                    <div class="tags">{c.problems.iter().map(|p| view! { <span class="tag">{p.text.clone()}</span> }).collect_view()}</div>
+                    <div class="tags">{c.problems.iter().map(|p| {
+                        let pid = p.id.clone();
+                        view! { <span class="tag">{p.text.clone()}<button class="tag-x" aria-label=format!("Remove {}", p.text) on:click=move |_| post(format!("/conditions/{pid}/remove"), json!({}))>"×"</button></span> }
+                    }).collect_view()}</div>
                 </section>
             })}
             {(!c.current_medicines.is_empty()).then(|| view! {

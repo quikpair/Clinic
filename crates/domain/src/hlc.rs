@@ -32,24 +32,21 @@ impl Clock {
 
     /// Timestamp for a local change at wall time `now_ms`.
     pub fn tick(&mut self, now_ms: i64) -> Hlc {
-        let next = if now_ms > self.last.millis() { Hlc::new(now_ms, 0) } else { Hlc::new(self.last.millis(), self.last.counter().saturating_add(1)) };
+        // A full counter runs into the next millisecond: two changes never get the same stamp.
+        let next = if now_ms > self.last.millis() { Hlc::new(now_ms, 0) } else { Hlc(self.last.0 + 1) };
         self.last = next;
         next
+    }
+
+    pub fn last(&self) -> Hlc {
+        self.last
     }
 
     /// Merge a timestamp received from another device.
     pub fn observe(&mut self, remote: Hlc, now_ms: i64) -> Hlc {
         let wall = now_ms.max(self.last.millis()).max(remote.millis());
-        let counter = if wall == self.last.millis() && wall == remote.millis() {
-            self.last.counter().max(remote.counter()).saturating_add(1)
-        } else if wall == self.last.millis() {
-            self.last.counter().saturating_add(1)
-        } else if wall == remote.millis() {
-            remote.counter().saturating_add(1)
-        } else {
-            0
-        };
-        self.last = Hlc::new(wall, counter);
+        let newest = self.last.max(remote);
+        self.last = if wall == newest.millis() { Hlc(newest.0 + 1) } else { Hlc::new(wall, 0) };
         self.last
     }
 }
@@ -69,5 +66,9 @@ mod tests {
         assert_eq!(e.millis(), 5_000);
         assert_eq!(e.counter(), 4);
         assert!(c.tick(1_200) > e);
+        // The counter never stops: the clock runs on into the next millisecond.
+        let mut c = Clock::new(Hlc::new(9_000, u16::MAX));
+        let a = c.tick(1_000);
+        assert!(a > Hlc::new(9_000, u16::MAX) && a.millis() == 9_001);
     }
 }

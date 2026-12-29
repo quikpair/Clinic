@@ -228,11 +228,18 @@ async fn history(tx: &mut Tx, encounter_id: &str, from: Option<EncounterStatus>,
     tx.log("encounter_status_history", &hid, "insert", &json!({"encounter_id": encounter_id, "to": to.as_str()})).await
 }
 
+/// A queue's id, worked out from what it is for.
+fn queue_id_of(clinic_id: &str, day: &str, owner: &str) -> String {
+    let h = super::auth::token_hash(&format!("queue:{clinic_id}:{day}:{owner}"));
+    format!("{}-{}-8{}-8{}-{}", &h[..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
+}
+
 /// The doctor's queue for today (made on first use), then the next token from a node series (never reused the same day).
 async fn issue_token(tx: &mut Tx, clinic_id: &str, practitioner_id: &str, prefix: &str, encounter_id: &str, patient_id: &str) -> Result<String> {
     let day = today();
     let owner = format!("doctor:{practitioner_id}");
-    let qid = clinicflow_domain::new_id();
+    // The same id wherever it is made: a clinic PC and the cloud, apart for an hour, still have one queue.
+    let qid = queue_id_of(clinic_id, &day, &owner);
     let (hlc, dev) = (tx.hlc(), tx.device());
     let ins = tx.sql(
         "INSERT INTO queues (id, clinic_id, practitioner_id, type, date, prefix, status, last_sequence, doctor_status, owner_key, version, updated_at, updated_by_device) \
@@ -260,7 +267,9 @@ async fn issue_token(tx: &mut Tx, clinic_id: &str, practitioner_id: &str, prefix
             .fetch_one(&mut *tx.tx)
             .await?;
     // Tokens given elsewhere (the cloud, before this PC synced) count too: carry on after the queue's last one.
-    tx.number_at_least("token", &queue_id, "", last + 1).await?;
+    let q = tx.sql("SELECT CAST(COALESCE(MAX(sequence), 0) AS BIGINT) FROM queue_tokens WHERE queue_id = ?");
+    let given: i64 = sqlx::query_scalar(&q).bind(&queue_id).fetch_one(&mut *tx.tx).await?;
+    tx.number_at_least("token", &queue_id, "", last.max(given) + 1).await?;
     let n = tx.next_number("token", &queue_id, "").await?;
     let (hlc, dev) = (tx.hlc(), tx.device());
     let q = tx.sql("UPDATE queues SET last_sequence = CASE WHEN last_sequence < ? THEN ? ELSE last_sequence END, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
@@ -517,7 +526,7 @@ pub async fn set_status(tx: &mut Tx, encounter_id: &str, to: EncounterStatus, us
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Finish {
     #[serde(default)]
     pub charges: Vec<ChargeIn>,

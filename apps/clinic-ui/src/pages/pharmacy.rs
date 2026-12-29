@@ -27,6 +27,7 @@ pub fn Pharmacy() -> impl IntoView {
     // None: nothing open; Some(None): walk-in sale; Some(Some(card)): prescription.
     let open = RwSignal::new(None::<Option<RxCard>>);
     let done = RwSignal::new(None::<InvoiceOut>);
+    let printing = RwSignal::new(None::<super::prints::Paper>);
     let returns = RwSignal::new(false);
 
     let load = move || {
@@ -97,7 +98,11 @@ pub fn Pharmacy() -> impl IntoView {
                                 <span>"Total"</span><span>{rs(b.total)}</span>
                                 {b.change.filter(|c| *c > 0).map(|c| view! { <span class="total">"Give change"</span><span class="total">{rs(c)}</span> })}
                             </div>
-                            <button class="btn primary" on:click=move |_| { done.set(None); open.set(None); load(); }>"Next patient"</button>
+                            <div class="row-end">
+                                <button class="btn" on:click={ let id = b.invoice_id.clone(); move |_| super::prints::print_bill(id.clone(), printing, error) }>"Print bill"</button>
+                                <button class="btn primary" on:click=move |_| { done.set(None); open.set(None); load(); }>"Next patient"</button>
+                            </div>
+                            <super::prints::Printing what=printing/>
                         </div>
                     }.into_any(),
                     (None, Some(card)) => view! { <Sale card=card list=rx on_sold=move |b| done.set(Some(b)) on_back=move || open.set(None) reload=Callback::new(move |()| load())/> }.into_any(),

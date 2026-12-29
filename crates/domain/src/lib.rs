@@ -20,6 +20,7 @@ pub mod lab;
 pub mod money;
 pub mod numbering;
 pub mod pay_first;
+pub mod payroll;
 pub mod pdf;
 pub mod pharmacy;
 pub mod prescription;

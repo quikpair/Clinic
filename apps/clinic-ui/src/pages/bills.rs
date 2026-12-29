@@ -384,6 +384,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
     let error = RwSignal::new(None::<String>);
     let doing = RwSignal::new("");
     let busy = RwSignal::new(false);
+    let printing = RwSignal::new(None::<super::prints::Paper>);
     let reason = RwSignal::new(String::new());
     let amount = RwSignal::new(String::new());
     let method = RwSignal::new("cash".to_string());
@@ -422,6 +423,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
     };
     view! {
         <div class="panel lab-order bill-panel">
+            <super::prints::Printing what=printing/>
             <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"All bills"</button>
             <ErrorNote error=error/>
             {move || data.get().map(|b| {
@@ -510,7 +512,7 @@ fn BillPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Into
                     })}
                     <Show when=move || doing.get().is_empty()>
                         <div class="section row-end">
-                            <button class="btn" on:click=|_| { let _ = web_sys::window().map(|w| w.print()); }>"Print"</button>
+                            <button class="btn" on:click={ let id = r.id.clone(); move |_| super::prints::print_bill(id.clone(), printing, error) }>"Print bill"</button>
                             {(can_refund && b.can_void).then(|| view! { <button class="btn" on:click=move |_| doing.set("void")>"Void…"</button> })}
                             {(can_refund && refundable > 0).then(|| view! {
                                 <button class="btn" on:click=move |_| { amount.set(rs(refundable).replace('₹', "")); doing.set("refund"); }>"Refund…"</button>
@@ -557,6 +559,8 @@ fn OwedPart() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
     let open = RwSignal::new(None::<String>);
+    let choosing = RwSignal::new(false);
+    let keeps = role(&["accountant"]);
     let load = move || get(format!("/billing/outstanding?kind={}", kind.get_untracked()), data, error);
     Effect::new(move |_| {
         kind.track();
@@ -570,7 +574,9 @@ fn OwedPart() -> impl IntoView {
                 on:click=move |_| { open.set(None); kind.set("accounts"); }>{move || format!("Insurance and companies {}", rs(totals().1))}</button>
             <button class="chip" role="radio" aria-checked=move || (kind.get() == "patients").to_string() class:on=move || kind.get() == "patients"
                 on:click=move |_| { open.set(None); kind.set("patients"); }>{move || format!("Patients {}", rs(totals().0))}</button>
+            {keeps.then(|| view! { <button class="btn small" on:click=move |_| choosing.set(true)>"Insurance and company list"</button> })}
         </div>
+        <Show when=move || choosing.get()><AccountList on_close=Callback::new(move |()| { choosing.set(false); load(); })/></Show>
         <div class="lab-split" class:has-open=move || open.get().is_some()
             style=move || if kind.get() == "accounts" { "--cols:minmax(180px,2fr) 110px 70px repeat(4,minmax(90px,1fr)) 120px;--cols-m:minmax(180px,2fr) 100px 60px 120px" } else { "--cols:minmax(180px,2fr) 70px repeat(4,minmax(80px,1fr)) 110px minmax(130px,1.2fr) 100px;--cols-m:minmax(180px,2fr) 60px 110px 120px 100px" }>
             <div class="panel lab-list">
@@ -639,6 +645,98 @@ fn OwedPart() -> impl IntoView {
             </div>
             {move || open.get().map(|id| view! { <AccountPanel id=id close=Callback::new(move |_| open.set(None)) reload=Callback::new(move |_| load())/> })}
         </div>
+    }
+}
+
+/// Whom bills can be sent to instead of the patient: add one, or change one.
+#[component]
+fn AccountList(on_close: Callback<()>) -> impl IntoView {
+    use super::settings::{Sheet, opts, select, text, text_with, tick};
+    let list = RwSignal::new(None::<Vec<crate::model::CreditAccount>>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let form = RwSignal::new(serde_json::Value::Null);
+    // Some(None): a new one.
+    let editing = RwSignal::new(None::<Option<String>>);
+    let load = move || get("/billing/accounts/all".into(), list, error);
+    load();
+    let start = move |id: Option<String>| {
+        error.set(None);
+        let Some(i) = id else {
+            form.set(json!({"type": "insurance", "credit_days": "30", "limit": "", "is_active": true}));
+            editing.set(Some(None));
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            match crate::api::get::<crate::api::Data<serde_json::Value>>(&format!("/billing/accounts/{i}/details")).await {
+                Ok(d) => {
+                    let mut v = d.data;
+                    let limit = v["credit_limit"].as_i64().unwrap_or(0);
+                    v["limit"] = json!(if limit > 0 { rs(limit).replace(['₹', ','], "") } else { String::new() });
+                    v["is_active"] = json!(v["is_active"].as_i64() == Some(1));
+                    form.set(v);
+                    editing.set(Some(Some(i)));
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+    let go = move |_| {
+        let mut v = form.get_untracked();
+        let limit = super::settings::get_str(form, "limit");
+        let limit = if limit.trim().is_empty() { Some(0) } else { parse_rupees(&limit) };
+        let days = super::settings::get_str(form, "credit_days").trim().parse::<i64>().ok();
+        let (Some(limit), Some(days)) = (limit, days) else {
+            error.set(Some("Give the days to pay, and the limit in rupees or leave it empty".into()));
+            return;
+        };
+        v["credit_limit"] = json!(limit);
+        v["credit_days"] = json!(days);
+        v["is_active"] = json!(i64::from(v["is_active"].as_bool().unwrap_or(true)));
+        let path = editing.get_untracked().flatten().map(|i| format!("/billing/accounts/{i}/details")).unwrap_or_else(|| "/billing/accounts".into());
+        save(path, v, busy, error, move |_| {
+            editing.set(None);
+            load();
+        });
+    };
+    view! {
+        <Sheet title="Insurance and companies" on_close=on_close>
+            <div class="sheet-body">
+                <ErrorNote error=error/>
+                <Show when=move || editing.get().is_some() fallback=move || view! {
+                    {move || match list.get() {
+                        None => super::settings::loading(),
+                        Some(l) if l.is_empty() => view! { <Empty title="None yet" hint="Add an insurance or a company, then choose it under Bill to at the billing counter."/> }.into_any(),
+                        Some(l) => view! { <div class="list">{l.into_iter().map(|a| {
+                            let id = a.id.clone();
+                            view! { <button class="li" on:click=move |_| start(Some(id.clone()))><span class="grow"><strong>{a.name.clone()}</strong><div class="sub">{kind_word(&a.kind)}</div></span>
+                                {(a.is_active == 0).then(|| view! { <Badge tone="">"Not in use"</Badge> })}</button> }
+                        }).collect_view()}</div> }.into_any(),
+                    }}
+                }>
+                    {text("Name", form, "name")}
+                    {select("Kind", form, "type", opts(&[("insurance", "Insurance"), ("corporate", "Company")]))}
+                    <div class="fields">
+                        {text("Contact person", form, "contact_name")}
+                        {text("Phone", form, "phone")}
+                        {text("Email", form, "email")}
+                        {text("GSTIN", form, "gstin")}
+                    </div>
+                    {text("Address", form, "address")}
+                    <div class="fields">
+                        {text("Days to pay", form, "credit_days")}
+                        {text_with("Limit (₹)", form, "limit", "text", "Empty: no limit", Signal::derive(|| false))}
+                    </div>
+                    {tick("In use", form, "is_active")}
+                </Show>
+            </div>
+            <div class="sheet-foot">
+                <Show when=move || editing.get().is_some() fallback=move || view! { <button class="btn primary" on:click=move |_| start(None)><Icon name="plus"/>"Add"</button> }>
+                    <button class="btn" on:click=move |_| editing.set(None)>"Cancel"</button>
+                    <button class="btn primary" disabled=move || busy.get() on:click=go>"Save"</button>
+                </Show>
+            </div>
+        </Sheet>
     }
 }
 

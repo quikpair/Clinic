@@ -385,15 +385,35 @@ pub(super) async fn document_link(s: &AppState, a: &Auth, id: &str, did: &str, c
     file_link(s, &a.tenant.slug, a.db.device_id(), d, path, "This file was uploaded on another computer and is not copied here yet").await
 }
 
+/// On a clinic PC: a file kept online is fetched the first time someone opens it, and stays here for when the
+/// internet is down.
+async fn from_cloud(s: &AppState, tenant: &str, document: &str, path: &str) -> bool {
+    let full = s.files_dir.join(path);
+    if full.exists() {
+        return true;
+    }
+    let ask = async {
+        let t = s.tenants.by_slug(tenant).await.ok()?;
+        let link = crate::sync::link(&s.tenants, &s.tenants.db(&t).await.ok()?).await.ok()??;
+        let bytes = link.get_file(document).await?;
+        tokio::fs::create_dir_all(full.parent()?).await.ok()?;
+        tokio::fs::write(&full, bytes).await.ok()
+    };
+    ask.await.is_some()
+}
+
 /// The link itself; `missing` is what to say when the file is not on this server.
-pub(crate) async fn file_link(s: &AppState, tenant: &str, device: &str, d: rec::PatientDocument, path: String, missing: &str) -> ApiResult<Json<Value>> {
+pub(crate) async fn file_link(s: &AppState, tenant: &str, device: &str, mut d: rec::PatientDocument, path: String, missing: &str) -> ApiResult<Json<Value>> {
     let here = if d.disk == LOCAL {
         d.node == device && s.files_dir.join(&path).exists()
     } else {
         clinicflow_store::storage::get(s.tenants.control(), &d.disk).await.is_ok()
     };
     if !here {
-        return Err(ApiError::new(StatusCode::CONFLICT, "elsewhere", missing));
+        if !from_cloud(s, tenant, &d.document_id, &path).await {
+            return Err(ApiError::new(StatusCode::CONFLICT, "elsewhere", missing));
+        }
+        d.disk = LOCAL.into();
     }
     let token = hex::encode(rand::random::<[u8; 24]>());
     let now = clinicflow_store::now_ms();

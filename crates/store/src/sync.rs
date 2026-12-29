@@ -36,6 +36,10 @@ const LOCAL_ONLY: &[&str] = &[
     "sync_issues",
 ];
 
+/// Pay and staff papers never leave the database they were written in: a PC at the front desk must not hold them.
+#[cfg(test)]
+const PRIVATE: &[&str] = &["staff_profiles", "staff_documents", "staff_pay", "staff_advances", "payroll_runs", "payroll_lines"];
+
 /// MRNs the cloud reserves for a PC at a time, and when the PC asks for more.
 pub const MRN_BLOCK: i64 = 200;
 pub const MRN_LOW: i64 = 50;
@@ -46,6 +50,12 @@ pub const PAGE: i64 = 500;
 /// Each round starts this far back (2 minutes of HLC), so a change whose transaction committed after a later one is
 /// still picked up. Rows already here are skipped, so reading them twice is harmless.
 pub const OVERLAP: i64 = 120_000 << 16;
+
+/// `sync_state`: the newest stamp seen from elsewhere, so the clock never starts behind it.
+pub(crate) const CLOCK: &str = "clock";
+
+/// A change stamped further ahead than this came from a computer whose clock is wrong (5 minutes of HLC).
+const AHEAD: i64 = 300_000 << 16;
 
 /// Both sides must have the same tables: the number of tenant migrations.
 pub fn schema_version() -> i64 {
@@ -150,6 +160,24 @@ pub async fn changed(db: &Db, t: &Table, since: i64, rows: Rows<'_>, limit: i64)
     Ok((out, last))
 }
 
+/// [`changed`], never cut between rows with the same stamp (many rows changed by one statement): the next page
+/// starts after the last stamp and would miss the rest.
+async fn page(db: &Db, t: &Table, since: i64, rows: Rows<'_>, limit: i64) -> Result<(Vec<Map<String, Value>>, Option<i64>)> {
+    let again = match rows {
+        Rows::MadeBy(d) => Rows::MadeBy(d),
+        Rows::NotMadeBy(d) => Rows::NotMadeBy(d),
+    };
+    let (out, last) = changed(db, t, since, rows, limit).await?;
+    let Some(end) = last.filter(|_| out.len() as i64 >= limit) else { return Ok((out, last)) };
+    let (cmp, device) = match again {
+        Rows::MadeBy(d) => ("=", d),
+        Rows::NotMadeBy(d) => ("<>", d),
+    };
+    let q = db.sql(&format!("SELECT CAST(COUNT(*) AS BIGINT) FROM \"{}\" WHERE {STAMP} > ? AND {STAMP} <= ? AND updated_by_device {cmp} ?", t.name));
+    let all: i64 = sqlx::query_scalar(&q).bind(since).bind(end).bind(device).fetch_one(db.pool()).await?;
+    if all <= out.len() as i64 { Ok((out, last)) } else { changed(db, t, since, again, all).await }
+}
+
 /// What happened to a batch of incoming rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Applied {
@@ -201,8 +229,97 @@ macro_rules! bind {
     };
 }
 
+/// A clash in `sync_issues`.
+#[derive(sqlx::FromRow)]
+struct Known {
+    id: String,
+    row_key: String,
+    origin_device: Option<String>,
+    row_data: Option<String>,
+    resolved_at: Option<i64>,
+}
+
+impl Known {
+    fn stamp(&self) -> Option<i64> {
+        serde_json::from_str::<Value>(self.row_data.as_deref()?).ok()?["updated_at"].as_i64()
+    }
+}
+
+fn key_of(t: &Table, row: &Map<String, Value>) -> String {
+    let text = |c: &String| row.get(c).map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).unwrap_or_default();
+    t.pk.iter().map(text).collect::<Vec<_>>().join(":")
+}
+
+/// Cloud: two places gave the same token number while apart. Nobody may drop out of the queue, so the one that
+/// arrives gets the next place and a letter (A-07 becomes A-07B); the PC takes that over with its next pull.
+async fn keep_token(tx: &mut Tx, t: &Table, row: &Map<String, Value>) -> Result<bool> {
+    let text = |c: &str| row.get(c).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let (id, queue) = (text("id"), text("queue_id"));
+    let q = tx.sql("SELECT CAST(COALESCE(MAX(sequence), 0) AS BIGINT) FROM queue_tokens WHERE queue_id = ?");
+    let last: i64 = sqlx::query_scalar(&q).bind(&queue).fetch_one(&mut *tx.tx).await?;
+    if last == 0 {
+        return Ok(false);
+    }
+    let q = tx.sql("DELETE FROM queue_tokens WHERE id = ?");
+    sqlx::query(&q).bind(&id).execute(&mut *tx.tx).await?;
+    let mut row = row.clone();
+    row.insert("sequence".into(), Value::from(last + 1));
+    row.insert("token_no".into(), Value::from(format!("{}B", text("token_no"))));
+    row.insert("updated_at".into(), Value::from(tx.hlc()));
+    row.insert("updated_by_device".into(), Value::from(tx.device()));
+    row.insert("synced_at".into(), Value::Null);
+    let names = t.cols.iter().map(|(c, _)| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
+    let marks = t.cols.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+    let insert = tx.sql(&format!("INSERT INTO queue_tokens ({names}) VALUES ({marks})"));
+    let mut q = sqlx::query(&insert);
+    for (c, int) in &t.cols {
+        q = bind!(q, val(*int, row.get(c)));
+    }
+    q.execute(&mut *tx.tx).await?;
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    let q = tx.sql("UPDATE queues SET last_sequence = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ? AND last_sequence < ?");
+    sqlx::query(&q).bind(last + 1).bind(hlc).bind(dev).bind(&queue).bind(last + 1).execute(&mut *tx.tx).await?;
+    Ok(true)
+}
+
+/// Changes made while this computer's clock was ahead carry a stamp from the future: they would beat every later
+/// change made elsewhere. Once the clock is right again they are stamped anew. Looks only when the clock here is ahead.
+pub async fn mend_clock(db: &Db) -> Result<i64> {
+    let limit = (now_ms() << 16) + AHEAD;
+    if db.clock_now() <= limit {
+        return Ok(0);
+    }
+    let now = now_ms() << 16;
+    let me = db.device_id().to_owned();
+    let mut fixed = 0;
+    let mut tx = db.begin().await?;
+    for t in tables(db).await?.values() {
+        let q = tx.sql(&format!("UPDATE \"{}\" SET updated_at = ?, version = version + 1 WHERE updated_at > ? AND updated_by_device = ?", t.name));
+        fixed += sqlx::query(&q).bind(now).bind(limit).bind(&me).execute(&mut *tx.tx).await?.rows_affected() as i64;
+        let q = tx.sql(&format!("UPDATE \"{}\" SET synced_at = ? WHERE synced_at > ?", t.name));
+        sqlx::query(&q).bind(now).bind(limit).execute(&mut *tx.tx).await?;
+    }
+    let q = tx.sql("UPDATE change_log SET hlc = ? WHERE hlc > ?");
+    sqlx::query(&q).bind(now).bind(limit).execute(&mut *tx.tx).await?;
+    tx.commit().await?;
+    set_state(db, CLOCK, &now.to_string()).await?;
+    // The rows have older stamps now, so look at them again from there.
+    for key in ["push.cursors", "pull.cursors"] {
+        let mut c = cursors(db, key).await?;
+        c.values_mut().for_each(|v| *v = (*v).min(now - 1));
+        set_cursors(db, key, &c).await?;
+    }
+    db.set_clock(now);
+    tracing::warn!(fixed, "this computer's clock was ahead: its changes were stamped again");
+    Ok(fixed)
+}
+
 /// Apply rows from another device in this transaction: insert what is new, replace what is older, skip the rest.
 pub async fn apply(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>]) -> Result<Applied> {
+    apply_as(tx, t, rows, false).await
+}
+
+async fn apply_as(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>], cloud: bool) -> Result<Applied> {
     let mut out = Applied::default();
     let where_pk = t.pk.iter().map(|c| format!("\"{c}\" = ?")).collect::<Vec<_>>().join(" AND ");
     let names = t.cols.iter().map(|(c, _)| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
@@ -211,7 +328,16 @@ pub async fn apply(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>]) -> Resul
     let find = tx.sql(&format!("SELECT updated_at, updated_by_device FROM \"{}\" WHERE {where_pk}", t.name));
     let insert = tx.sql(&format!("INSERT INTO \"{}\" ({names}) VALUES ({marks})", t.name));
     let update = tx.sql(&format!("UPDATE \"{}\" SET {sets} WHERE {where_pk}", t.name));
-    for row in rows {
+    // Clashes already written down, so the same row is not reported again at every round.
+    let q = tx.sql("SELECT id, row_key, origin_device, row_data, resolved_at FROM sync_issues WHERE table_name = ?");
+    let mut known: Vec<Known> = sqlx::query_as(&q).bind(&t.name).fetch_all(&mut *tx.tx).await?;
+    // A row can clash only because the one that makes room for it comes later: those get a second try at the end.
+    let mut again: Vec<&Map<String, Value>> = vec![];
+    for (n, row) in rows.iter().chain(rows.iter()).enumerate() {
+        let second = n >= rows.len();
+        if second && !again.iter().any(|a| std::ptr::eq(*a, row)) {
+            continue;
+        }
         if t.pk.iter().any(|c| row.get(c).is_none_or(Value::is_null)) {
             return Err(StoreError::Invalid(format!("a {} row came without its key", t.name)));
         }
@@ -250,6 +376,13 @@ pub async fn apply(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>]) -> Resul
             Ok(_) => {
                 sqlx::query("RELEASE SAVEPOINT sync_row").execute(&mut *tx.tx).await?;
                 out.applied += 1;
+                // It fits now: what was written down about it is settled.
+                let key = key_of(t, &row);
+                for k in known.iter_mut().filter(|k| k.row_key == key && k.resolved_at.is_none()) {
+                    k.resolved_at = Some(now_ms());
+                    let q = tx.sql("UPDATE sync_issues SET resolved_at = ? WHERE id = ?");
+                    sqlx::query(&q).bind(now_ms()).bind(&k.id).execute(&mut *tx.tx).await?;
+                }
                 if t.name == "app_notifications" && here.is_none() {
                     let text = |c: &str| row.get(c).and_then(Value::as_str).unwrap_or_default();
                     let at = row.get("created_at").and_then(Value::as_i64).unwrap_or(0);
@@ -266,11 +399,21 @@ pub async fn apply(tx: &mut Tx, t: &Table, rows: &[Map<String, Value>]) -> Resul
                 if !unique {
                     return Err(e.into());
                 }
-                let key =
-                    t.pk.iter()
-                        .map(|c| row.get(c).map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).unwrap_or_default())
-                        .collect::<Vec<_>>()
-                        .join(":");
+                if !second {
+                    again.push(&rows[n]);
+                    continue;
+                }
+                if cloud && t.name == "queue_tokens" && keep_token(tx, t, &row).await? {
+                    out.applied += 1;
+                    continue;
+                }
+                let key = key_of(t, &row);
+                let same =
+                    |k: &Known| k.row_key == key && k.origin_device.as_deref() == Some(by.as_str()) && (k.resolved_at.is_none() || k.stamp() == Some(at));
+                if known.iter().any(same) {
+                    out.skipped += 1;
+                    continue;
+                }
                 let problem = format!("{} {key} clashes with a row already here (same number, code or day's queue)", t.name);
                 sqlx::query(&tx.sql("INSERT INTO sync_issues (id, table_name, row_key, problem, row_data, origin_device, at) VALUES (?, ?, ?, ?, ?, ?, ?)"))
                     .bind(clinicflow_domain::new_id())
@@ -447,6 +590,7 @@ pub async fn become_node(db: &Db, cloud: &str, code: &str, token_sealed: &str) -
     set_state(db, "cloud.url", cloud).await?;
     set_state(db, "node.code", code).await?;
     set_state(db, "node.token", token_sealed).await?;
+    set_state(db, "pull.everything", "1").await?;
     let mut conn = db.pool().acquire().await?;
     put_block(&mut conn, db, 1, 0).await
 }
@@ -466,9 +610,10 @@ pub struct Node {
 
 const NODE_COLS: &str = "id, code, name, device_id, status, created_at, last_seen_at";
 
-/// Connect a PC: a new code (`S1`, `S2`…), or the same code again for a PC that connects again. Returns the token,
+/// Connect a PC: a new code (`S1`, `S2`…), or the same code again for a PC that connects again. `empty`: the PC lost
+/// its data and counts from 1 again, so it gets a new code and none of its old numbers come back. Returns the token,
 /// shown once; only its hash is kept.
-pub async fn register_node(db: &Db, name: &str, device_id: &str, user_id: Option<&str>) -> Result<(Node, String)> {
+pub async fn register_node(db: &Db, name: &str, device_id: &str, user_id: Option<&str>, empty: bool) -> Result<(Node, String)> {
     let mut raw = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut raw);
     let token = hex::encode(raw);
@@ -481,11 +626,26 @@ pub async fn register_node(db: &Db, name: &str, device_id: &str, user_id: Option
                 .bind(&id)
                 .execute(db.pool())
                 .await?;
+            if empty {
+                // Codes only ever go up, whatever was made or renamed before.
+                let codes: Vec<String> = sqlx::query_scalar("SELECT code FROM sync_nodes").fetch_all(db.pool()).await?;
+                let mut n = codes.iter().filter_map(|c| c.strip_prefix('S')?.parse::<i64>().ok()).max().unwrap_or(0);
+                loop {
+                    n += 1;
+                    let q = db.sql("UPDATE sync_nodes SET code = ? WHERE id = ?");
+                    match sqlx::query(&q).bind(format!("S{n}")).bind(&id).execute(db.pool()).await {
+                        Ok(_) => break,
+                        Err(sqlx::Error::Database(d)) if d.is_unique_violation() && n < 10_000 => continue,
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
             id
         }
         None => {
             let id = clinicflow_domain::new_id();
-            let mut n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_nodes").fetch_one(db.pool()).await?;
+            let codes: Vec<String> = sqlx::query_scalar("SELECT code FROM sync_nodes").fetch_all(db.pool()).await?;
+            let mut n = codes.iter().filter_map(|c| c.strip_prefix('S')?.parse::<i64>().ok()).max().unwrap_or(0);
             loop {
                 n += 1;
                 let r = sqlx::query(&db.sql(
@@ -550,6 +710,62 @@ pub async fn reserve_mrn_block(db: &Db, size: i64) -> Result<(i64, i64)> {
     Ok((first, first + size - 1))
 }
 
+// ---------- files (their rows are copied like any other; the file itself goes on its own) ----------
+
+/// A patient's file kept on this computer only.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct FileHere {
+    pub id: String,
+    pub path: String,
+    pub mime: String,
+}
+
+/// PC: files the cloud does not have yet, oldest first.
+pub async fn files_to_send(db: &Db, limit: i64) -> Result<Vec<FileHere>> {
+    let q = db.sql("SELECT id, path, mime FROM documents WHERE disk = 'local' AND node = ? AND deleted_at IS NULL ORDER BY created_at LIMIT ?");
+    Ok(sqlx::query_as(&q).bind(db.device_id()).bind(limit).fetch_all(db.pool()).await?)
+}
+
+/// Cloud: where a file is meant to come from (disk, node, path, mime, checksum).
+pub async fn file_row(db: &Db, id: &str) -> Result<(String, String, String, String, String)> {
+    let q = db.sql("SELECT disk, node, path, mime, checksum FROM documents WHERE id = ? AND deleted_at IS NULL");
+    sqlx::query_as(&q).bind(id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)
+}
+
+/// Cloud: the file arrived and is kept on `disk` here.
+pub async fn file_arrived(db: &Db, id: &str, disk: &str) -> Result<()> {
+    use crate::repo::lab::V;
+    let mut tx = db.begin().await?;
+    let me = tx.device();
+    crate::repo::lab::update(&mut tx, "documents", id, &[("disk", V::T(Some(disk))), ("node", V::T(Some(&me)))]).await?;
+    tx.commit().await
+}
+
+/// PC: what everybody at this computer should know about syncing, if anything.
+pub async fn notice(db: &Db) -> Result<Option<String>> {
+    if !is_node(db).await? {
+        return Ok(None);
+    }
+    let get = async |k: &str| -> Result<String> { Ok(state(db, k).await?.unwrap_or_default()) };
+    if !get("last.removed").await?.is_empty() {
+        return Ok(Some("This PC is no longer connected to ClinicFlow online. An admin can connect it again in Settings, Cloud sync.".into()));
+    }
+    let num = |s: String| s.parse::<i64>().unwrap_or(0);
+    let (error, ok_at) = (get("last.error").await?, num(get("last.ok_at").await?));
+    if error.contains("older than the cloud") {
+        return Ok(Some("ClinicFlow has an update. Close it and open it again; until then this PC does not sync.".into()));
+    }
+    if error.contains("date or time") {
+        return Ok(Some(error));
+    }
+    let hours = (now_ms() - ok_at) / 3_600_000;
+    if ok_at > 0 && hours >= 24 {
+        let since = if hours < 48 { "since yesterday".to_owned() } else { format!("for {} days", hours / 24) };
+        return Ok(Some(format!("This PC has not synced {since}. Work is kept here. Check the internet, then Settings, Cloud sync.")));
+    }
+    Ok(None)
+}
+
 // ---------- rows that need a person ----------
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
@@ -608,6 +824,9 @@ pub async fn is_node(db: &Db) -> Result<bool> {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PullBody {
     pub schema: i64,
+    /// The PC starts empty: also send what it once made itself.
+    #[serde(default)]
+    pub everything: bool,
     pub cursors: BTreeMap<String, i64>,
 }
 
@@ -618,6 +837,9 @@ pub struct PullReply {
     pub cursors: BTreeMap<String, i64>,
     /// More rows are waiting: pull again at once.
     pub more: bool,
+    /// What the company may use, as set by super admin; the PC follows it.
+    #[serde(default)]
+    pub modules: Option<String>,
 }
 
 fn same_schema(schema: i64) -> Result<()> {
@@ -639,7 +861,11 @@ pub async fn serve_push(db: &Db, node: &Node, body: &PushBody) -> Result<Applied
         if rows.iter().any(|r| r.get("updated_by_device").and_then(Value::as_str) != Some(node.device_id.as_str())) {
             return Err(StoreError::Invalid(format!("{name}: a PC can only send its own changes")));
         }
-        out.add(&apply(&mut tx, t, rows).await?);
+        let ahead = (now_ms() << 16) + AHEAD;
+        if rows.iter().any(|r| r.get("updated_at").and_then(Value::as_i64).is_some_and(|at| at > ahead)) {
+            return Err(StoreError::Conflict("The date or time of this PC is wrong. Set it right in Windows, then syncing carries on.".into()));
+        }
+        out.add(&apply_as(&mut tx, t, rows, true).await?);
     }
     for j in &body.jobs {
         if !handed_to_cloud(&j.kind) {
@@ -666,7 +892,7 @@ pub async fn serve_pull(db: &Db, node: &Node, body: &PullBody) -> Result<PullRep
             out.more = true;
             break;
         }
-        let (rows, last) = changed(db, &t, since, Rows::NotMadeBy(&node.device_id), PAGE).await?;
+        let (rows, last) = page(db, &t, since, Rows::NotMadeBy(if body.everything { "" } else { &node.device_id }), PAGE).await?;
         if rows.len() as i64 >= PAGE {
             out.more = true;
         }
@@ -695,12 +921,15 @@ pub struct Report {
     pub jobs: i64,
     pub received: Applied,
     pub mrn_left: i64,
+    #[serde(default)]
+    pub modules: Option<String>,
 }
 
 /// PC: one sync round. Send this PC's changes, take the cloud's, and top up the reserved MRNs. Progress is saved
 /// after every batch, so a round cut short (the internet dropped) carries on where it stopped.
 pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
     let mut report = Report::default();
+    mend_clock(db).await?;
     let tables = tables(db).await?;
     let me = db.device_id().to_owned();
 
@@ -712,7 +941,7 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
         let mut reached = BTreeMap::new();
         let mut full = false;
         for (name, t) in &tables {
-            let (rows, last) = changed(db, t, from.get(name).copied().unwrap_or(0), Rows::MadeBy(&me), PAGE).await?;
+            let (rows, last) = page(db, t, from.get(name).copied().unwrap_or(0), Rows::MadeBy(&me), PAGE).await?;
             full |= rows.len() as i64 >= PAGE;
             if let Some(last) = last {
                 reached.insert(name.clone(), last);
@@ -759,8 +988,10 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
     // Pull.
     let mut got = cursors(db, "pull.cursors").await?;
     let mut ask: BTreeMap<String, i64> = got.iter().map(|(k, v)| (k.clone(), (v - OVERLAP).max(0))).collect();
+    let everything = state(db, "pull.everything").await?.as_deref() == Some("1");
     for _ in 0..10_000 {
-        let reply = link.pull(&PullBody { schema: schema_version(), cursors: ask.clone() }).await?;
+        let reply = link.pull(&PullBody { schema: schema_version(), everything, cursors: ask.clone() }).await?;
+        report.modules = reply.modules.clone().or(report.modules);
         let mut tx = db.begin().await?;
         for (name, rows) in &reply.tables {
             if let Some(t) = tables.get(name) {
@@ -775,9 +1006,13 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
         }
         set_cursors(db, "pull.cursors", &got).await?;
         if !reply.more {
+            if everything {
+                set_state(db, "pull.everything", "0").await?;
+            }
             break;
         }
     }
+    set_state(db, CLOCK, &db.clock_now().to_string()).await?;
     set_state(db, "pull.at", &now_ms().to_string()).await?;
     settle_stock(db).await?;
 
@@ -808,7 +1043,11 @@ mod tests {
                 tables.get_mut(name).unwrap().push_str(change.split(';').next().unwrap());
             }
         }
-        let left_out: Vec<&String> = tables.iter().filter(|(_, b)| b.contains("updated_by_device") && !b.contains("synced_at")).map(|(n, _)| n).collect();
+        let left_out: Vec<&String> = tables
+            .iter()
+            .filter(|(n, b)| b.contains("updated_by_device") && !b.contains("synced_at") && !super::PRIVATE.contains(&n.as_str()))
+            .map(|(n, _)| n)
+            .collect();
         assert!(left_out.is_empty(), "never synced: {left_out:?}");
         assert!(tables.len() > 90);
     }

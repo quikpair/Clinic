@@ -904,7 +904,7 @@ pub async fn set_role(db: &Db, scope: &Scope, actor_permissions: &[String], role
 
 // ---------------------------------------------------------------- plan usage
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Default)]
 pub struct Usage {
     pub clinics: i64,
     pub staff: i64,

@@ -15,6 +15,7 @@ pub fn routes() -> Router<AppState> {
         .route("/lab/catalog", get(catalog))
         .route("/lab/tests", get(tests).post(test_add))
         .route("/lab/tests/{id}", post(test_save))
+        .route("/lab/rules", get(rules).post(save_rules))
         .route("/lab/worklist", get(worklist))
         .route("/lab/referring-doctors", get(referring))
         .route("/lab/orders", post(register))
@@ -85,6 +86,25 @@ async fn test_add(a: Auth, Json(t): Json<lists::TestInput>) -> ApiResult<Json<Va
 async fn test_save(a: Auth, Path(id): Path<String>, Json(t): Json<lists::TestInput>) -> ApiResult<Json<Value>> {
     keeper(&a)?;
     ok(json!({"id": lists::save_test(&a.db, Some(&id), &t).await?}))
+}
+
+#[derive(Deserialize)]
+struct Rules {
+    second_verifier: bool,
+}
+
+async fn rules(a: Auth) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    ok(json!({"second_verifier": lab::second_verifier(&a.db).await?}))
+}
+
+async fn save_rules(a: Auth, Json(r): Json<Rules>) -> ApiResult<Json<Value>> {
+    keeper(&a)?;
+    if !a.is_admin() {
+        return Err(ApiError::forbidden("Only an administrator can change this"));
+    }
+    lab::set_second_verifier(&a.db, r.second_verifier).await?;
+    ok(json!({"second_verifier": r.second_verifier}))
 }
 
 #[derive(Deserialize)]

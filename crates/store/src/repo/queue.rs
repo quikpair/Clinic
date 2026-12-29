@@ -338,6 +338,23 @@ pub async fn start(db: &Db, token_id: &str, user: Option<&str>) -> Result<Token>
     Ok(t)
 }
 
+/// The patient came out: for a doctor who writes on paper and does not use the Consult page. The visit is finished
+/// and goes to billing.
+pub async fn done(db: &Db, token_id: &str, user: Option<&str>) -> Result<Token> {
+    let mut tx = db.begin().await?;
+    let t = token_tx(&mut tx, token_id).await?;
+    if t.status != "in_consultation" {
+        return Err(StoreError::Conflict(format!("{} is not with the doctor", t.token_no)));
+    }
+    match t.encounter_id.as_deref() {
+        Some(e) => encounters::finish(&mut tx, e, &encounters::Finish::default(), user).await?,
+        None => update_token(&mut tx, token_id, "status = 'completed', completed_at = ?", vec![V::N(now_ms())], &json!({"status": "completed"})).await?,
+    }
+    let t = token_tx(&mut tx, token_id).await?;
+    tx.commit().await?;
+    Ok(t)
+}
+
 /// Urgent tokens are called first.
 pub async fn set_urgent(db: &Db, token_id: &str, urgent: bool) -> Result<Token> {
     let mut tx = db.begin().await?;

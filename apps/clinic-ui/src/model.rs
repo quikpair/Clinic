@@ -111,6 +111,8 @@ pub struct ReadyCard {
     pub token: Option<String>,
     pub practitioner_id: Option<String>,
     pub practitioner_name: Option<String>,
+    #[serde(default)]
+    pub visit_date: String,
     pub since: i64,
     pub reasons: Vec<String>,
     pub items: Vec<Charge>,
@@ -132,10 +134,13 @@ pub struct CreditAccount {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
+    #[serde(default)]
+    pub is_active: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct InvoiceOut {
+    pub invoice_id: String,
     pub invoice_no: String,
     pub total: i64,
     pub amount_paid: i64,

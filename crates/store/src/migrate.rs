@@ -57,6 +57,8 @@ pub(crate) const TENANT: &[(&str, &str)] = &[
     ("tenant_0041_tasks_portal_documents", include_str!("../migrations/tenant_0041_tasks_portal_documents.sql")),
     ("tenant_0042_package_clinics", include_str!("../migrations/tenant_0042_package_clinics.sql")),
     ("tenant_0043_attendance", include_str!("../migrations/tenant_0043_attendance.sql")),
+    ("tenant_0044_expenses", include_str!("../migrations/tenant_0044_expenses.sql")),
+    ("tenant_0045_staff", include_str!("../migrations/tenant_0045_staff.sql")),
 ];
 
 pub(crate) async fn run(db: &Db, set: &[(&str, &str)]) -> Result<()> {

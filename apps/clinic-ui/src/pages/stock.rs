@@ -26,6 +26,10 @@ pub(crate) struct Row {
     pub(crate) reorder_level: i64,
     #[serde(default)]
     refill_to: Option<i64>,
+    #[serde(default)]
+    hsn_code: Option<String>,
+    #[serde(default)]
+    default_mrp: Option<i64>,
     pub(crate) on_shelf: i64,
     pub(crate) set_aside: i64,
     #[serde(default)]
@@ -101,6 +105,8 @@ pub(crate) struct Supplier {
     pub(crate) gstin: Option<String>,
     #[serde(default)]
     pub(crate) phone: Option<String>,
+    #[serde(default)]
+    address: Option<String>,
     pub(crate) owed: i64,
 }
 
@@ -372,6 +378,16 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     // Some((reorder at, fill up to)) while this clinic's level is being changed.
     let level = RwSignal::new(None::<(String, String)>);
     let busy = RwSignal::new(false);
+    let changing = RwSignal::new(false);
+    let stop = move |_| {
+        let sure = window().confirm_with_message("Take this medicine off the list? Old bills and prescriptions keep it.").unwrap_or(false);
+        if sure {
+            save(format!("/pharmacy/catalog/{}/stop", id.get_value()), json!({}), busy, error, move |_| {
+                reload.run(());
+                close.run(());
+            });
+        }
+    };
     let load = move || get(format!("/pharmacy/stock/{}", id.get_value()), data, error);
     let code = RwSignal::new(String::new());
     let save_codes = move |list: Vec<String>| {
@@ -405,6 +421,9 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     view! {
         <div class="panel lab-order">
             <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"All medicines"</button>
+            {move || changing.get().then(|| data.get_untracked()).flatten().map(|d| view! {
+                <AddMedicine change=d.medicine on_close=Callback::new(move |done: Option<String>| { changing.set(false); if done.is_some() { load(); reload.run(()); } })/>
+            })}
             <ErrorNote error=error/>
             {move || data.get().map(|d| {
                 let m = d.medicine.clone();
@@ -416,6 +435,8 @@ fn MedicinePanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
                                 <p class="muted">{format!("{}{}, {} of {} {}, GST {}%, {}",
                                     m.generic_name.clone().map(|g| format!("{g}, ")).unwrap_or_default(), m.form, pack_word(&m.form), m.pack_size, m.unit,
                                     m.tax_rate, if m.schedule == "otc" { "OTC".to_string() } else { format!("Schedule {}", m.schedule.to_uppercase()) })}</p>
+                                <button class="btn small" on:click=move |_| changing.set(true)>"Change"</button>
+                                {(d.batches.is_empty()).then(|| view! { <button class="btn small ghost" disabled=move || busy.get() on:click=stop>"Take off the list"</button> })}
                             </div>
                             <div class="stock-big"><b>{m.on_shelf}</b><span>{format!("on shelf, reorder at {}{}", m.reorder_level, m.refill_to.map(|r| format!(", up to {r}")).unwrap_or_default())}</span>
                                 <button class="btn small ghost" on:click=move |_| level.update(|l| *l = if l.is_some() { None } else { Some((m.reorder_level.to_string(), m.refill_to.map(|r| r.to_string()).unwrap_or_default())) })>"Change level"</button></div>
@@ -818,15 +839,19 @@ pub(crate) fn ReceiveSheet(on_close: Callback<bool>, #[prop(optional)] order: Op
 }
 
 #[component]
-fn AddMedicine(on_close: Callback<Option<String>>) -> impl IntoView {
-    let name = RwSignal::new(String::new());
-    let generic = RwSignal::new(String::new());
-    let form = RwSignal::new("tablet".to_string());
-    let pack = RwSignal::new("10".to_string());
-    let schedule = RwSignal::new("otc".to_string());
-    let gst = RwSignal::new("12".to_string());
+fn AddMedicine(on_close: Callback<Option<String>>, #[prop(optional)] change: Option<Row>) -> impl IntoView {
+    let had = |f: fn(&Row) -> String, new: &str| RwSignal::new(change.as_ref().map(f).unwrap_or_else(|| new.to_owned()));
+    let name = had(|m| m.name.clone(), "");
+    let generic = had(|m| m.generic_name.clone().unwrap_or_default(), "");
+    let form = had(|m| m.form.clone(), "tablet");
+    let pack = had(|m| m.pack_size.to_string(), "10");
+    let schedule = had(|m| m.schedule.clone(), "otc");
+    let gst = had(|m| m.tax_rate.to_string(), "12");
+    let mrp = had(|m| m.default_mrp.map(|p| rs(p * m.pack_size).replace(['₹', ','], "")).unwrap_or_default(), "");
+    let hsn = had(|m| m.hsn_code.clone().unwrap_or_default(), "");
+    let was = StoredValue::new(change.as_ref().map(|m| (m.id.clone(), m.form.clone(), m.unit.clone())));
+    let is_new = change.is_none();
     let reorder = RwSignal::new(String::new());
-    let mrp = RwSignal::new(String::new());
     let barcode = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
@@ -840,11 +865,15 @@ fn AddMedicine(on_close: Callback<Option<String>>) -> impl IntoView {
             "injection" => "vial",
             _ => "unit",
         };
-        let body = json!({"name": name.get_untracked(), "generic_name": generic.get_untracked(), "form": form.get_untracked(), "pack_size": pack_size, "unit": unit,
+        // What stock is already counted in stays, unless the form itself changes.
+        let kept = was.get_value().filter(|w| w.1 == form.get_untracked()).map(|w| w.2);
+        let unit = kept.unwrap_or_else(|| unit.to_owned());
+        let body = json!({"name": name.get_untracked(), "generic_name": generic.get_untracked(), "hsn_code": hsn.get_untracked(), "form": form.get_untracked(), "pack_size": pack_size, "unit": unit,
             "schedule": schedule.get_untracked(), "tax_rate": gst.get_untracked().parse::<i64>().unwrap_or(12),
             "reorder_level": reorder.get_untracked().trim().parse::<i64>().unwrap_or(0), "reorder_quantity": pack_size * 10,
             "mrp_per_pack": parse_rupees(&mrp.get_untracked()), "barcodes": [barcode.get_untracked()]});
-        save("/pharmacy/catalog".into(), body, busy, error, move |v| on_close.run(v["id"].as_str().map(String::from)));
+        let path = was.get_value().map(|w| format!("/pharmacy/catalog/{}", w.0)).unwrap_or_else(|| "/pharmacy/catalog".into());
+        save(path, body, busy, error, move |v| on_close.run(v["id"].as_str().map(String::from)));
     };
     let sel = |id: &'static str, label: &'static str, sig: RwSignal<String>, opts: &'static [(&'static str, &'static str)]| {
         view! {
@@ -855,7 +884,7 @@ fn AddMedicine(on_close: Callback<Option<String>>) -> impl IntoView {
         }
     };
     view! {
-        <Sheet title="New medicine" on_close=Callback::new(move |_| on_close.run(None))>
+        <Sheet title=if is_new { "New medicine" } else { "Change medicine" } on_close=Callback::new(move |_| on_close.run(None))>
             <div class="sheet-body">
                 <ErrorNote error=error/>
                 <div class="field"><label for="md-name">"Name and strength"</label>
@@ -874,15 +903,18 @@ fn AddMedicine(on_close: Callback<Option<String>>) -> impl IntoView {
                 <div class="fields">
                     <div class="field"><label for="md-mrp">"MRP per pack"</label>
                         <input id="md-mrp" class="input" inputmode="decimal" placeholder="₹" prop:value=move || mrp.get() on:input=move |ev| mrp.set(event_target_value(&ev))/></div>
-                    <div class="field"><label for="md-re">"Reorder at (units)"</label>
-                        <input id="md-re" class="input" inputmode="numeric" prop:value=move || reorder.get() on:input=move |ev| reorder.set(event_target_value(&ev))/></div>
+                    <div class="field"><label for="md-hsn">"HSN code (optional)"</label>
+                        <input id="md-hsn" class="input" inputmode="numeric" autocomplete="off" prop:value=move || hsn.get() on:input=move |ev| hsn.set(event_target_value(&ev))/></div>
                 </div>
-                <div class="field"><label for="md-bar">"Barcode (optional)"</label>
+                <div class="field" hidden=!is_new><label for="md-re">"Reorder at (units)"</label>
+                    <input id="md-re" class="input" inputmode="numeric" prop:value=move || reorder.get() on:input=move |ev| reorder.set(event_target_value(&ev))/></div>
+                {(!is_new).then(|| view! { <p class="muted small">"The MRP here is for stock without a price of its own. Batches already received keep theirs."</p> })}
+                <div class="field" hidden=!is_new><label for="md-bar">"Barcode (optional)"</label>
                     <input id="md-bar" class="input" placeholder="Scan the pack" autocomplete="off" prop:value=move || barcode.get() on:input=move |ev| barcode.set(event_target_value(&ev))/></div>
             </div>
             <div class="sheet-foot">
                 <button class="btn" on:click=move |_| on_close.run(None)>"Cancel"</button>
-                <button class="btn primary" disabled=move || busy.get() on:click=go>"Add medicine"</button>
+                <button class="btn primary" disabled=move || busy.get() on:click=go>{if is_new { "Add medicine" } else { "Save" }}</button>
             </div>
         </Sheet>
     }
@@ -933,9 +965,11 @@ fn Suppliers() -> impl IntoView {
 }
 
 #[component]
-fn AddSupplier(on_close: Callback<Option<String>>) -> impl IntoView {
-    let (name, gstin, phone, address) =
-        (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(String::new()));
+fn AddSupplier(on_close: Callback<Option<String>>, #[prop(optional)] change: Option<Supplier>) -> impl IntoView {
+    let is_new = change.is_none();
+    let path = change.as_ref().map(|s| format!("/pharmacy/suppliers/{}", s.id)).unwrap_or_else(|| "/pharmacy/suppliers".into());
+    let had = change.map(|s| [s.name, s.gstin.unwrap_or_default(), s.phone.unwrap_or_default(), s.address.unwrap_or_default()]).unwrap_or_default();
+    let [name, gstin, phone, address] = had.map(RwSignal::new);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let input = |id: &'static str, label: &'static str, sig: RwSignal<String>| {
@@ -945,7 +979,7 @@ fn AddSupplier(on_close: Callback<Option<String>>) -> impl IntoView {
         }
     };
     view! {
-        <Sheet title="New supplier" on_close=Callback::new(move |_| on_close.run(None))>
+        <Sheet title=if is_new { "New supplier" } else { "Change supplier" } on_close=Callback::new(move |_| on_close.run(None))>
             <div class="sheet-body">
                 <ErrorNote error=error/>
                 {input("sp-name", "Name", name)}
@@ -957,8 +991,8 @@ fn AddSupplier(on_close: Callback<Option<String>>) -> impl IntoView {
                 <button class="btn" on:click=move |_| on_close.run(None)>"Cancel"</button>
                 <button class="btn primary" disabled=move || busy.get() on:click=move |_| {
                     let body = json!({"name": name.get_untracked(), "gstin": gstin.get_untracked(), "phone": phone.get_untracked(), "address": address.get_untracked()});
-                    save("/pharmacy/suppliers".into(), body, busy, error, move |v| on_close.run(v["id"].as_str().map(String::from)));
-                }>"Add supplier"</button>
+                    save(path.clone(), body, busy, error, move |v| on_close.run(v["id"].as_str().map(String::from)));
+                }>{if is_new { "Add supplier" } else { "Save" }}</button>
             </div>
         </Sheet>
     }
@@ -974,6 +1008,7 @@ fn SupplierPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     let method = RwSignal::new("upi".to_string());
     let reference = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
+    let changing = RwSignal::new(false);
     let load = move || get(format!("/pharmacy/suppliers/{}", id.get_value()), data, error);
     Effect::new(move |_| {
         id.get_value();
@@ -996,12 +1031,16 @@ fn SupplierPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl 
     view! {
         <div class="panel lab-order">
             <button class="btn small ghost only-phone" on:click=move |_| close.run(())><Icon name="back"/>"All suppliers"</button>
+            {move || changing.get().then(|| data.get_untracked()).flatten().map(|a| view! {
+                <AddSupplier change=a.supplier on_close=Callback::new(move |done: Option<String>| { changing.set(false); if done.is_some() { load(); reload.run(()); } })/>
+            })}
             <ErrorNote error=error/>
             {move || data.get().map(|a| view! {
                 <div class="section">
                     <div class="spread">
                         <div><h2>{a.supplier.name.clone()}</h2>
-                            <p class="muted">{owed_text(a.supplier.owed, a.ageing)}</p></div>
+                            <p class="muted">{owed_text(a.supplier.owed, a.ageing)}</p>
+                            <button class="btn small" on:click=move |_| changing.set(true)>"Change"</button></div>
                         {(manager() && !paying.get()).then(|| view! { <button class="btn primary" on:click=move |_| paying.set(true)>"Pay supplier"</button> })}
                     </div>
                 </div>

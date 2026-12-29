@@ -66,6 +66,14 @@ pub enum Permission {
     AiConnect,
     /// Staff module: see, correct and approve attendance (doc 13).
     HrmAttendance,
+    /// Approve leave, keep the leave types and holidays.
+    HrmLeave,
+    /// Staff records: designation, joining, documents.
+    HrmStaff,
+    /// Salaries, advances and salary runs. Not for clinic admins unless a company admin allows it.
+    HrmPayroll,
+    ExpensesCreate,
+    ExpensesApprove,
     WhatsAppReply,
 }
 
@@ -149,7 +157,9 @@ impl Role {
     pub fn can(self, p: Permission) -> bool {
         use Permission::*;
         match self {
-            Role::CompanyAdmin | Role::ClinicAdmin => true,
+            Role::CompanyAdmin => true,
+            // Nobody but the owner and the accountant sees what colleagues earn (doc 13, H-3).
+            Role::ClinicAdmin => p != HrmPayroll,
             Role::Receptionist => {
                 matches!(p, PatientsView | PatientsEdit | EncountersCheckIn | BookingsManage | InvoicesCreate | PaymentsCollect | WhatsAppReply)
             }
@@ -172,6 +182,8 @@ impl Role {
                         | BillingPackages
                         | BillingApproveRefunds
                         | ReportsView
+                        | ExpensesCreate
+                        | HrmPayroll
                 )
             }
             Role::Nurse => matches!(p, PatientsView | EncountersCheckIn | VitalsRecord | ClinicalDocuments),
@@ -194,7 +206,7 @@ impl Role {
 
 /// Any of the roles allows it.
 impl Permission {
-    pub const ALL: [Permission; 36] = [
+    pub const ALL: [Permission; 41] = [
         Permission::PatientsView,
         Permission::PatientsEdit,
         Permission::PatientsMerge,
@@ -231,6 +243,11 @@ impl Permission {
         Permission::WhatsAppManage,
         Permission::AiConnect,
         Permission::HrmAttendance,
+        Permission::HrmLeave,
+        Permission::HrmStaff,
+        Permission::HrmPayroll,
+        Permission::ExpensesCreate,
+        Permission::ExpensesApprove,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -271,6 +288,11 @@ impl Permission {
             Permission::WhatsAppManage => "whatsapp.manage",
             Permission::AiConnect => "ai.connect",
             Permission::HrmAttendance => "hrm.attendance",
+            Permission::HrmLeave => "hrm.leave",
+            Permission::HrmStaff => "hrm.staff",
+            Permission::HrmPayroll => "hrm.payroll",
+            Permission::ExpensesCreate => "expenses.create",
+            Permission::ExpensesApprove => "expenses.approve",
         }
     }
 
@@ -317,6 +339,11 @@ impl Permission {
             Permission::WhatsAppManage => "Connect and manage the WhatsApp number",
             Permission::AiConnect => "Connect an AI assistant that acts as them",
             Permission::HrmAttendance => "See and correct everyone's attendance",
+            Permission::HrmLeave => "Approve leave, set leave types and holidays",
+            Permission::HrmStaff => "Keep staff records and their documents",
+            Permission::HrmPayroll => "See and pay salaries and advances",
+            Permission::ExpensesCreate => "Write down and pay expenses",
+            Permission::ExpensesApprove => "Approve large expenses",
         }
     }
 
@@ -335,7 +362,9 @@ impl Permission {
             | Permission::BillingPayouts
             | Permission::BillingPackages
             | Permission::BillingApproveRefunds
-            | Permission::ReportsView => "Billing",
+            | Permission::ReportsView
+            | Permission::ExpensesCreate
+            | Permission::ExpensesApprove => "Billing",
             Permission::LabWork | Permission::LabVerify | Permission::LabCatalog => "Laboratory",
             Permission::ScanDesk | Permission::ScanPerform | Permission::ScanReport | Permission::ScanCatalog => "Radiology",
             Permission::PharmacySell
@@ -345,7 +374,7 @@ impl Permission {
             | Permission::PharmacyApproveTransfers => "Pharmacy",
             Permission::WhatsAppReply | Permission::WhatsAppManage => "WhatsApp",
             Permission::AiConnect => "AI assistants",
-            Permission::HrmAttendance => "Staff",
+            Permission::HrmAttendance | Permission::HrmLeave | Permission::HrmStaff | Permission::HrmPayroll => "Staff",
         }
     }
 }
@@ -388,6 +417,7 @@ mod tests {
         assert!(!Role::Receptionist.can(Permission::InvoicesDiscountAny));
         assert!(!Role::Receptionist.can(Permission::WhatsAppManage));
         assert!(Role::ClinicAdmin.can(Permission::WhatsAppManage));
+        assert!(!Role::ClinicAdmin.can(Permission::HrmPayroll) && Role::Accountant.can(Permission::HrmPayroll));
         assert!(Role::Pharmacist.can(Permission::PharmacySell));
         assert!(any_can(&[Role::Nurse, Role::Pharmacist], Permission::PharmacySell));
         for r in Role::ALL {

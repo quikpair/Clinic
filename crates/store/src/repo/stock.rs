@@ -190,6 +190,9 @@ pub struct Row {
     pub reorder_level: i64,
     pub refill_to: Option<i64>,
     pub reorder_quantity: i64,
+    pub hsn_code: Option<String>,
+    /// Per unit, for stock that has no price of its own.
+    pub default_mrp: Option<i64>,
     pub on_shelf: i64,
     pub set_aside: i64,
     /// Units past their date still on the shelf; never sold.
@@ -221,7 +224,7 @@ pub async fn shelf(db: &Db, clinic_id: &str, q: &str, filter: &str) -> Result<Sh
     let soon = plus_days(&d, 90);
     let s = "FROM stock s JOIN stock_batches b ON b.id = s.batch_id WHERE s.medicine_id = m.id AND s.location_id = ? AND s.deleted_at IS NULL";
     let sql = db.sql(&format!(
-        "SELECT m.id, m.code, m.name, m.generic_name, m.form, m.pack_size, m.unit, m.schedule, m.tax_rate, {LEVEL} AS reorder_level, {REFILL} AS refill_to, m.reorder_quantity, \
+        "SELECT m.id, m.code, m.name, m.generic_name, m.form, m.pack_size, m.unit, m.schedule, m.tax_rate, {LEVEL} AS reorder_level, {REFILL} AS refill_to, m.reorder_quantity, m.hsn_code, m.default_mrp, \
          CAST(COALESCE((SELECT SUM(s.qty_available) {s} AND b.status = 'active' AND b.expiry_date > ?), 0) AS BIGINT) AS on_shelf, \
          CAST(COALESCE((SELECT SUM(s.qty_damaged + s.qty_quarantine) {s}), 0) AS BIGINT) AS set_aside, \
          CAST(COALESCE((SELECT SUM(s.qty_available) {s} AND b.expiry_date <= ?), 0) AS BIGINT) AS expired, \
@@ -389,7 +392,12 @@ fn twelve() -> i64 {
     12
 }
 
+/// Put a new medicine in the list, or change one (`id`). A pack size or unit that stock is counted in stays.
 pub async fn add_medicine(tx: &mut Tx, m: &NewMedicine) -> Result<String> {
+    save_medicine(tx, None, m).await
+}
+
+pub async fn save_medicine(tx: &mut Tx, id: Option<&str>, m: &NewMedicine) -> Result<String> {
     let name = m.name.trim();
     if name.is_empty() || m.pack_size < 1 {
         return Err(StoreError::Invalid("Give the medicine's name and how many units are in a pack".into()));
@@ -404,38 +412,60 @@ pub async fn add_medicine(tx: &mut Tx, m: &NewMedicine) -> Result<String> {
         .bind(name.to_lowercase())
         .fetch_optional(&mut *tx.tx)
         .await?;
-    if dup.is_some() {
+    if dup.is_some_and(|d| Some(d.as_str()) != id) {
         return Err(StoreError::Conflict(format!("{name} is already in the list")));
+    }
+    let mut cols = vec![
+        ("name", V::T(Some(name))),
+        ("generic_name", V::T(clean(&m.generic_name))),
+        ("form", V::T(Some(&m.form))),
+        ("pack_size", V::N(Some(m.pack_size))),
+        ("unit", V::T(Some(&m.unit))),
+        ("hsn_code", V::T(clean(&m.hsn_code))),
+        ("tax_rate", V::N(Some(m.tax_rate))),
+        ("schedule", V::T(Some(&m.schedule))),
+        ("requires_prescription", V::N(Some(i64::from(m.schedule != "otc")))),
+    ];
+    if let Some(p) = m.mrp_per_pack {
+        cols.push(("default_mrp", V::N(Some(p / m.pack_size))));
+    }
+    if let Some(id) = id {
+        known_medicine(tx, id).await?;
+        update(tx, "medicines", id, &cols).await?;
+        return Ok(id.to_owned());
     }
     let id = new_id();
     let code: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_uppercase() + &id[id.len() - 4..].to_uppercase();
-    insert(
-        tx,
-        "medicines",
-        &id,
-        &[
-            ("code", V::T(Some(&code))),
-            ("name", V::T(Some(name))),
-            ("generic_name", V::T(m.generic_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))),
-            ("form", V::T(Some(&m.form))),
-            ("pack_size", V::N(Some(m.pack_size))),
-            ("unit", V::T(Some(&m.unit))),
-            ("hsn_code", V::T(m.hsn_code.as_deref())),
-            ("tax_rate", V::N(Some(m.tax_rate))),
-            ("schedule", V::T(Some(&m.schedule))),
-            ("requires_prescription", V::N(Some(i64::from(m.schedule != "otc")))),
-            ("storage", V::T(Some("normal"))),
-            ("reorder_level", V::N(Some(m.reorder_level.max(0)))),
-            ("reorder_quantity", V::N(Some(m.reorder_quantity.max(0)))),
-            ("default_mrp", V::N(m.mrp_per_pack.map(|p| p / m.pack_size))),
-            ("is_active", V::N(Some(1))),
-        ],
-    )
-    .await?;
+    cols.extend([
+        ("code", V::T(Some(&code))),
+        ("storage", V::T(Some("normal"))),
+        ("reorder_level", V::N(Some(m.reorder_level.max(0)))),
+        ("reorder_quantity", V::N(Some(m.reorder_quantity.max(0)))),
+        ("is_active", V::N(Some(1))),
+    ]);
+    insert(tx, "medicines", &id, &cols).await?;
     if !m.barcodes.is_empty() {
         set_barcodes(tx, &id, &m.barcodes).await?;
     }
     Ok(id)
+}
+
+async fn known_medicine(tx: &mut Tx, id: &str) -> Result<()> {
+    let q = tx.sql("SELECT id FROM medicines WHERE id = ? AND deleted_at IS NULL");
+    sqlx::query_scalar::<_, String>(&q).bind(id).fetch_optional(&mut *tx.tx).await?.map(|_| ()).ok_or(StoreError::NotFound)
+}
+
+/// Take a medicine nobody stocks any more off the list. What was sold and prescribed stays.
+pub async fn stop_medicine(tx: &mut Tx, id: &str) -> Result<()> {
+    known_medicine(tx, id).await?;
+    let q = tx.sql(
+        "SELECT CAST(COALESCE(SUM(qty_available + qty_reserved + qty_damaged + qty_quarantine), 0) AS BIGINT) FROM stock WHERE medicine_id = ? AND deleted_at IS NULL",
+    );
+    let left: i64 = sqlx::query_scalar(&q).bind(id).fetch_one(&mut *tx.tx).await?;
+    if left > 0 {
+        return Err(StoreError::Conflict(format!("{left} are still in stock. Sell them, send them back or write them off first.")));
+    }
+    update(tx, "medicines", id, &[("is_active", V::N(Some(0)))]).await
 }
 
 /// The barcodes of a medicine, all of them: ones left out are taken off. One barcode belongs to one medicine.
@@ -513,6 +543,11 @@ fn clean(s: &Option<String>) -> Option<&str> {
 }
 
 pub async fn add_supplier(tx: &mut Tx, s: &SupplierIn) -> Result<String> {
+    save_supplier(tx, None, s).await
+}
+
+/// Add a supplier, or change one (`id`).
+pub async fn save_supplier(tx: &mut Tx, id: Option<&str>, s: &SupplierIn) -> Result<String> {
     let name = s.name.trim();
     if name.is_empty() {
         return Err(StoreError::Invalid("Give the supplier's name".into()));
@@ -522,21 +557,17 @@ pub async fn add_supplier(tx: &mut Tx, s: &SupplierIn) -> Result<String> {
     {
         return Err(StoreError::Invalid("A GSTIN has 15 characters".into()));
     }
+    let gstin = clean(&s.gstin).map(|g| g.to_uppercase());
+    let mut cols = vec![("name", V::T(Some(name))), ("gstin", V::T(gstin.as_deref())), ("phone", V::T(clean(&s.phone))), ("address", V::T(clean(&s.address)))];
+    if let Some(id) = id {
+        let q = tx.sql("SELECT id FROM suppliers WHERE id = ? AND deleted_at IS NULL");
+        let known: Option<String> = sqlx::query_scalar(&q).bind(id).fetch_optional(&mut *tx.tx).await?;
+        update(tx, "suppliers", &known.ok_or(StoreError::NotFound)?, &cols).await?;
+        return Ok(id.to_owned());
+    }
     let id = new_id();
-    insert(
-        tx,
-        "suppliers",
-        &id,
-        &[
-            ("name", V::T(Some(name))),
-            ("gstin", V::T(clean(&s.gstin).map(|g| g.to_uppercase()).as_deref())),
-            ("phone", V::T(clean(&s.phone))),
-            ("address", V::T(clean(&s.address))),
-            ("is_active", V::N(Some(1))),
-            ("created_at", V::N(Some(now_ms()))),
-        ],
-    )
-    .await?;
+    cols.extend([("is_active", V::N(Some(1))), ("created_at", V::N(Some(now_ms())))]);
+    insert(tx, "suppliers", &id, &cols).await?;
     Ok(id)
 }
 

@@ -1365,13 +1365,29 @@ async fn tell_doctor(tx: &mut Tx, order_id: &str, kind: &str, title: &str, body:
     Ok(())
 }
 
+const SECOND: &str = "lab.require_second_verifier";
+
+/// Must someone else verify what a person typed? A lab with one technician turns this off.
+pub async fn second_verifier(db: &Db) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    let v = tx.setting(SECOND).await?;
+    tx.rollback().await?;
+    Ok(v.is_none_or(|v| v != "0"))
+}
+
+pub async fn set_second_verifier(db: &Db, on: bool) -> Result<()> {
+    let mut tx = db.begin().await?;
+    tx.set_setting(SECOND, if on { "1" } else { "0" }).await?;
+    tx.commit().await
+}
+
 /// Verify every entered result. With "second verifier" on (the default), the person who typed a value cannot verify it.
 pub async fn verify(db: &Db, order_id: &str, user_id: &str) -> Result<Order> {
     let mut tx = db.begin().await?;
     if status_of(&mut tx, order_id).await? != "to_verify" {
         return Err(StoreError::Conflict("Enter every result before verifying".into()));
     }
-    let second = tx.setting("lab.require_second_verifier").await?.is_none_or(|v| v != "0");
+    let second = tx.setting(SECOND).await?.is_none_or(|v| v != "0");
     let entered: Vec<(String, Option<String>)> =
         sqlx::query_as(&tx.sql("SELECT id, entered_by FROM lab_results WHERE lab_order_id = ? AND status = 'entered' AND deleted_at IS NULL"))
             .bind(order_id)

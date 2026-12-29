@@ -202,7 +202,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
 
     // Desktop app: keep a connected clinic PC in step with ClinicFlow online (doc 03).
     if a.first_run_setup {
-        tokio::spawn(clinicflow_api::sync::forever(tenants.clone()));
+        tokio::spawn(clinicflow_api::sync::forever(tenants.clone(), a.data.join("files")));
     }
 
     let max_discount_pct = std::env::var("MAX_DISCOUNT_PCT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);

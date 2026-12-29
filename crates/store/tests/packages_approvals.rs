@@ -64,7 +64,7 @@ async fn package_bill_and_refund_approval() {
     assert_eq!(packages::list(&db, Some("other")).await.unwrap().len(), 1);
 
     // Joseph is billed the package with his visit, in cash.
-    let ready = billing::ready_to_bill(&db).await.unwrap();
+    let ready = billing::ready_to_bill(&db, None).await.unwrap();
     let joseph = ready.iter().find(|r| r.patient_name == "Joseph Varghese").unwrap();
     let mut tx = db.begin().await.unwrap();
     let out = billing::counter_bill(

@@ -340,6 +340,7 @@ fn Shell(session: Session) -> impl IntoView {
     load_due();
     crate::live::refresh(&["tasks"], 300, load_due);
 
+    let signed_helper = session.user.helper.is_some();
     // My check-in, and for a manager how many days wait: both beside the menu.
     let mine = RwSignal::new(None::<pages::attendance::Mine>);
     let waiting = RwSignal::new(0_i64);
@@ -356,6 +357,20 @@ fn Shell(session: Session) -> impl IntoView {
         };
         load();
         crate::live::refresh(&["attendance_punches", "attendance_requests"], 300, load);
+    }
+
+    // On a clinic PC that is not in step with ClinicFlow online: everybody sees it, not only the admin.
+    let notice = RwSignal::new(None::<String>);
+    if !signed_helper {
+        let load = move || {
+            spawn_local(async move {
+                if let Ok(v) = api::get::<serde_json::Value>("/sync/notice").await {
+                    notice.set(v["notice"].as_str().map(String::from));
+                }
+            })
+        };
+        load();
+        crate::live::refresh(&[], 300, load);
     }
 
     let leave = Callback::new(move |()| {
@@ -526,6 +541,7 @@ fn Shell(session: Session) -> impl IntoView {
                     <div class="helping" role="status"><span>{format!("ClinicFlow team, as {name}. {}", if look { "You can look but not change anything." } else { "What you change is real." })}</span>
                         <button class="btn small" on:click=sign_out>"Leave"</button></div>
                 })}
+                {move || notice.get().map(|n| view! { <p class="note warn" role="status">{n}</p> })}
                 {(!helping).then(|| view! { <pages::attendance::AttendanceStrip mine=mine/> })}
                 {move || match page.get() {
                     Page::Today => view! { <pages::today::Today/> }.into_any(),
