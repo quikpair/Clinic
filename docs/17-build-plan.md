@@ -107,6 +107,9 @@ Nothing here is used by a clinic yet.
 | 66 | Deployment page in super admin (mock-up `super-admin-deployment.html`) | Built 2026-12-26. What is live, what is new on GitHub, Deploy, Go back, past deployments. The server builds it itself (`deploy/deploy.sh`), without GitHub Actions. Not yet: the one-time setup on the server (`deploy/README.md`) |
 | 67 | Attendance (mock-up `attendance.html`, doc 13 step 1) | Built 2026-12-26. Module `hrm`, permission `hrm.attendance` (administrators; others when Settings › Roles allows). Settings › Clinics: each clinic's place and radius (50 to 1,000 m). **Attendance** for every staff member: Check in and Check out only inside their own clinic's circle, decided on the server with its own clock; refused tries are kept. A forgotten check-out is asked about 15 minutes after the shift, closed after 2 hours as the shift end, and waits under Staff › To review; the person can say when they left; nobody but a company admin decides about their own time. **Staff:** Today, Month (Excel), Shifts with weekly off. Exact points are blanked after 90 days. Leave, holidays, the desk screen with PIN and salary are later steps. Not tried on a real Android phone or iPhone yet; the Android app needs a new release to ask for location |
 | 68 | More reports | Built 2026-12-26 inside the agreed Reports screen. New: bookings, patient list, age and gender, areas, diagnoses, profit and loss, expenses, lab tests, scans, medicine profit, stock and expiry, to reorder, H1 and X register, staff work, attendance. One list (`clinicflow_domain::report::REPORTS`) says who sees each; the server, the page and the AI assistant read it. The lab manager and the radiologist see their own department's report. Profit and loss is on money moved; rent and salaries count only when taken out of an account by hand, until the expenses module (`14-expenses.md`) |
+| 69 | Expenses (doc 14) | Built 2026-12-29. Module `expenses`, permissions `expenses.create` and `expenses.approve`. Bills paid now or to pay, a photo of the bill, approval above an amount, bills that come every month, paid from an account or one's own drawer, and turning an old account move into an expense. Only paid ones count in the accounts and reports |
+| 70 | Leave, holidays, roster, staff record, salary (doc 13 steps 3 and 4) | Built 2026-12-29. **Attendance** also shows the week ahead, one's own leave and salary slips. **Staff:** Leave (answer, give, holidays, kinds), Roster, Records (dates, bank account sealed, documents with a reminder 30 days before they run out), Salary (pay from a month on, advances, the month from draft to approved to paid, slip as PDF). Approving closes the month. Salary is for company admins and accountants, is never copied to clinic PCs, and is in no export or AI answer. No real clinic month was compared yet |
+| 71 | Daily counter, sync and super admin repairs | Built 2026-12-29. Billing any earlier visit, bills put aside, token slip, a second verifier in the lab, changing medicines and suppliers. A PC says when it is out of step, can be connected again, and sends and fetches files. Tried for real between two servers on PostgreSQL: work done on the PC while the cloud was off arrived after it came back. Super admin: more admins, change password, each company's PCs |
 
 ## Port of the whole current app
 
@@ -147,7 +150,17 @@ Order of the port, each with its screens from the agreed mock-ups:
 
 ## Left out of the port (checked against the code on 2026-12-24)
 
-The "Not yet" notes in the table were true when each row was written; most have been done since. Everything else of today's app is ported; this list is what is not.
+The "Not yet" notes in the table were true when each row was written; most have been done since. The daily work of today's app is ported; this list is what is not
+(checked again against the old app on 2026-12-29).
+
+- **Clinic PCs:** the cloud's Activity page does not show work done on a PC; no backup or restore from the PC's own screen;
+  the licence is not signed, so there is no limit on how long a PC works offline; PCs do not find each other on the
+  local network by themselves.
+- **Super admin:** no two-step sign-in yet.
+- **ABDM:** never tried against the real sandbox, only against our stand-in.
+- **Smaller:** a link to share a lab report, adding a family member in the patient portal, a radiology day by room, a list
+  of referring doctors to manage, the running text line on the TV.
+- **Staff:** the attendance screen with PIN and staff who never sign in (doc 13).
 
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Left out for good (decided 2026-12-24):** commission to outside referring doctors; medical ethics rules in India forbid doctors taking it.
