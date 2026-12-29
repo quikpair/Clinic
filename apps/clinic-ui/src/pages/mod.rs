@@ -15,6 +15,7 @@ pub mod devices;
 pub mod doctor_tools;
 pub mod doctors;
 pub mod drawer;
+pub mod expenses;
 pub mod imports;
 pub mod lab;
 mod letters;

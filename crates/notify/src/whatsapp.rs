@@ -1115,6 +1115,9 @@ impl WhatsApp {
                     if t.has_module("pharmacy") {
                         n += stock_alerts::morning(&db, now_ms()).await?;
                     }
+                    if t.has_module("expenses") {
+                        n += clinicflow_store::repo::expenses::sweep(&db, now_ms()).await?;
+                    }
                     if t.has_module("hrm") {
                         n += attendance::sweep(&db, now_ms()).await?;
                     }

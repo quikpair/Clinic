@@ -21,6 +21,7 @@ pub mod demo;
 pub mod doctor_tools;
 pub mod doctors;
 pub mod encounters;
+pub mod expenses;
 pub mod export;
 pub mod feedback;
 pub mod fhir;

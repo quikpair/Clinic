@@ -712,7 +712,7 @@ pub async fn reserve_mrn_block(db: &Db, size: i64) -> Result<(i64, i64)> {
 
 // ---------- files (their rows are copied like any other; the file itself goes on its own) ----------
 
-/// A patient's file kept on this computer only.
+/// A file (a patient's, or the photo of a bill) kept on this computer only.
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct FileHere {
     pub id: String,

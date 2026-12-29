@@ -43,6 +43,7 @@ pub const KINDS: [(&str, &str, &[&str]); 7] = [
             "refund_approvals",
             "cash_shifts",
             "expenses",
+            "recurring_expenses",
             "payouts",
             "credit_accounts",
             "payment_accounts",

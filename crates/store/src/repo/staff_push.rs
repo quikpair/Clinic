@@ -30,7 +30,12 @@ const GROUPS: [Group; 9] = [
         kinds: &["booking.", "appointment.", "time_off."],
         roles: &[Receptionist, BookingOperator, Doctor, BillingStaff, Accountant],
     },
-    Group { key: "money", label: "Bills, payments and refunds", kinds: &["billing.", "payment."], roles: &[BillingStaff, Accountant, Receptionist] },
+    Group {
+        key: "money",
+        label: "Bills, payments and refunds",
+        kinds: &["billing.", "payment.", "expense."],
+        roles: &[BillingStaff, Accountant, Receptionist],
+    },
     Group {
         key: "pharmacy",
         label: "Prescriptions and stock",
@@ -61,6 +66,8 @@ fn words(kind: &str) -> &'static str {
         "time_off.decided" => "Your time off was answered",
         "billing.ready" => "A patient is ready to pay",
         "billing.refund_approval" => "Refund to approve",
+        "expense.approve" => "Expense to approve",
+        "expense.due" => "Bills to pay today",
         "payment.online" => "Online payment news",
         "pharmacy.prescription" => "New prescription",
         "pharmacy.order_approval" => "Purchase order to approve",

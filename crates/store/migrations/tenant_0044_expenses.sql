@@ -10,11 +10,7 @@ ALTER TABLE expenses ADD COLUMN due_day TEXT;
 ALTER TABLE expenses ADD COLUMN gst_amount BIGINT;                     -- inside amount
 ALTER TABLE expenses ADD COLUMN decided_by TEXT;
 ALTER TABLE expenses ADD COLUMN cancel_reason TEXT;
-ALTER TABLE expenses ADD COLUMN file_disk TEXT;
-ALTER TABLE expenses ADD COLUMN file_node TEXT;
-ALTER TABLE expenses ADD COLUMN file_path TEXT;
-ALTER TABLE expenses ADD COLUMN file_mime TEXT;
-ALTER TABLE expenses ADD COLUMN file_name TEXT;
+ALTER TABLE expenses ADD COLUMN document_id TEXT;                      -- the photo of the bill, in documents
 CREATE INDEX IF NOT EXISTS expenses_status ON expenses (status, spent_at);
 
 -- Rent, internet, AMC: made each month as "to pay".

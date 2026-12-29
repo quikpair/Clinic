@@ -296,7 +296,8 @@ struct Upload {
     name: String,
 }
 
-const MIMES: [(&str, &str); 5] = [("application/pdf", "pdf"), ("image/jpeg", "jpg"), ("image/png", "png"), ("image/webp", "webp"), ("image/heic", "heic")];
+pub(crate) const MIMES: [(&str, &str); 5] =
+    [("application/pdf", "pdf"), ("image/jpeg", "jpg"), ("image/png", "png"), ("image/webp", "webp"), ("image/heic", "heic")];
 
 /// The file is the request body; its type is the Content-Type header; the rest comes in the query.
 async fn upload(

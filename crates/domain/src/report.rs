@@ -79,7 +79,7 @@ pub const REPORTS: &[Report] = &[
     report("Patients", "diagnoses", "Diagnoses", "what patients were diagnosed with", &[], ALL),
     report("Patients", "feedback", "Feedback", "patients' ratings", &["patient_portal", "whatsapp"], ALL),
     report("Money", "profit", "Profit and loss", "money in, money out and what is left, month by month", &["billing"], ALL),
-    report("Money", "expenses", "Expenses", "petty cash and other payments out", &["billing"], ALL),
+    report("Money", "expenses", "Expenses", "rent, bills, petty cash and other payments out", &["billing"], ALL),
     report("Money", "services", "Services", "each service", &["billing"], ALL),
     report("Money", "gst", "GST", "GST", &["billing"], ALL),
     report("Money", "discounts", "Discounts", "discounts", &["billing"], ALL),

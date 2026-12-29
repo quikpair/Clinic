@@ -579,15 +579,22 @@ pub(super) async fn expenses(db: &Db, p: &Period) -> Result<Table> {
     let (a, b) = p.ms();
     /// when, kind, amount, what for, by whom
     type Spent = (i64, String, i64, Option<String>, Option<String>);
-    let petty: Vec<Spent> = ask!(
+    type Written = (i64, String, i64, Option<String>, Option<String>, String, Option<String>);
+    let written: Vec<Written> = ask!(
         db,
         p,
-        "SELECT e.spent_at, e.category, e.amount, e.note, u.name FROM expenses e LEFT JOIN users u ON u.id = e.spent_by \
-         WHERE e.deleted_at IS NULL AND e.spent_at >= ? AND e.spent_at < ? AND (? IS NULL OR e.clinic_id = ?)",
+        "SELECT e.spent_at, e.category, e.amount, e.note, u.name, e.source, e.paid_to FROM expenses e LEFT JOIN users u ON u.id = e.spent_by \
+         WHERE e.deleted_at IS NULL AND e.status = 'paid' AND e.spent_at >= ? AND e.spent_at < ? AND (? IS NULL OR e.clinic_id = ?)",
         a,
         b
     );
-    let mut list: Vec<(Spent, &str)> = petty.into_iter().map(|r| (r, "Petty cash")).collect();
+    let mut list: Vec<(Spent, &str)> = written
+        .into_iter()
+        .map(|(at, kind, n, note, by, source, to)| {
+            let why = [to, note].into_iter().flatten().collect::<Vec<_>>().join(", ");
+            ((at, kind, n, (!why.is_empty()).then_some(why), by), if source == "drawer" { "Petty cash" } else { "Expenses" })
+        })
+        .collect();
     list.extend(paid_by_hand(db, p).await?.into_iter().map(|(at, amount, note, by)| ((at, "Other".to_string(), amount, note, by), "From an account")));
     list.sort_by_key(|r| std::cmp::Reverse(r.0.0));
     let mut kinds: BTreeMap<String, i64> = BTreeMap::new();
@@ -598,7 +605,7 @@ pub(super) async fn expenses(db: &Db, p: &Period) -> Result<Table> {
     kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
     let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} {}", Paise(*n))).collect();
     let mut note = if kinds.is_empty() { String::new() } else { format!("By kind: {}. ", kinds.join(", ")) };
-    note.push_str("Petty cash from the drawer");
+    note.push_str("Petty cash and paid expenses");
     note.push_str(match p.clinic {
         Some(_) => " of this clinic. Money paid out of the bank and other accounts is only in All clinics.",
         None => ", and money paid out of an account by hand. Payments to suppliers and doctors are in Profit and loss.",
@@ -619,7 +626,7 @@ pub(super) async fn profit(db: &Db, p: &Period) -> Result<Table> {
         "Card and online charges",
         "Paid to suppliers",
         "Paid to doctors",
-        "Petty cash",
+        "Expenses and petty cash",
         "Other money paid out",
     ];
     let (a, b) = p.ms();
@@ -630,7 +637,7 @@ pub(super) async fn profit(db: &Db, p: &Period) -> Result<Table> {
         (1, "refunded_at", "-amount", format!("refunds WHERE {own}")),
         (2, "paid_at", "-charge_amount", format!("payments WHERE status = 'completed' AND {own}")),
         (4, "paid_at", "-amount", format!("payouts WHERE {own}")),
-        (5, "spent_at", "-amount", format!("expenses WHERE {own}")),
+        (5, "spent_at", "-amount", format!("expenses WHERE status = 'paid' AND {own}")),
     ];
     for (line, at, amount, rest) in by_clinic {
         let rows: Vec<(i64, i64)> = ask!(db, p, format!("SELECT {at}, {amount} FROM {rest} {at} >= ? AND {at} < ? AND (? IS NULL OR clinic_id = ?)"), a, b);
@@ -680,11 +687,11 @@ pub(super) async fn profit(db: &Db, p: &Period) -> Result<Table> {
     let rows = LINES.iter().enumerate().filter(|(i, _)| shown(*i)).map(|(i, name)| line(name, sums[i].clone())).collect();
     let note = match p.clinic {
         None => {
-            "By the day money was received or paid, not billed. Other money paid out is what was taken out of an account by hand, such as rent and salaries, \
-             and also anything the owner took out. Money put into an account by hand is not counted. Medicines in stock are not counted."
+            "By the day money was received or paid, not billed. Other money paid out is what was taken out of an account by hand, \
+             also anything the owner took out. Money put into an account by hand is not counted. Medicines in stock are not counted."
         }
         Some(_) => {
-            "By the day money was received or paid, not billed. For one clinic only: payments to suppliers, and rent and salaries paid from the bank, \
+            "By the day money was received or paid, not billed. For one clinic only: payments to suppliers, and money taken out of an account by hand, \
              are kept for all clinics together, so they are not taken off here. Someone who sees all clinics gets the full profit."
         }
     };

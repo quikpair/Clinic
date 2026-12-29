@@ -15,6 +15,7 @@ mod deploy;
 mod doctor_tools;
 mod doctors;
 mod download;
+mod expenses;
 mod export;
 mod fhir;
 mod fhir_export;
@@ -106,6 +107,7 @@ pub(crate) fn api() -> Router<AppState> {
         .merge(accounts::routes())
         .merge(payouts::routes())
         .merge(pay_online::routes())
+        .merge(expenses::routes())
         .merge(export::routes())
         .merge(doctor_tools::routes())
         .merge(booking_steps::routes())

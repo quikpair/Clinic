@@ -22,6 +22,7 @@ pub enum Page {
     Bills,
     Drawer,
     Payouts,
+    Expenses,
     Reports,
     Pharmacy,
     Stock,
@@ -54,6 +55,7 @@ impl Page {
             Page::Bills => "Bills",
             Page::Drawer => "Drawer",
             Page::Payouts => "Payouts",
+            Page::Expenses => "Expenses",
             Page::Reports => "Reports",
             Page::Pharmacy => "Pharmacy",
             Page::Stock => "Stock",
@@ -80,6 +82,7 @@ impl Page {
             Page::Bills => "receipt",
             Page::Drawer => "cash",
             Page::Payouts => "payout",
+            Page::Expenses => "receipt",
             Page::Reports => "chart",
             Page::Pharmacy => "pharmacy",
             Page::Stock => "stock",
@@ -93,7 +96,7 @@ impl Page {
 /// The menu, in the order of the day: the desk, the money, the departments, then the office.
 const GROUPS: [(&str, &[Page]); 4] = [
     ("Front desk", &[Page::Today, Page::Queue, Page::Vitals, Page::Consult, Page::Bookings, Page::Patients]),
-    ("Money", &[Page::Billing, Page::Bills, Page::Drawer, Page::Payouts]),
+    ("Money", &[Page::Billing, Page::Bills, Page::Drawer, Page::Payouts, Page::Expenses]),
     ("Departments", &[Page::Lab, Page::Scans, Page::Pharmacy, Page::Stock]),
     ("Office", &[Page::Attendance, Page::Staff, Page::Reports, Page::WhatsApp, Page::Tasks, Page::TimeOff, Page::Settings]),
 ];
@@ -128,6 +131,9 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("billing") && s.is(&["accountant"]) {
         v.push(Page::Payouts);
+    }
+    if s.has("expenses") && (s.can("expenses.create") || s.can("expenses.approve")) {
+        v.push(Page::Expenses);
     }
     if s.has("laboratory") && s.is(&["lab_technician", "lab_manager"]) {
         v.push(Page::Lab);
@@ -559,6 +565,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
                     Page::Bills => view! { <pages::bills::BillsPage/> }.into_any(),
                     Page::Drawer => view! { <pages::drawer::DrawerPage/> }.into_any(),
+                    Page::Expenses => view! { <pages::expenses::ExpensesPage/> }.into_any(),
                     Page::Payouts => view! { <pages::payouts::PayoutsPage/> }.into_any(),
                     Page::Reports => view! { <pages::reports::ReportsPage/> }.into_any(),
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),
