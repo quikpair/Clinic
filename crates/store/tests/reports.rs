@@ -230,8 +230,8 @@ async fn more(db: &Db, p: &Period, clinic: &str) {
     // One clinic does not see what the company pays.
     let own = Period { clinic: Some(clinic.into()), ..p.clone() };
     let t = reports::table(db, "profit", &own).await.unwrap();
-    assert!(cell(&t, "Paid to suppliers", 1).is_none() && cell(&t, "Other money paid out", 1).is_none() && cell(&t, "Petty cash", 1).is_some());
-    assert_eq!((&whole.totals[0], &t.totals[0]), (&Cell::Text("Profit or loss".into()), &Cell::Text("Left, before suppliers and rent".into())));
+    assert!(cell(&t, "Paid to suppliers", 1).is_none() && cell(&t, "Other money paid out", 1).is_none() && cell(&t, "Expenses and petty cash", 1).is_some());
+    assert_eq!((&whole.totals[0], &t.totals[0]), (&Cell::Text("Profit or loss".into()), &Cell::Text("Left, before suppliers".into())));
     assert!(!reports::table(db, "expenses", &own).await.unwrap().rows.iter().any(|r| r[2] == Cell::Text("Rent".into())));
     // A column for each month, the year's end included, then the total.
     let year = Period { from: "2025-11-15".into(), to: "2026-02-03".into(), clinic: None };

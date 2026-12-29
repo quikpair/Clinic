@@ -163,7 +163,7 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("hrm") {
         v.push(Page::Attendance);
-        if s.can("hrm.attendance") {
+        if ["hrm.attendance", "hrm.leave", "hrm.staff", "hrm.payroll"].iter().any(|p| s.can(p)) {
             v.push(Page::Staff);
         }
     }
@@ -354,15 +354,28 @@ fn Shell(session: Session) -> impl IntoView {
         pages::attendance::watch(mine);
     }
     if allowed.contains(&Page::Staff) {
+        // Attendance to review, and leave to answer.
+        let ask = StoredValue::new(
+            [("hrm.attendance", "/staff-attendance/waiting"), ("hrm.leave", "/staff-leave/waiting")]
+                .into_iter()
+                .filter(|(p, _)| session.can(p))
+                .map(|(_, u)| u)
+                .collect::<Vec<_>>(),
+        );
         let load = move || {
             spawn_local(async move {
-                if let Ok(d) = api::get::<api::Data<i64>>("/staff-attendance/waiting").await {
-                    waiting.set(d.data);
+                let mut n = 0;
+                for url in ask.get_value() {
+                    match api::get::<api::Data<i64>>(url).await {
+                        Ok(d) => n += d.data,
+                        Err(_) => return,
+                    }
                 }
+                waiting.set(n);
             })
         };
         load();
-        crate::live::refresh(&["attendance_punches", "attendance_requests"], 300, load);
+        crate::live::refresh(&["attendance_punches", "attendance_requests", "leave_requests"], 300, load);
     }
 
     // On a clinic PC that is not in step with ClinicFlow online: everybody sees it, not only the admin.

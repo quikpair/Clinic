@@ -248,7 +248,7 @@ fn check(e: &ExpenseIn, who: &Who, kinds: &[String]) -> Result<()> {
     if e.clinic_id.is_empty() || !who.sees(&e.clinic_id) {
         return say("Choose the clinic");
     }
-    if !kinds.iter().any(|k| *k == e.category) {
+    if !kinds.contains(&e.category) {
         return say("Choose what it was for");
     }
     if e.amount <= 0 {
@@ -438,6 +438,7 @@ pub async fn cancel(tx: &mut Tx, who: &Who, id: &str, reason: &str) -> Result<()
 }
 
 /// Money the salary module pays: already decided there. Returns its id.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn record(
     tx: &mut Tx,
     clinic: &str,

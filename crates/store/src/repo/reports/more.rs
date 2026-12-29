@@ -607,7 +607,7 @@ pub(super) async fn expenses(db: &Db, p: &Period) -> Result<Table> {
     let mut note = if kinds.is_empty() { String::new() } else { format!("By kind: {}. ", kinds.join(", ")) };
     note.push_str("Petty cash and paid expenses");
     note.push_str(match p.clinic {
-        Some(_) => " of this clinic. Money paid out of the bank and other accounts is only in All clinics.",
+        Some(_) => " of this clinic. Money taken out of an account by hand is only in All clinics.",
         None => ", and money paid out of an account by hand. Payments to suppliers and doctors are in Profit and loss.",
     });
     let rows = list
@@ -697,7 +697,7 @@ pub(super) async fn profit(db: &Db, p: &Period) -> Result<Table> {
     };
     let mut t = Table::new(&columns, rows, note);
     let left = (0..months.len()).map(|m| sums.iter().map(|s| s[m]).sum()).collect();
-    t.totals = line(if p.clinic.is_none() { "Profit or loss" } else { "Left, before suppliers and rent" }, left);
+    t.totals = line(if p.clinic.is_none() { "Profit or loss" } else { "Left, before suppliers" }, left);
     Ok(t)
 }
 

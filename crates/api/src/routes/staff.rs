@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/my/leave/{id}/cancel", post(take_back))
         .route("/my/slips", get(my_slips))
         .route("/my/slips/{run}", get(my_slip))
+        .route("/staff-people", get(everyone))
         .route("/staff-leave", get(board))
         .route("/staff-leave/waiting", get(waiting))
         .route("/staff-leave/give", post(give))
@@ -127,6 +128,14 @@ async fn my_slip(State(s): State<AppState>, a: Auth, Path(run): Path<String>) ->
     themself(&a)?;
     let (name, bytes) = payroll::slip(&a.db, &run, &a.user.id, true).await?;
     paper_link(&s, &a.tenant.slug, name, bytes)
+}
+
+/// Names to choose from, for whoever manages any part of this.
+async fn everyone(a: Auth) -> ApiResult<Json<Value>> {
+    let p = if a.can(Permission::HrmLeave) { Permission::HrmLeave } else { Permission::HrmStaff };
+    let s = manager(&a, p).await?;
+    let v: Vec<Value> = att::shift_board(&a.db, &s, now_ms()).await?.people.into_iter().map(|p| json!({"id": p.id, "name": p.name, "role": p.role})).collect();
+    ok(v)
 }
 
 async fn board(a: Auth) -> ApiResult<Json<Value>> {

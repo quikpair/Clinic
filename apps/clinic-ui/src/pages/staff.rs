@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
 
-const TABLES: &[&str] = &["attendance_punches", "attendance_requests", "staff_shifts", "shifts"];
+const TABLES: &[&str] = &["attendance_punches", "attendance_requests", "staff_shifts", "shifts", "leave_requests", "holidays", "roster_entries"];
 const DAY_MS: i64 = 86_400_000;
 /// India is 5 h 30 min ahead.
 const AHEAD_MS: i64 = 19_800_000;
@@ -57,6 +57,7 @@ struct MonthRow {
     name: String,
     role: String,
     half_days: i64,
+    leave_halves: i64,
     late_days: i64,
     worked_min: i64,
     overtime_min: i64,
@@ -98,17 +99,36 @@ struct Look {
 
 #[component]
 pub fn Staff() -> impl IntoView {
-    let tab = RwSignal::new("today");
+    let can = |p: &str| expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.can(p)));
+    let salary = can("hrm.payroll");
+    let tabs: Vec<(&'static str, &'static str)> = [
+        ("today", "Today", "hrm.attendance"),
+        ("month", "Month", "hrm.attendance"),
+        ("leave", "Leave", "hrm.leave"),
+        ("roster", "Roster", "hrm.attendance"),
+        ("shifts", "Shifts", "hrm.attendance"),
+        ("records", "Records", "hrm.staff"),
+        ("salary", "Salary", "hrm.payroll"),
+    ]
+    .into_iter()
+    .filter(|t| can(t.2))
+    .map(|t| (t.0, t.1))
+    .collect();
+    let tab = RwSignal::new(tabs.first().map(|t| t.0).unwrap_or("today"));
     view! {
         <div class="page">
             <div class="tabs" role="radiogroup" aria-label="Show">
-                {[("today", "Today"), ("month", "Month"), ("shifts", "Shifts")].into_iter().map(|(k, label)| view! {
+                {tabs.into_iter().map(|(k, label)| view! {
                     <button class="tab" role="radio" aria-checked=move || (tab.get() == k).to_string() class:on=move || tab.get() == k on:click=move |_| tab.set(k)>{label}</button>
                 }).collect_view()}
             </div>
             {move || match tab.get() {
                 "month" => view! { <Month/> }.into_any(),
                 "shifts" => view! { <Shifts/> }.into_any(),
+                "leave" => view! { <super::leave::LeaveTab/> }.into_any(),
+                "roster" => view! { <super::leave::RosterTab/> }.into_any(),
+                "records" => view! { <super::salary::RecordsTab see_bank=salary/> }.into_any(),
+                "salary" => view! { <super::salary::SalaryTab/> }.into_any(),
                 _ => view! { <Today/> }.into_any(),
             }}
         </div>
@@ -137,7 +157,8 @@ fn Today() -> impl IntoView {
                 ("Late today", count(&|p| p.late_min > 0)),
                 ("Not come", count(&|p| p.state == "absent")),
                 ("Gone home", count(&|p| p.state == "gone")),
-                ("Off", count(&|p| p.state == "off")),
+                ("On leave", count(&|p| p.state == "leave")),
+                ("Off", count(&|p| p.state == "off" || p.state == "holiday")),
             ];
             let mut clinics: Vec<&str> = b.people.iter().map(|p| p.clinic.as_str()).collect();
             clinics.sort_unstable();
@@ -205,6 +226,8 @@ fn person_row(
         "gone" => ("", "Gone home".into()),
         "absent" => ("bad", "Not come".into()),
         "off" => ("", p.note.clone().map(|_| "Clinic closed".to_owned()).unwrap_or_else(|| "Weekly off".into())),
+        "leave" => ("info", p.note.clone().unwrap_or_else(|| "On leave".into())),
+        "holiday" => ("", p.note.clone().unwrap_or_else(|| "Holiday".into())),
         "later" => ("", "Not yet".into()),
         _ => ("", "Not in".into()),
     };
@@ -402,6 +425,8 @@ fn mark(s: Status) -> (&'static str, &'static str, &'static str) {
         Status::Late => ("L", "L", "Late"),
         Status::Half => ("H", "½", "Half day"),
         Status::Absent => ("A", "A", "Absent"),
+        Status::Leave => ("V", "V", "Leave"),
+        Status::Holiday => ("V", "F", "Holiday"),
         Status::Off => ("O", "–", "Off"),
         Status::Review => ("R", "!", "To review"),
         Status::None => ("", "", ""),
@@ -417,16 +442,17 @@ fn cell(s: &str) -> String {
 fn csv(rows: &[MonthRow]) -> String {
     let hours = |m: i64| format!("{:.2}", m as f64 / 60.0);
     let days: Vec<String> = rows.first().map(|r| r.days.iter().map(|d| d.day.clone()).collect()).unwrap_or_default();
-    let mut out = String::from("Name,Role,Days worked,Late days,Hours,Overtime hours,Forgot to check out");
+    let mut out = String::from("Name,Role,Days worked,Leave days,Late days,Hours,Overtime hours,Forgot to check out");
     for d in &days {
         out.push_str(&format!(",{d}"));
     }
     for r in rows {
         out.push_str(&format!(
-            "\r\n{},{},{},{},{},{},{}",
+            "\r\n{},{},{},{},{},{},{},{}",
             cell(&r.name),
             cell(&r.role),
             r.half_days as f64 / 2.0,
+            r.leave_halves as f64 / 2.0,
             r.late_days,
             hours(r.worked_min),
             hours(r.overtime_min),
@@ -509,7 +535,7 @@ fn Month() -> impl IntoView {
                             }).collect_view()}</tr> }
                     }).collect_view()}</tbody>
                 </table></div>
-                <div class="month-key">{[Status::Present, Status::Late, Status::Half, Status::Absent, Status::Off, Status::Review].into_iter().map(|s| {
+                <div class="month-key">{[Status::Present, Status::Late, Status::Half, Status::Absent, Status::Leave, Status::Holiday, Status::Off, Status::Review].into_iter().map(|s| {
                     let (class, sign, word) = mark(s);
                     view! { <span><i class=format!("mday {class}")>{sign}</i>{word}</span> }
                 }).collect_view()}</div>

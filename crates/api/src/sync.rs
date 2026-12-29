@@ -145,13 +145,12 @@ pub async fn forever(tenants: Tenants, files: std::path::PathBuf) {
     loop {
         if let Ok(list) = tenants.all_active().await {
             for t in list {
-                if let Ok(db) = tenants.db(&t).await {
-                    if let Ok(Some(_)) = run_once(&tenants, &t, &db).await
-                        && let Ok(Some(link)) = link(&tenants, &db).await
-                        && let Err(e) = send_files(&files, &db, &link).await
-                    {
-                        tracing::warn!(error = %e, "files not sent");
-                    }
+                if let Ok(db) = tenants.db(&t).await
+                    && let Ok(Some(_)) = run_once(&tenants, &t, &db).await
+                    && let Ok(Some(link)) = link(&tenants, &db).await
+                    && let Err(e) = send_files(&files, &db, &link).await
+                {
+                    tracing::warn!(error = %e, "files not sent");
                 }
             }
         }

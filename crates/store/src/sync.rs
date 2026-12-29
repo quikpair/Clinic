@@ -124,6 +124,7 @@ pub async fn tables(db: &Db) -> Result<BTreeMap<String, Table>> {
 const STAMP: &str = "CASE WHEN synced_at IS NOT NULL AND synced_at > updated_at THEN synced_at ELSE updated_at END";
 
 /// Which rows to hand out.
+#[derive(Clone, Copy)]
 pub enum Rows<'a> {
     /// Changed by this device (a PC pushing its own work).
     MadeBy(&'a str),
@@ -163,19 +164,15 @@ pub async fn changed(db: &Db, t: &Table, since: i64, rows: Rows<'_>, limit: i64)
 /// [`changed`], never cut between rows with the same stamp (many rows changed by one statement): the next page
 /// starts after the last stamp and would miss the rest.
 async fn page(db: &Db, t: &Table, since: i64, rows: Rows<'_>, limit: i64) -> Result<(Vec<Map<String, Value>>, Option<i64>)> {
-    let again = match rows {
-        Rows::MadeBy(d) => Rows::MadeBy(d),
-        Rows::NotMadeBy(d) => Rows::NotMadeBy(d),
-    };
     let (out, last) = changed(db, t, since, rows, limit).await?;
     let Some(end) = last.filter(|_| out.len() as i64 >= limit) else { return Ok((out, last)) };
-    let (cmp, device) = match again {
+    let (cmp, device) = match rows {
         Rows::MadeBy(d) => ("=", d),
         Rows::NotMadeBy(d) => ("<>", d),
     };
     let q = db.sql(&format!("SELECT CAST(COUNT(*) AS BIGINT) FROM \"{}\" WHERE {STAMP} > ? AND {STAMP} <= ? AND updated_by_device {cmp} ?", t.name));
     let all: i64 = sqlx::query_scalar(&q).bind(since).bind(end).bind(device).fetch_one(db.pool()).await?;
-    if all <= out.len() as i64 { Ok((out, last)) } else { changed(db, t, since, again, all).await }
+    if all <= out.len() as i64 { Ok((out, last)) } else { changed(db, t, since, rows, all).await }
 }
 
 /// What happened to a batch of incoming rows.

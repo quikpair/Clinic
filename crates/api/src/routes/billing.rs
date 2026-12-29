@@ -49,7 +49,7 @@ async fn put_aside(a: Auth, Path(id): Path<String>, Json(b): Json<Why>) -> ApiRe
 /// Insurance and company accounts are kept by whoever settles them.
 fn keeps_accounts(a: &Auth) -> ApiResult<()> {
     a.module("billing")?;
-    Ok(a.require(Permission::CashViewAll)?)
+    a.require(Permission::CashViewAll)
 }
 
 async fn all_accounts(a: Auth) -> ApiResult<Json<Value>> {
