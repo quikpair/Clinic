@@ -46,7 +46,7 @@ const GROUPS: [Group; 9] = [
     Group { key: "scans", label: "Scans and reports", kinds: &["radiology."], roles: &[Doctor, RadiologyTechnician, Radiologist] },
     Group { key: "whatsapp", label: "WhatsApp chats", kinds: &["whatsapp."], roles: &[Receptionist, BookingOperator] },
     Group { key: "tasks", label: "Tasks for me", kinds: &["task."], roles: &Role::ALL },
-    Group { key: "attendance", label: "My attendance", kinds: &["attendance."], roles: &Role::ALL },
+    Group { key: "attendance", label: "My attendance, leave and salary", kinds: &["attendance.", "leave.", "salary.", "staff."], roles: &Role::ALL },
 ];
 
 fn group(kind: &str) -> Option<&'static str> {
@@ -87,6 +87,10 @@ fn words(kind: &str) -> &'static str {
         "attendance.closed" => "You were checked out",
         "attendance.request" => "Attendance to review",
         "attendance.decided" => "Your attendance was checked",
+        "leave.request" => "Leave to approve",
+        "leave.decided" => "Your leave was answered",
+        "staff.document" => "A staff document runs out",
+        "salary.slip" => "Your salary slip is ready",
         "record.opened" => "A patient's record was opened",
         k => match group(k) {
             Some("lab") => "Lab news",

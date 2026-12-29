@@ -1120,6 +1120,7 @@ impl WhatsApp {
                     }
                     if t.has_module("hrm") {
                         n += attendance::sweep(&db, now_ms()).await?;
+                        n += clinicflow_store::repo::payroll::sweep(&db, now_ms()).await?;
                     }
                     if t.has_module("patient_portal") || t.has_module("whatsapp") {
                         n += reminders::ask_feedback(&db, now_ms()).await?;

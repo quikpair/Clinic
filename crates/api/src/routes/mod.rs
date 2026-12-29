@@ -36,6 +36,7 @@ pub(crate) mod queue;
 pub(crate) mod radiology;
 mod reports;
 mod setup;
+mod staff;
 pub(crate) mod stock;
 mod sync;
 mod tasks;
@@ -114,6 +115,7 @@ pub(crate) fn api() -> Router<AppState> {
         .merge(ai::routes())
         .merge(tasks::routes())
         .merge(attendance::routes())
+        .merge(staff::routes())
         .merge(operations::routes())
         .merge(deploy::routes())
 }

@@ -547,7 +547,7 @@ pub async fn time_off(db: &Db, doctor_id: &str) -> Result<Vec<TimeOff>> {
     .await?)
 }
 
-async fn insert_exception(tx: &mut Tx, doctor_id: &str, t: &TimeOffInput, user: Option<&str>) -> Result<String> {
+pub(super) async fn insert_exception(tx: &mut Tx, doctor_id: &str, t: &TimeOffInput, user: Option<&str>) -> Result<String> {
     let (starts, ends) = period(t)?;
     let id = clinicflow_domain::new_id();
     let (hlc, dev) = stamp(tx);
@@ -614,7 +614,13 @@ pub async fn remove_time_off(db: &Db, scope: &Scope, doctor_id: &str, id: &str) 
     let Some(clinic) = clinic else { return Err(StoreError::NotFound) };
     check_clinic_choice(scope, &d, &clinic)?;
     let mut tx = db.begin().await?;
-    let (hlc, dev) = stamp(&tx);
+    drop_exception(&mut tx, id).await?;
+    tx.commit().await?;
+    time_off(db, doctor_id).await
+}
+
+pub(super) async fn drop_exception(tx: &mut Tx, id: &str) -> Result<()> {
+    let (hlc, dev) = stamp(tx);
     sqlx::query(&tx.sql("UPDATE schedule_exceptions SET deleted_at = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?"))
         .bind(now_ms())
         .bind(hlc)
@@ -622,9 +628,7 @@ pub async fn remove_time_off(db: &Db, scope: &Scope, doctor_id: &str, id: &str) 
         .bind(id)
         .execute(&mut *tx.tx)
         .await?;
-    tx.log("schedule_exceptions", id, "delete", &json!({})).await?;
-    tx.commit().await?;
-    time_off(db, doctor_id).await
+    tx.log("schedule_exceptions", id, "delete", &json!({})).await
 }
 
 // ---------------------------------------------------------------- doctors' requests

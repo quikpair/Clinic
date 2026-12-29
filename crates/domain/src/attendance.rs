@@ -315,6 +315,9 @@ pub enum Status {
     Late,
     Half,
     Absent,
+    /// On leave the whole day.
+    Leave,
+    Holiday,
     /// Weekly off, or the clinic is closed.
     Off,
     /// The shift has not begun, or there is no shift to miss.

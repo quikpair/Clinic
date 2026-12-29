@@ -12,7 +12,7 @@ pub mod outbox;
 pub mod plans;
 pub mod platform;
 pub mod repo;
-mod seal;
+pub mod seal;
 pub mod storage;
 pub mod sync;
 pub mod tenants;
