@@ -1,5 +1,6 @@
 //! What the API sends (only the fields the screens use).
 
+use clinicflow_domain::report::{REPORTS, Report};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -51,13 +52,9 @@ impl Session {
     pub fn is_admin(&self) -> bool {
         self.user.roles.iter().chain(std::iter::once(&self.user.role)).any(|r| r == "company_admin" || r == "clinic_admin")
     }
-    /// May open all the reports. By permission, not role: Settings › Roles can give or take it.
-    pub fn sees_reports(&self) -> bool {
-        self.can("reports.view")
-    }
-    /// May open the pharmacy's reports; the server allows the same two permissions.
-    pub fn sees_pharmacy_reports(&self) -> bool {
-        self.has("pharmacy") && (self.sees_reports() || self.can("pharmacy.suppliers"))
+    /// The reports this person may open. By permission, not role: Settings › Roles can give or take it.
+    pub fn reports(&self) -> Vec<&'static Report> {
+        REPORTS.iter().filter(|r| r.in_plan(|m| self.has(m)) && r.allowed(|p| self.can(p.as_str()))).collect()
     }
 }
 
@@ -274,20 +271,33 @@ mod tests {
 
     #[test]
     fn reports_follow_permissions() {
-        // The menu, all reports, the pharmacy's reports.
-        let see = |s: Session| (pages_for(&s).contains(&Page::Reports), s.sees_reports(), s.sees_pharmacy_reports());
+        let every = ["booking", "billing", "pharmacy", "laboratory", "radiology", "whatsapp", "hrm"];
+        // The groups someone sees, and how many reports; the menu shows Reports when there is one.
+        let see = |s: Session| {
+            let list = s.reports();
+            assert_eq!(pages_for(&s).contains(&Page::Reports), !list.is_empty());
+            let mut groups: Vec<_> = list.iter().map(|r| r.group).collect();
+            groups.dedup();
+            (groups.join(", "), list.len())
+        };
+        let all = "Clinic, Patients, Money, Lab and scans, Pharmacy, Staff".to_string();
         for role in Role::ALL {
             let expected = match role {
-                Role::CompanyAdmin | Role::ClinicAdmin | Role::Accountant => (true, true, true),
-                Role::PharmacyManager | Role::PurchaseOfficer => (true, false, true),
-                _ => (false, false, false),
+                Role::CompanyAdmin | Role::ClinicAdmin => (all.clone(), REPORTS.len()),
+                // Attendance has its own permission.
+                Role::Accountant => (all.clone(), REPORTS.len() - 1),
+                Role::PharmacyManager => ("Pharmacy".into(), 9),
+                // The H1 register names patients.
+                Role::PurchaseOfficer => ("Pharmacy".into(), 8),
+                Role::LabManager | Role::Radiologist => ("Lab and scans".into(), 1),
+                _ => (String::new(), 0),
             };
-            assert_eq!(see(session(role, &[], &["pharmacy"])), expected, "{role:?}");
+            assert_eq!(see(session(role, &[], &every)), expected, "{role:?}");
         }
-        let changed = |role, allowed| see(session(role, &[(Permission::ReportsView, allowed)], &["pharmacy"]));
-        assert_eq!(changed(Role::Receptionist, true), (true, true, true), "given in Settings");
-        assert_eq!(changed(Role::Accountant, false), (false, false, false), "taken away in Settings");
-        assert_eq!(see(session(Role::PurchaseOfficer, &[], &["billing"])), (false, false, false), "no pharmacy in the plan");
-        assert_eq!(see(session(Role::Accountant, &[], &["billing"])), (true, true, false));
+        let changed = |role, allowed| see(session(role, &[(Permission::ReportsView, allowed)], &every));
+        assert_eq!(changed(Role::Receptionist, true).1, REPORTS.len() - 1, "given in Settings");
+        assert_eq!(changed(Role::Accountant, false).1, 0, "taken away in Settings");
+        assert_eq!(see(session(Role::PurchaseOfficer, &[], &["billing"])).1, 0, "no pharmacy in the plan");
+        assert_eq!(see(session(Role::Accountant, &[], &["billing"])).0, "Clinic, Patients, Money, Staff");
     }
 }

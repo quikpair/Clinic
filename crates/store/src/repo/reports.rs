@@ -6,11 +6,12 @@ use super::bills::module_label;
 use super::feedback::average;
 use super::patients::shown_name;
 use crate::{Db, Result, StoreError, day_ms, day_of, today};
+use clinicflow_domain::Paise;
 use clinicflow_domain::booking::add_days;
 use clinicflow_domain::lab::days_between;
 use clinicflow_domain::report::{Cell, Kind, Table, median};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const DAY: i64 = 86_400_000;
 /// Where a movement `m` happened, down to the clinic.
@@ -96,6 +97,8 @@ fn wait(arrived: Option<i64>, started: Option<i64>) -> Option<i64> {
     let ms = started? - arrived?;
     (0..12 * 3_600_000).contains(&ms).then_some(ms / 60_000)
 }
+
+mod more;
 
 /// practitioner, day, arrived, started
 type VisitRow = (Option<String>, String, Option<i64>, Option<i64>);
@@ -237,7 +240,7 @@ pub async fn summary(db: &Db, p: &Period) -> Result<Summary> {
     })
 }
 
-/// One of the tables: days | doctors | flow | hours | services | gst | discounts | medicines | purchases | returns | corrections | suppliers | feedback.
+/// One of the tables in `clinicflow_domain::report::REPORTS`; attendance comes from `attendance::report`.
 pub async fn table(db: &Db, kind: &str, p: &Period) -> Result<Table> {
     match kind {
         "days" => days(db, p).await,
@@ -253,6 +256,20 @@ pub async fn table(db: &Db, kind: &str, p: &Period) -> Result<Table> {
         "corrections" => corrections(db, p).await,
         "suppliers" => suppliers(db, p).await,
         "feedback" => feedback(db, p).await,
+        "patients" => more::patients(db, p).await,
+        "groups" => more::groups(db, p).await,
+        "areas" => more::areas(db, p).await,
+        "diagnoses" => more::diagnoses(db, p).await,
+        "bookings" => more::bookings(db, p).await,
+        "lab" => more::lab(db, p).await,
+        "scans" => more::scans(db, p).await,
+        "stock" => more::batches(db, p).await,
+        "reorder" => more::reorder(db, p).await,
+        "medicine_profit" => more::medicine_profit(db, p).await,
+        "h1" => more::h1(db, p).await,
+        "expenses" => more::expenses(db, p).await,
+        "profit" => more::profit(db, p).await,
+        "work" => more::work(db, p).await,
         _ => Err(StoreError::NotFound),
     }
 }

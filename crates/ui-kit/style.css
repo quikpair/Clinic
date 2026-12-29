@@ -816,6 +816,10 @@ tr.muted td{color:var(--muted)}
 .reports h2,.reports h3,.reports p{margin:0}.reports .bill-filters{align-items:center}
 .figures{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:16px}
 .figures>div{display:grid;gap:2px;align-content:start}.figures b{font-size:22px;line-height:1.2}
+.reports .set-nav h3{font-size:var(--fs-s);color:var(--muted);padding:10px 12px 2px}.reports .set-nav h3:first-child{padding-top:0}
+.reports td.day{white-space:nowrap}
+.report-pick{display:none;gap:5px;font-weight:700}.report-pick .input{width:100%}
+@container app (max-width:1099px){.reports .set-nav{display:none}.report-pick{display:grid}}
 .report-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px}
 .bars{display:flex;align-items:stretch;height:120px;margin:10px 0 6px;border-bottom:1px solid var(--line)}
 .bar{flex:1;min-width:0;padding:0 1px;border:0;background:none;display:flex;align-items:flex-end;justify-content:center;cursor:default}

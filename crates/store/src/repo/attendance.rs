@@ -12,6 +12,7 @@ use clinicflow_domain::attendance::{
 };
 use clinicflow_domain::booking::{add_days, hhmm, minutes, weekday};
 use clinicflow_domain::new_id;
+use clinicflow_domain::report::{Kind as Show, Table};
 use clinicflow_domain::roles::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -1183,7 +1184,11 @@ pub struct MonthRow {
 
 /// Staff › Month: a row for each person, up to today.
 pub async fn month(db: &Db, scope: &Scope, month: &str, now: i64) -> Result<Vec<MonthRow>> {
-    let days = month_days(month)?;
+    sheet(db, scope, &month_days(month)?, now).await
+}
+
+/// A row for each person over these days (at least one, in order), up to today.
+async fn sheet(db: &Db, scope: &Scope, days: &[String], now: i64) -> Result<Vec<MonthRow>> {
     let today = day_of(now);
     let office = Office::load(db, None).await?;
     let books = books(db, None, &days[0], &days[days.len() - 1]).await?;
@@ -1208,6 +1213,55 @@ pub async fn month(db: &Db, scope: &Scope, month: &str, now: i64) -> Result<Vec<
         });
     }
     Ok(out)
+}
+
+/// Reports › Attendance: each person's days and hours in a period of at most a year.
+pub async fn report(db: &Db, scope: &Scope, from: &str, to: &str, clinic: Option<&str>, now: i64) -> Result<Table> {
+    let clinic = clinic.filter(|c| !c.is_empty());
+    let p = super::reports::Period::new(from, to, clinic, &None)?;
+    let scope = match clinic {
+        Some(c) if !scope.clinic(c) => return Err(StoreError::NotFound),
+        Some(c) => Scope { all: false, clinics: vec![c.into()], company_admin: false },
+        None => scope.clone(),
+    };
+    let mut days = vec![p.from.clone()];
+    while days[days.len() - 1] < p.to {
+        let Some(next) = add_days(&days[days.len() - 1], 1) else { break };
+        days.push(next);
+    }
+    let hours = |min: i64| format!("{:.1}", min as f64 / 60.0);
+    let rows = sheet(db, &scope, &days, now)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let count = |s: &[Status]| r.days.iter().filter(|d| s.contains(&d.status)).count() as i64;
+            vec![
+                r.name.clone().into(),
+                r.role.to_string().into(),
+                count(&[Status::In, Status::Present, Status::Late, Status::Review]).into(),
+                count(&[Status::Half]).into(),
+                count(&[Status::Absent]).into(),
+                r.late_days.into(),
+                hours(r.worked_min).into(),
+                hours(r.overtime_min).into(),
+                r.forgot.into(),
+                count(&[Status::Review]).into(),
+            ]
+        })
+        .collect();
+    let columns = [
+        ("Name", Show::Text),
+        ("Role", Show::Text),
+        ("Full days", Show::Number),
+        ("Half days", Show::Number),
+        ("Absent", Show::Number),
+        ("Late", Show::Number),
+        ("Hours", Show::Text),
+        ("Overtime hours", Show::Text),
+        ("Forgot to check out", Show::Number),
+        ("To review", Show::Number),
+    ];
+    Ok(Table::new(&columns, rows, "Up to today. Days still to review count as full days until a manager decides."))
 }
 
 /// One line of what is known about a day.
