@@ -881,7 +881,7 @@ pub async fn slip(db: &Db, run_id: &str, user_id: &str, own: bool) -> Result<(St
     let q = db.sql("SELECT designation, joined_on, left_on, address, emergency_contact, bank_hint FROM staff_profiles WHERE id = ? AND deleted_at IS NULL");
     let profile: Profile = sqlx::query_as(&q).bind(user_id).fetch_optional(db.pool()).await?.unwrap_or_default();
     let month = month_words(&r.month);
-    Ok((format!("Salary slip, {}, {month}.pdf", l.name), slip_pdf(&clinic.0, clinic.1.as_deref().unwrap_or(""), &month, &l, &profile, r.paid_at)))
+    Ok((format!("Salary slip, {}, {month}.pdf", l.name), slip_pdf(&clinic.0, &super::clinical::address_line(clinic.1), &month, &l, &profile, r.paid_at)))
 }
 
 /// Letters the PDF's fonts do not have become "?": a slip with one of them is better than none.

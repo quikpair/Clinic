@@ -124,23 +124,12 @@ struct Slip {
 #[component]
 pub fn MyLeave() -> impl IntoView {
     let data = RwSignal::new(None::<MyLeaveData>);
-    let slips = RwSignal::new(None::<Vec<Slip>>);
     let error = RwSignal::new(None::<String>);
-    let quiet = RwSignal::new(None::<String>);
     let asking = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let load = move || get("/my/leave".into(), data, error);
     load();
-    get("/my/slips".into(), slips, quiet);
     crate::live::refresh(TABLES, 300, load);
-    let open_slip = move |run: String| {
-        spawn_local(async move {
-            match api::get::<Data<Value>>(&format!("/my/slips/{run}")).await {
-                Ok(d) => api::open(d.data["url"].as_str().unwrap_or_default()),
-                Err(e) => error.set(Some(e)),
-            }
-        })
-    };
     view! {
         <ErrorNote error=error/>
         <div class="panel">
@@ -149,7 +138,7 @@ pub fn MyLeave() -> impl IntoView {
             {move || data.get().map(|d| {
                 let left: Vec<_> = d.balances.iter().filter_map(|b| b.left.clone().map(|l| (b.kind.name.clone(), l))).collect();
                 view! {
-                    <div class="section"><dl class="tally">{left.into_iter().map(|(n, l)| view! { <div><dt>{n}</dt><dd>{l}<span class="muted small">" left"</span></dd></div> }).collect_view()}</dl></div>
+                    <div class="panel section plain-tally"><dl class="tally">{left.into_iter().map(|(n, l)| view! { <div><dt>{n}</dt><dd>{l}<span class="muted small">" left"</span></dd></div> }).collect_view()}</dl></div>
                     <div class="list">{d.requests.into_iter().map(|r| {
                         let (tone, label) = r.badge();
                         let note = r.decision_note.clone().or(r.reason.clone());
@@ -164,17 +153,38 @@ pub fn MyLeave() -> impl IntoView {
                 }
             })}
         </div>
-        {move || slips.get().filter(|s| !s.is_empty()).map(|s| view! {
-            <div class="panel"><div class="list-head">"Salary slips"</div><div class="list">{s.into_iter().map(|s| {
-                let run = s.run_id.clone();
-                view! { <button class="li" on:click=move |_| open_slip(run.clone())><span class="grow"><strong>{month_name(&s.month)}</strong></span><b class="mono">{rs(s.net)}</b></button> }
-            }).collect_view()}</div></div>
-        })}
+        <MySlips/>
         {move || asking.get().then(|| {
             let kinds = data.with_untracked(|d| d.as_ref().map(|d| d.balances.iter().filter(|b| b.kind.is_active == 1).map(|b| {
                 (b.kind.id.clone(), match &b.left { Some(l) => format!("{}, {l} left", b.kind.name), None => b.kind.name.clone() })
             }).collect::<Vec<_>>()).unwrap_or_default());
             view! { <LeaveSheet kinds=kinds people=vec![] on_close=Callback::new(move |sent: bool| { asking.set(false); if sent { load(); } })/> }
+        })}
+    }
+}
+
+/// One's own salary slips: on My attendance, and on Time off for a doctor who does not check in. Nothing when there are none.
+#[component]
+pub fn MySlips() -> impl IntoView {
+    let slips = RwSignal::new(None::<Vec<Slip>>);
+    let error = RwSignal::new(None::<String>);
+    let quiet = RwSignal::new(None::<String>);
+    get("/my/slips".into(), slips, quiet);
+    let open_slip = move |run: String| {
+        spawn_local(async move {
+            match api::get::<Data<Value>>(&format!("/my/slips/{run}")).await {
+                Ok(d) => api::open(d.data["url"].as_str().unwrap_or_default()),
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+    view! {
+        <ErrorNote error=error/>
+        {move || slips.get().filter(|s| !s.is_empty()).map(|s| view! {
+            <div class="panel"><div class="list-head">"Salary slips"</div><div class="list">{s.into_iter().map(|s| {
+                let run = s.run_id.clone();
+                view! { <button class="li" on:click=move |_| open_slip(run.clone())><span class="grow"><strong>{month_name(&s.month)}</strong></span><b class="mono">{rs(s.net)}</b></button> }
+            }).collect_view()}</div></div>
         })}
     }
 }
@@ -455,7 +465,7 @@ pub fn RosterTab() -> impl IntoView {
                                 let now = if !c.own { "usual".to_owned() } else { c.shift_id.clone().unwrap_or_else(|| "off".into()) };
                                 let to = (id.clone(), name.clone(), day.clone(), now);
                                 let quiet = c.off || c.note.is_some() || c.shift.is_empty();
-                                view! { <td><button class="shift" class:own=c.own class:quiet=quiet aria-label=format!("{name}, {}: {words}", long_day(&day)) on:click=move |_| pick.set(Some(to.clone()))>{words.clone()}</button></td> }
+                                view! { <td><button class="rcell" class:own=c.own class:quiet=quiet aria-label=format!("{name}, {}: {words}", long_day(&day)) on:click=move |_| pick.set(Some(to.clone()))>{words.clone()}</button></td> }
                             }).collect_view()}</tr> }
                     }).collect_view()}</tbody>
                 </table></div>

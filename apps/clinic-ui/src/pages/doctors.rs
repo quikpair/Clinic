@@ -852,6 +852,7 @@ pub fn MyTimeOff() -> impl IntoView {
                     }.into_any()
                 }
             }}
+            <super::leave::MySlips/>
         </div>
     }
 }

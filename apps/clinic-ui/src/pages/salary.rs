@@ -229,6 +229,10 @@ fn state(s: &str) -> (&'static str, &'static str) {
     }
 }
 
+fn heads(n: i64) -> String {
+    if n == 1 { "1 person".into() } else { format!("{n} people") }
+}
+
 fn pay_text(p: &Pay) -> String {
     let per = match p.per {
         Per::Month => "a month",
@@ -285,17 +289,17 @@ pub fn SalaryTab() -> impl IntoView {
                     <div class="set-two shifts">
                         <div class="panel">
                             <div class="section spread"><span class="section-title">"Each month"</span></div>
-                            <div class="section row"><MonthPick month=month latest=Signal::derive(move || month.get() >= this)/>
+                            <div class="section"><div class="row"><MonthPick month=month latest=Signal::derive(move || month.get() >= this)/>
                                 <button class="btn primary" disabled=move || busy.get() on:click=move |_| {
                                     save("/salary".into(), json!({"month": month.get_untracked()}), busy, error, move |v: Value| see.set(v["id"].as_str().map(Into::into)));
-                                }>"Work out salaries"</button></div>
+                                }>"Work out salaries"</button></div></div>
                             <div class="list">{move || match runs.get() {
                                 None => if error.get().is_some() { ().into_any() } else { loading() },
                                 Some(v) if v.is_empty() => view! { <Empty title="No salaries yet" hint="Set each person's pay, then work out the month when it is over."/> }.into_any(),
                                 Some(v) => v.into_iter().map(|r| {
                                     let (tone, label) = state(&r.status);
                                     let id = r.id.clone();
-                                    let sub = if r.status == "draft" { String::new() } else { format!("{} people, {}", r.people, rs(r.total)) };
+                                    let sub = if r.status == "draft" { String::new() } else { format!("{}, {}", heads(r.people), rs(r.total)) };
                                     view! { <button class="li" on:click=move |_| see.set(Some(id.clone()))><span class="grow"><strong>{month_name(&r.month)}</strong><div class="sub">{sub}</div></span><Badge tone=tone>{label}</Badge></button> }
                                 }).collect_view().into_any(),
                             }}</div>
@@ -445,18 +449,18 @@ fn RunView(id: String, accounts: RwSignal<Option<Vec<Named>>>, back: Callback<()
                 {p.run.cancel_reason.clone().filter(|r| !r.is_empty()).map(|r| view! { <div class="note">{format!("Cancelled: {r}")}</div> })}
                 <div class="panel">
                     <div class="section spread"><div><Badge tone=tone>{label}</Badge>{p.run.approved_name.clone().map(|n| view! { <span class="muted small">{format!(" by {n}")}</span> })}</div>
-                        <div>{format!("{} people, ", p.run.people)}<b class="num">{rs(total)}</b></div></div>
+                        <div>{format!("{}, ", heads(p.run.people))}<b class="num">{rs(total)}</b></div></div>
                     <div class="list">{p.lines.into_iter().map(|l| {
                         let to = l.clone();
                         view! { <button class="li" on:click=move |_| line.set(Some(to.clone()))><span class="grow"><strong>{l.name.clone()}</strong><div class="sub">{format!("{}. {}", pay_text(&l.pay), time_text(&l))}</div></span><b class="mono">{rs(l.net)}</b></button> }
                     }).collect_view()}</div>
-                    {live.then(|| view! { <div class="section row">
+                    {live.then(|| view! { <div class="section"><div class="row">
                         {draft.then(|| view! { <button class="btn primary" disabled=move || busy.get() || !ready on:click=move |_| {
                             save(format!("/salary/{}/approve", id.get_value()), json!({"total": total}), busy, error, move |_: Value| load());
                         }>{format!("Approve {}", rs(total))}</button> })}
                         {(status == "approved").then(|| view! { <button class="btn primary" on:click=move |_| ask.set(Some("pay"))>"Mark as paid"</button> })}
                         <button class="btn" on:click=move |_| ask.set(Some(if draft { "drop" } else { "cancel" }))>{if draft { "Discard" } else { "Cancel this salary" }}</button>
-                    </div> })}
+                    </div></div> })}
                 </div>
                 {draft.then(|| view! { <p class="muted small">"Approving closes the month: attendance and leave in it cannot change any more."</p> })}
             }.into_any()
@@ -559,6 +563,8 @@ fn LineSheet(run: String, line: Line, draft: bool, slip: bool, on_close: Callbac
 
 /// For the week ahead on My attendance.
 pub(super) fn week_view(week: Vec<(String, String)>) -> impl IntoView {
+    // Without a shift there is nothing to say about a day.
+    let week: Vec<_> = week.into_iter().filter(|w| !w.1.is_empty()).collect();
     (!week.is_empty()).then(|| {
         view! {
             <div class="panel"><div class="list-head">"The week ahead"</div><div class="list">{week.into_iter().map(|(d, what)| view! {

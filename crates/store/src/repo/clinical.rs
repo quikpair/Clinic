@@ -784,7 +784,7 @@ struct HeadRow {
 }
 
 /// An address on one line. Kept as JSON; an older plain-text address is used as it is.
-fn address_line(raw: Option<String>) -> String {
+pub(super) fn address_line(raw: Option<String>) -> String {
     let raw = raw.unwrap_or_default();
     match serde_json::from_str::<Value>(&raw) {
         Ok(Value::Object(a)) => {

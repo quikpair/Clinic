@@ -293,6 +293,8 @@ async fn a_months_salary() {
     assert_eq!(payroll::my_slips(&t.db, &t.nurse).await.unwrap()[0].net, net);
     let (name, pdf) = payroll::slip(&t.db, &run, &t.nurse, true).await.unwrap();
     assert!(name.starts_with("Salary slip, ") && pdf.starts_with(b"%PDF"));
+    let words = String::from_utf8_lossy(&pdf);
+    assert!(words.contains("Perinthalmanna") && !words.contains("city"), "the address as words");
     let me = async || payroll::people(&t.db).await.unwrap().into_iter().find(|p| p.id == t.nurse).unwrap();
     assert_eq!(me().await.owes, 300_000);
     is_conflict(payroll::cancel_advance(&t.db, &me().await.advances[0].id).await);
