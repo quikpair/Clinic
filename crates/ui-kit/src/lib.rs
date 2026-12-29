@@ -4,6 +4,9 @@
 use clinicflow_domain::Paise;
 use leptos::prelude::*;
 
+mod filters;
+pub use filters::{Filter, FilterBar, Pick, Tabs};
+
 /// The whole stylesheet; the app puts it in a `<style>` once.
 pub const CSS: &str = include_str!("../style.css");
 
@@ -72,6 +75,7 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "user" => "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20a7.5 7.5 0 0 1 15 0",
         "back" => "m15 18-6-6 6-6",
         "plus" => "M12 5v14M5 12h14",
+        "filter" => "M4 6h16M7 12h10M10 18h4",
         "minus" => "M5 12h14",
         "check" => "M20 6 9 17l-5-5",
         "send" => "M22 2 11 13M22 2l-7 20-4-9-9-4Z",

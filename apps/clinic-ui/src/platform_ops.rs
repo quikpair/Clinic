@@ -3,7 +3,7 @@
 use crate::api::{self, Data, q};
 use crate::pages::settings::loading;
 use crate::util::{clock, day_label, day_text};
-use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Filter, FilterBar, Icon};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -330,6 +330,13 @@ pub fn LogsPage(on_error: Callback<String>) -> impl IntoView {
         find.track();
         load();
     });
+    let shows = Signal::derive(|| vec![("problems".to_owned(), "Problems".to_owned()), ("all".to_owned(), "Everything".to_owned())]);
+    // The newest day is what an empty choice means.
+    let days = Signal::derive(move || {
+        data.with(|d| {
+            d.iter().flat_map(|d| d.days.iter().enumerate()).map(|(n, x)| (if n == 0 { String::new() } else { x.clone() }, day_text(x))).collect::<Vec<_>>()
+        })
+    });
     let download = move |_| {
         let Some(d) = data.with_untracked(|d| d.as_ref().map(|d| d.day.clone())) else { return };
         busy.set(true);
@@ -347,21 +354,15 @@ pub fn LogsPage(on_error: Callback<String>) -> impl IntoView {
     view! {
         <div class="page">
             <div class="panel"><div class="section">
-                <p class="muted">"What the server wrote down. Kept for 14 days."</p>
-                <form class="find-row" on:submit=move |ev| { ev.prevent_default(); find.set(typed.get_untracked()); }>
-                    <input class="input grow" type="search" placeholder="Words, a company or a request number" aria-label="Search the log" prop:value=move || typed.get()
-                        on:input=move |ev| { let v = event_target_value(&ev); if v.is_empty() { find.set(String::new()); } typed.set(v); }/>
-                    <button class="btn" type="submit">"Search"</button>
-                </form>
-                <div class="spread">
-                    <Chips options=vec![("problems".into(), "Problems".into()), ("all".into(), "Everything".into())] selected=what label="Show"/>
-                    <div class="toolbar">
-                        <select class="input" aria-label="Day" on:change=move |ev| day.set(event_target_value(&ev))>
-                            {move || data.get().map(|d| { let now = d.day; d.days.into_iter().map(|x| { let on = x == now; view! { <option value=x.clone() selected=on>{day_text(&x)}</option> } }).collect_view() })}
-                        </select>
-                        <button class="btn" disabled=move || busy.get() || data.with(|d| d.as_ref().is_none_or(|d| d.days.is_empty())) on:click=download><Icon name="payout"/>"Download day"</button>
-                    </div>
-                </div>
+                <div class="spread"><p class="muted">"What the server wrote down. Kept for 14 days."</p>
+                    <button class="btn" disabled=move || busy.get() || data.with(|d| d.as_ref().is_none_or(|d| d.days.is_empty())) on:click=download><Icon name="payout"/>"Download day"</button></div>
+                <FilterBar filters=vec![Filter::choice("Show", what, shows).usual("problems"), Filter::choice("Day", day, days)]>
+                    <form class="find-row grow" on:submit=move |ev| { ev.prevent_default(); find.set(typed.get_untracked()); }>
+                        <input class="input grow" type="search" placeholder="Words, a company or a request number" aria-label="Search the log" prop:value=move || typed.get()
+                            on:input=move |ev| { let v = event_target_value(&ev); if v.is_empty() { find.set(String::new()); } typed.set(v); }/>
+                        <button class="btn" type="submit">"Search"</button>
+                    </form>
+                </FilterBar>
                 <ErrorNote error=error/>
             </div>
             {move || match data.get() {

@@ -45,4 +45,8 @@ fn main() {
     } else {
         leptos::mount::mount_to_body(app::App);
     }
+    // The loading screen in index.html.
+    if let Some(boot) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("boot")) {
+        boot.remove();
+    }
 }

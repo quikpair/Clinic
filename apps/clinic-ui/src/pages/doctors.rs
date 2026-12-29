@@ -265,11 +265,11 @@ fn DoctorDetail(id: String, open: RwSignal<Option<String>>, on_changed: Callback
                         </div>
                         <button class="btn" on:click=move |_| editing.set(true)>"Edit doctor"</button>
                     </div>
-                    <div class="ptabs" role="tablist">
-                        {[(DTab::Clinics, "Clinics & fees"), (DTab::Hours, "Hours"), (DTab::TimeOff, "Time off")].into_iter().map(|(t, l)| view! {
-                            <button role="tab" class="ptab" class:on=move || tab.get() == t aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{l}</button>
-                        }).collect_view()}
-                    </div>
+                </div>
+                <div class="tabs" role="tablist">
+                    {[(DTab::Clinics, "Clinics & fees"), (DTab::Hours, "Hours"), (DTab::TimeOff, "Time off")].into_iter().map(|(t, l)| view! {
+                        <button role="tab" class="tab" class:on=move || tab.get() == t aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{l}</button>
+                    }).collect_view()}
                 </div>
                 {match tab.get() {
                     DTab::Clinics => view! { <ClinicsFees d=d.clone() reload=reload/> }.into_any(),

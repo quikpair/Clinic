@@ -58,7 +58,7 @@ jobs:
           - { os: macos-latest, name: darwin-aarch64, arch: arm64 }
           - { os: macos-15-intel, name: darwin-x86_64, arch: x64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90   # the Intel Mac took the whole 60 for 2.0.1
     env:
       VERSION: ${{ needs.version.outputs.version }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # PostgreSQL download, fewer rate limits

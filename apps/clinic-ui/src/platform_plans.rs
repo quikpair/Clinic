@@ -6,7 +6,7 @@ use crate::pages::plan::{Bill, Limits, Subscription, Usage, bill_badge, use_rows
 use crate::pages::settings::{Sheet, get_str, select, text, text_with, tick};
 use crate::platform::{Module, ModulePicker, load_modules};
 use crate::util::day_text;
-use clinicflow_ui_kit::{Badge, Chips, Empty, ErrorNote, Icon, parse_rupees, rs};
+use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, Tabs, parse_rupees, rs};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -143,7 +143,7 @@ pub fn PlansPage(on_error: Callback<String>) -> impl IntoView {
     });
     view! {
         <div class="page">
-            <Chips options=[("addons", "Add-ons"), ("plans", "Plans"), ("bills", "Bills")].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec() selected=show label="Show"/>
+            <Tabs options=[("addons", "Add-ons"), ("plans", "Plans"), ("bills", "Bills")].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec() selected=show label="Show"/>
             <ErrorNote error=error/>
             <Show when=move || show.get() == "addons"><Addons/></Show>
             <Show when=move || show.get() == "plans"><div class="panel">
