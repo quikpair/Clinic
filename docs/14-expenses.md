@@ -2,7 +2,9 @@
 
 Module key `expenses`. Money going out, so the owner sees real profit per clinic. Built as step 2 of doc 13 §9.
 
-## 0. What exists today (checked in the code, 2026-12-26)
+Built 2026-12-29: Expenses, Monthly bills and Settings in the Money group of the menu.
+
+## 0. What existed before (checked in the code, 2026-12-26)
 
 - **Petty cash only:** the Drawer page writes category, amount and note to `expenses`, from the person's open drawer.
 - Rent and other bank payments can only be written as an account move with a note (Drawer › Accounts). They have no

@@ -22,6 +22,7 @@ pub enum Page {
     Bills,
     Drawer,
     Payouts,
+    Expenses,
     Reports,
     Pharmacy,
     Stock,
@@ -54,6 +55,7 @@ impl Page {
             Page::Bills => "Bills",
             Page::Drawer => "Drawer",
             Page::Payouts => "Payouts",
+            Page::Expenses => "Expenses",
             Page::Reports => "Reports",
             Page::Pharmacy => "Pharmacy",
             Page::Stock => "Stock",
@@ -80,6 +82,7 @@ impl Page {
             Page::Bills => "receipt",
             Page::Drawer => "cash",
             Page::Payouts => "payout",
+            Page::Expenses => "receipt",
             Page::Reports => "chart",
             Page::Pharmacy => "pharmacy",
             Page::Stock => "stock",
@@ -93,7 +96,7 @@ impl Page {
 /// The menu, in the order of the day: the desk, the money, the departments, then the office.
 const GROUPS: [(&str, &[Page]); 4] = [
     ("Front desk", &[Page::Today, Page::Queue, Page::Vitals, Page::Consult, Page::Bookings, Page::Patients]),
-    ("Money", &[Page::Billing, Page::Bills, Page::Drawer, Page::Payouts]),
+    ("Money", &[Page::Billing, Page::Bills, Page::Drawer, Page::Payouts, Page::Expenses]),
     ("Departments", &[Page::Lab, Page::Scans, Page::Pharmacy, Page::Stock]),
     ("Office", &[Page::Attendance, Page::Staff, Page::Reports, Page::WhatsApp, Page::Tasks, Page::TimeOff, Page::Settings]),
 ];
@@ -129,6 +132,9 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     if s.has("billing") && s.is(&["accountant"]) {
         v.push(Page::Payouts);
     }
+    if s.has("expenses") && (s.can("expenses.create") || s.can("expenses.approve")) {
+        v.push(Page::Expenses);
+    }
     if s.has("laboratory") && s.is(&["lab_technician", "lab_manager"]) {
         v.push(Page::Lab);
     }
@@ -145,7 +151,7 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     if s.is(&["receptionist", "billing_staff", "accountant", "pharmacist", "pharmacy_manager", "lab_manager", "radiologist"]) {
         v.push(Page::Drawer);
     }
-    if s.is(&["accountant"]) || (s.has("pharmacy") && s.is(&["pharmacy_manager"])) {
+    if !s.reports().is_empty() {
         v.push(Page::Reports);
     }
     if s.has("whatsapp") && s.is(&["receptionist", "booking_operator"]) {
@@ -157,7 +163,7 @@ pub fn pages_for(s: &Session) -> Vec<Page> {
     }
     if s.has("hrm") {
         v.push(Page::Attendance);
-        if s.can("hrm.attendance") {
+        if ["hrm.attendance", "hrm.leave", "hrm.staff", "hrm.payroll"].iter().any(|p| s.can(p)) {
             v.push(Page::Staff);
         }
     }
@@ -340,6 +346,7 @@ fn Shell(session: Session) -> impl IntoView {
     load_due();
     crate::live::refresh(&["tasks"], 300, load_due);
 
+    let signed_helper = session.user.helper.is_some();
     // My check-in, and for a manager how many days wait: both beside the menu.
     let mine = RwSignal::new(None::<pages::attendance::Mine>);
     let waiting = RwSignal::new(0_i64);
@@ -347,15 +354,42 @@ fn Shell(session: Session) -> impl IntoView {
         pages::attendance::watch(mine);
     }
     if allowed.contains(&Page::Staff) {
+        // Attendance to review, and leave to answer.
+        let ask = StoredValue::new(
+            [("hrm.attendance", "/staff-attendance/waiting"), ("hrm.leave", "/staff-leave/waiting")]
+                .into_iter()
+                .filter(|(p, _)| session.can(p))
+                .map(|(_, u)| u)
+                .collect::<Vec<_>>(),
+        );
         let load = move || {
             spawn_local(async move {
-                if let Ok(d) = api::get::<api::Data<i64>>("/staff-attendance/waiting").await {
-                    waiting.set(d.data);
+                let mut n = 0;
+                for url in ask.get_value() {
+                    match api::get::<api::Data<i64>>(url).await {
+                        Ok(d) => n += d.data,
+                        Err(_) => return,
+                    }
+                }
+                waiting.set(n);
+            })
+        };
+        load();
+        crate::live::refresh(&["attendance_punches", "attendance_requests", "leave_requests"], 300, load);
+    }
+
+    // On a clinic PC that is not in step with ClinicFlow online: everybody sees it, not only the admin.
+    let notice = RwSignal::new(None::<String>);
+    if !signed_helper {
+        let load = move || {
+            spawn_local(async move {
+                if let Ok(v) = api::get::<serde_json::Value>("/sync/notice").await {
+                    notice.set(v["notice"].as_str().map(String::from));
                 }
             })
         };
         load();
-        crate::live::refresh(&["attendance_punches", "attendance_requests"], 300, load);
+        crate::live::refresh(&[], 300, load);
     }
 
     let leave = Callback::new(move |()| {
@@ -526,6 +560,7 @@ fn Shell(session: Session) -> impl IntoView {
                     <div class="helping" role="status"><span>{format!("ClinicFlow team, as {name}. {}", if look { "You can look but not change anything." } else { "What you change is real." })}</span>
                         <button class="btn small" on:click=sign_out>"Leave"</button></div>
                 })}
+                {move || notice.get().map(|n| view! { <p class="note warn" role="status">{n}</p> })}
                 {(!helping).then(|| view! { <pages::attendance::AttendanceStrip mine=mine/> })}
                 {move || match page.get() {
                     Page::Today => view! { <pages::today::Today/> }.into_any(),
@@ -543,6 +578,7 @@ fn Shell(session: Session) -> impl IntoView {
                     Page::Billing => view! { <pages::billing::Billing/> }.into_any(),
                     Page::Bills => view! { <pages::bills::BillsPage/> }.into_any(),
                     Page::Drawer => view! { <pages::drawer::DrawerPage/> }.into_any(),
+                    Page::Expenses => view! { <pages::expenses::ExpensesPage/> }.into_any(),
                     Page::Payouts => view! { <pages::payouts::PayoutsPage/> }.into_any(),
                     Page::Reports => view! { <pages::reports::ReportsPage/> }.into_any(),
                     Page::Pharmacy => view! { <pages::pharmacy::Pharmacy/> }.into_any(),

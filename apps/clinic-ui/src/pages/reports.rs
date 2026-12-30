@@ -1,12 +1,12 @@
 //! Reports (mock-up docs/mockups/reports.html, port step 9a): a period against the one before, visits and money by
-//! day, then tables that print and download as CSV. The pharmacy manager gets the pharmacy's tables.
+//! day, then tables that print and download as CSV. The list and who sees what is `clinicflow_domain::report::REPORTS`.
 
 use super::bookings::day_text;
 use super::stock::get;
 use crate::api::q;
 use crate::app::Ctx;
 use clinicflow_domain::booking::add_days;
-use clinicflow_domain::report::{Cell, Kind, Table, show};
+use clinicflow_domain::report::{Cell, Kind, Report, Table, show};
 use clinicflow_ui_kit::{Empty, ErrorNote, Filter, FilterBar, Pick};
 use leptos::prelude::*;
 use serde::Deserialize;
@@ -94,30 +94,16 @@ pub(crate) fn download(name: &str, text: &str) {
 #[component]
 pub fn ReportsPage() -> impl IntoView {
     let session = expect_context::<Ctx>().session;
-    let (full, billing, pharmacy, rated) = session.with_untracked(|s| {
-        s.as_ref().map(|s| (s.is(&["accountant"]), s.has("billing"), s.has("pharmacy"), s.has("patient_portal") || s.has("whatsapp"))).unwrap_or_default()
-    });
-    let mut kinds: Vec<(String, String)> = vec![];
-    let mut add = |on: bool, list: &[(&str, &str)]| {
-        if on {
-            kinds.extend(list.iter().map(|(k, l)| ((*k).to_string(), (*l).to_string())));
+    let list = session.with_untracked(|s| s.as_ref().map(|s| s.reports()).unwrap_or_default());
+    // Under their headings, in the list's order.
+    let mut groups: Vec<(&'static str, Vec<&'static Report>)> = vec![];
+    for r in &list {
+        match groups.last_mut().filter(|g| g.0 == r.group) {
+            Some(g) => g.1.push(r),
+            None => groups.push((r.group, vec![r])),
         }
-    };
-    add(full, &[("summary", "Summary"), ("days", "By day"), ("doctors", "Doctors"), ("flow", "Patient flow"), ("hours", "Busy hours")]);
-    add(full && billing, &[("services", "Services"), ("gst", "GST"), ("discounts", "Discounts")]);
-    add(
-        pharmacy,
-        &[
-            ("medicines", "Medicines"),
-            ("purchases", "Purchases"),
-            ("returns", "Medicine returns"),
-            ("corrections", "Stock corrections"),
-            ("suppliers", "Supplier dues"),
-        ],
-    );
-    add(full && rated, &[("feedback", "Feedback")]);
-    let kind = RwSignal::new(kinds.first().map(|k| k.0.clone()).unwrap_or_default());
-    let labels = StoredValue::new(kinds.clone());
+    }
+    let kind = RwSignal::new(list.first().map(|r| r.key).unwrap_or_default());
 
     let now = super::bills::today();
     let period = RwSignal::new("month".to_string());
@@ -169,10 +155,10 @@ pub fn ReportsPage() -> impl IntoView {
             }
         });
     });
-    let title = move || labels.with_value(|l| l.iter().find(|k| k.0 == kind.get()).map(|k| k.1.clone())).unwrap_or_default();
+    let title = move || Report::find(kind.get()).map(|r| r.label).unwrap_or_default();
     let save = move |_| {
         if let Some(t) = table.get_untracked() {
-            let name = labels.with_value(|l| l.iter().find(|k| k.0 == kind.get_untracked()).map(|k| k.1.to_lowercase().replace(' ', "-"))).unwrap_or_default();
+            let name = Report::find(kind.get_untracked()).map(|r| r.label.to_lowercase().replace(' ', "-")).unwrap_or_default();
             download(&format!("{name}_{}_{}.csv", from.get_untracked(), to.get_untracked()), &t.csv());
         }
     };
@@ -194,20 +180,33 @@ pub fn ReportsPage() -> impl IntoView {
     view! {
         <div class="settings reports">
         <nav class="set-nav no-print" aria-label="Reports">
-            {kinds.into_iter().map(|(k, label)| {
-                let (k1, k2, k3) = (k.clone(), k.clone(), k);
-                view! {
-                    <button class="set-item" class:on=move || kind.get() == k1 aria-current=move || (kind.get() == k2).then_some("page") on:click=move |_| kind.set(k3.clone())>{label}</button>
-                }
+            {groups.iter().map(|(group, list)| view! {
+                <h3>{*group}</h3>
+                {list.iter().map(|r| {
+                    let key = r.key;
+                    view! {
+                        <button class="set-item" class:on=move || kind.get() == key aria-current=move || (kind.get() == key).then_some("page") on:click=move |_| kind.set(key)>{r.label}</button>
+                    }
+                }).collect_view()}
             }).collect_view()}
         </nav>
+        // On a narrow screen a row of so many would hide most of them.
+        <label class="report-pick no-print">"Report"
+            <select class="input" on:change=move |ev| if let Some(r) = Report::find(&event_target_value(&ev)) { kind.set(r.key) }>
+                {groups.into_iter().map(|(group, list)| view! {
+                    <optgroup label=group>
+                        {list.into_iter().map(|r| view! { <option value=r.key selected=move || kind.get() == r.key>{r.label}</option> }).collect_view()}
+                    </optgroup>
+                }).collect_view()}
+            </select>
+        </label>
         <div class="set-body">
             <FilterBar filters=vec![Filter::day("From", from).when(custom), Filter::day("To", to).when(custom), Filter::choice("Clinic", clinic, clinic_options).when(many)]>
                 <Pick options=periods selected=period label="Period" usual="month"/>
             </FilterBar>
             <ErrorNote error=error/>
             <div class="spread">
-                <div><h2 class="report-title">{title}</h2><p class="muted">{move || format!("{} to {}", long_day(&from.get()), long_day(&to.get()))}</p></div>
+                <div><h2 class="report-title">{title}</h2><p class="muted">{move || if Report::find(kind.get()).is_some_and(|r| r.now) { "Right now".to_owned() } else { format!("{} to {}", long_day(&from.get()), long_day(&to.get())) }}</p></div>
                 <div class="row no-print">
                     <Show when=move || table.with(|t| t.as_ref().is_some_and(|t| !t.rows.is_empty()))><button class="btn" on:click=save>"Download CSV"</button></Show>
                     <button class="btn" on:click=|_| { let _ = web_sys::window().map(|w| w.print()); }>"Print"</button>
@@ -341,7 +340,7 @@ fn TableView(t: Table) -> impl IntoView {
                         Cell::Text(t) if total => t.clone(),
                         c => cell_text(c, k),
                     };
-                    view! { <td class:num=number(k)>{text}</td> }
+                    view! { <td class:num=number(k) class:day=k == Kind::Day>{text}</td> }
                 }).collect_view()}
             </tr>
         }

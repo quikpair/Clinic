@@ -1079,8 +1079,20 @@ impl WhatsApp {
     /// Process every tenant's inbox and outbox once (the server calls this every few seconds).
     pub async fn tick(&self) -> Result<usize> {
         let mut n = 0;
+        // One company's trouble (its database is down) never stops the others.
         for t in self.tenants.all_active().await? {
-            let db = self.tenants.db(&t).await?;
+            match self.tick_one(&t).await {
+                Ok(done) => n += done,
+                Err(e) => tracing::warn!(tenant = %t.slug, error = %e, "messages and reminders wait"),
+            }
+        }
+        Ok(n)
+    }
+
+    async fn tick_one(&self, t: &clinicflow_store::Tenant) -> Result<usize> {
+        let mut n = 0;
+        {
+            let db = self.tenants.db(t).await?;
             n += self.process_inbox(&db).await?;
             // Each device puts back what it kept aside itself, online or in the clinic.
             if t.has_module("pharmacy") && self.due(&format!("kept:{}", t.slug), SWEEP_EVERY_MS) {
@@ -1090,7 +1102,7 @@ impl WhatsApp {
             if !clinicflow_store::sync::is_node(&db).await? {
                 if self.due(&format!("templates:{}", t.slug), TEMPLATES_EVERY_MS)
                     && wa::active_number_count(&db).await? > 0
-                    && let Err(e) = self.check_templates(&t).await
+                    && let Err(e) = self.check_templates(t).await
                 {
                     tracing::warn!(tenant = %t.slug, error = %e, "templates not checked");
                 }
@@ -1103,8 +1115,12 @@ impl WhatsApp {
                     if t.has_module("pharmacy") {
                         n += stock_alerts::morning(&db, now_ms()).await?;
                     }
+                    if t.has_module("expenses") {
+                        n += clinicflow_store::repo::expenses::sweep(&db, now_ms()).await?;
+                    }
                     if t.has_module("hrm") {
                         n += attendance::sweep(&db, now_ms()).await?;
+                        n += clinicflow_store::repo::payroll::sweep(&db, now_ms()).await?;
                     }
                     if t.has_module("patient_portal") || t.has_module("whatsapp") {
                         n += reminders::ask_feedback(&db, now_ms()).await?;

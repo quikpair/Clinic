@@ -48,6 +48,20 @@ async fn super_admin_sign_in() {
     let (token, admin) = platform::login(&control, "root@example.com", "a-long-password").await.unwrap();
     assert_eq!(admin.email, "root@example.com");
     assert_eq!(platform::admin_by_token(&control, &token).await.unwrap().id, admin.id);
+    // A second super admin, switched off again; and a new password, which ends the other sign-ins.
+    let second = platform::add_admin(&control, "Two@example.com", "Two", "another-long-one").await.unwrap();
+    assert!(platform::add_admin(&control, "two@example.com", "Two", "another-long-one").await.is_err());
+    let (two, _) = platform::login(&control, "two@example.com", "another-long-one").await.unwrap();
+    assert!(platform::switch_admin(&control, &admin.id, &admin.id, false).await.is_err());
+    platform::switch_admin(&control, &admin.id, &second, false).await.unwrap();
+    assert!(platform::admin_by_token(&control, &two).await.is_err());
+    assert!(platform::login(&control, "two@example.com", "another-long-one").await.is_err());
+    let (other, _) = platform::login(&control, "root@example.com", "a-long-password").await.unwrap();
+    assert!(platform::change_password(&control, &admin.id, &token, "wrong", "a-newer-password").await.is_err());
+    platform::change_password(&control, &admin.id, &token, "a-long-password", "a-newer-password").await.unwrap();
+    assert!(platform::admin_by_token(&control, &other).await.is_err());
+    assert!(platform::admin_by_token(&control, &token).await.is_ok());
+    assert!(platform::login(&control, "root@example.com", "a-long-password").await.is_err());
     platform::logout(&control, &token).await.unwrap();
     assert!(platform::admin_by_token(&control, &token).await.is_err());
     assert!(platform::audit_list(&control, None, 10).await.unwrap().iter().any(|a| a.action == "login"));

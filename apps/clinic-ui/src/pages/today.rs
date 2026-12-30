@@ -1,5 +1,6 @@
 //! Today's patients, with a doctor filter, and Check in.
 
+use super::prints::{self, Paper, Printing, TokenSlip};
 use crate::api::{self, Data, q};
 use crate::app::Ctx;
 use crate::model::{EncounterRow, Patient, Practitioner};
@@ -175,6 +176,9 @@ pub fn CheckIn(
     let follow_up = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let given = RwSignal::new(None::<TokenSlip>);
+    let printing = RwSignal::new(None::<Paper>);
+    let clinic = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().map(|s| s.clinic.name.clone()).unwrap_or_default());
 
     Effect::new(move |_| {
         let s = search.get();
@@ -197,6 +201,7 @@ pub fn CheckIn(
             return;
         }
         let done = done.clone();
+        let clinic = clinic.clone();
         busy.set(true);
         error.set(None);
         spawn_local(async move {
@@ -209,17 +214,25 @@ pub fn CheckIn(
                 }
             };
             let res = match patient {
-                Ok(p) => api::post::<serde_json::Value>(
+                Ok(p) => api::post::<Data<EncounterRow>>(
                     "/encounters",
                     json!({"patient_id": p.id, "practitioner_id": doctor.get_untracked(), "pay_first": pay_first.get_untracked(), "follow_up": follow_up.get_untracked()}),
                 )
-                .await
-                .map(|_| ()),
+                .await,
                 Err(e) => Err(e),
             };
             busy.set(false);
             match res {
-                Ok(()) => done(),
+                Ok(v) => match v.data.token.clone().filter(|_| v.data.status != "planned") {
+                    Some(token) => given.set(Some(TokenSlip {
+                        clinic,
+                        token,
+                        doctor: v.data.practitioner_name.unwrap_or_default(),
+                        patient: v.data.patient_name,
+                        at: v.data.created_at,
+                    })),
+                    None => done(),
+                },
                 Err(e) => error.set(Some(e)),
             }
         });
@@ -241,7 +254,20 @@ pub fn CheckIn(
                 <h2 id="checkin-title">"Check in"</h2>
                 <button class="btn icon ghost" aria-label="Close" on:click=move |_| close()><Icon name="close"/></button>
             </div>
-            <div class="sheet-body">
+            {move || given.get().map(|t| {
+                let slip = t.clone();
+                view! {
+                    <div class="sheet-body">
+                        <div class="panel done">
+                            <span class="done-mark"><Icon name="check"/></span>
+                            <div><h2>{format!("Token {}", t.token)}</h2><p class="muted">{format!("{}, {}", t.patient, t.doctor)}</p></div>
+                            <button class="btn" on:click=move |_| prints::print(Paper::Token(slip.clone()), printing)>"Print token"</button>
+                        </div>
+                        <Printing what=printing/>
+                    </div>
+                }
+            })}
+            <div class="sheet-body" hidden=move || given.with(Option::is_some)>
                 {move || match picked.get() {
                     Some(p) => view! {
                         <div>
@@ -302,8 +328,8 @@ pub fn CheckIn(
                 </div>
             </div>
             <div class="sheet-foot">
-                <button class="btn" on:click=move |_| cancel()>"Cancel"</button>
-                <button class="btn primary" disabled=move || busy.get() || (picked.get().is_none() && new_name.get().trim().is_empty()) on:click=save>
+                <button class="btn" on:click=move |_| cancel()>{move || if given.with(Option::is_some) { "Done" } else { "Cancel" }}</button>
+                <button class="btn primary" hidden=move || given.with(Option::is_some) disabled=move || busy.get() || (picked.get().is_none() && new_name.get().trim().is_empty()) on:click=save>
                     "Check in"
                 </button>
             </div>

@@ -55,6 +55,9 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/login", post(login))
         .route("/platform/logout", post(logout))
         .route("/platform/me", get(me))
+        .route("/platform/admins", get(admins).post(admin_add))
+        .route("/platform/admins/{id}/{what}", post(admin_switch))
+        .route("/platform/password", post(password))
         .route("/platform/overview", get(overview))
         .route("/platform/modules", get(modules))
         .route("/platform/companies", get(companies).post(create))
@@ -97,6 +100,45 @@ async fn login(State(s): State<AppState>, h: axum::http::HeaderMap, Json(b): Jso
         ApiError::invalid("Wrong email or password")
     })?;
     Ok(Json(json!({"token": format!("platform.{token}"), "admin": admin})))
+}
+
+async fn admins(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"data": platform::admins(s.tenants.control()).await?})))
+}
+
+#[derive(Deserialize)]
+struct NewAdmin {
+    name: String,
+    email: String,
+    password: String,
+}
+
+async fn admin_add(State(s): State<AppState>, a: PlatformAuth, Json(b): Json<NewAdmin>) -> ApiResult<Json<Value>> {
+    let c = s.tenants.control();
+    let id = platform::add_admin(c, &b.email, b.name.trim(), &b.password).await?;
+    platform::audit(c, Some(&a.admin.id), "admin.add", None, b.name.trim()).await?;
+    Ok(Json(json!({"data": {"id": id}})))
+}
+
+async fn admin_switch(State(s): State<AppState>, a: PlatformAuth, Path((id, what)): Path<(String, String)>) -> ApiResult<Json<Value>> {
+    let on = match what.as_str() {
+        "on" => true,
+        "off" => false,
+        _ => return Err(clinicflow_store::StoreError::NotFound.into()),
+    };
+    platform::switch_admin(s.tenants.control(), &a.admin.id, &id, on).await?;
+    Ok(Json(json!({"data": true})))
+}
+
+#[derive(Deserialize)]
+struct NewPassword {
+    old: String,
+    new: String,
+}
+
+async fn password(State(s): State<AppState>, a: PlatformAuth, Json(b): Json<NewPassword>) -> ApiResult<Json<Value>> {
+    platform::change_password(s.tenants.control(), &a.admin.id, &a.token, &b.old, &b.new).await?;
+    Ok(Json(json!({"data": true})))
 }
 
 async fn logout(State(s): State<AppState>, a: PlatformAuth) -> ApiResult<Json<Value>> {
@@ -157,11 +199,11 @@ async fn company(State(s): State<AppState>, _a: PlatformAuth, Path(id): Path<Str
     // A company whose database cannot be reached still shows, without its people and use.
     let inside = async {
         let db = s.tenants.db(&t).await?;
-        Ok::<_, clinicflow_store::StoreError>((usage(&db).await?, help::people(&db).await?))
+        Ok::<_, clinicflow_store::StoreError>((usage(&db).await?, help::people(&db).await?, clinicflow_store::sync::nodes(&db).await?))
     };
-    let (used, people) = inside.await.map(|(u, p)| (Some(u), p)).unwrap_or_default();
+    let (used, people, pcs) = inside.await.map(|(u, p, n)| (Some(u), p, n)).unwrap_or_default();
     let (sub, bills) = (plans::of(c, &t).await?, plans::bills(c, Some(&id)).await?);
-    Ok(Json(json!({"data": t, "audit": audit, "subscription": sub, "bills": bills, "usage": used, "people": people})))
+    Ok(Json(json!({"data": t, "audit": audit, "subscription": sub, "bills": bills, "usage": used, "people": people, "pcs": pcs})))
 }
 
 #[derive(Deserialize)]

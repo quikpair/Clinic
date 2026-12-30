@@ -20,10 +20,13 @@ pub fn routes() -> Router<AppState> {
         .route("/sync/push", post(push))
         .route("/sync/pull", post(pull))
         .route("/sync/mrn-block", post(mrn_block))
+        .route("/sync/files/{id}", get(file).post(file_in))
+        .route("/sync/notice", get(notice))
         .route("/sync/pcs", get(pcs))
         .route("/sync/pcs/{id}/disconnect", post(disconnect))
         .route("/sync/status", get(status))
         .route("/sync/now", post(now))
+        .route("/sync/reconnect", post(reconnect))
         .route("/sync/issues/{id}/done", post(issue_done))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
 }
@@ -61,6 +64,9 @@ pub struct Connect {
     #[serde(default)]
     pub name: String,
     pub device_id: String,
+    /// The PC has no data of this company (first run, or its data was lost).
+    #[serde(default)]
+    pub empty: bool,
 }
 
 /// Cloud: connect a clinic PC. Only a company or clinic admin may.
@@ -83,7 +89,7 @@ async fn connect(State(s): State<AppState>, h: axum::http::HeaderMap, Json(b): J
         return Err(ApiError::invalid("This PC sent no device id"));
     }
     let name = if b.name.trim().is_empty() { "Clinic PC" } else { b.name.trim() };
-    let (node, token) = sync::register_node(&db, name, b.device_id.trim(), Some(&user.id)).await?;
+    let (node, token) = sync::register_node(&db, name, b.device_id.trim(), Some(&user.id), b.empty).await?;
     tracing::info!(company = %tenant.slug, pc = %node.code, "clinic PC connected");
     Ok(Json(json!({
         "code": node.code,
@@ -99,8 +105,42 @@ async fn push(pc: Pc, Json(b): Json<PushBody>) -> ApiResult<Json<Value>> {
 }
 
 async fn pull(pc: Pc, Json(b): Json<PullBody>) -> ApiResult<Json<Value>> {
-    let reply = sync::serve_pull(&pc.db, &pc.node, &b).await?;
+    let mut reply = sync::serve_pull(&pc.db, &pc.node, &b).await?;
+    reply.modules = Some(pc.tenant.modules.clone());
     Ok(Json(serde_json::to_value(reply).unwrap_or_default()))
+}
+
+/// Cloud: a patient's file for a PC.
+async fn file(State(s): State<AppState>, pc: Pc, Path(id): Path<String>) -> ApiResult<Vec<u8>> {
+    let (disk, node, path, ..) = sync::file_row(&pc.db, &id).await?;
+    let here = disk != crate::storage::LOCAL || node == pc.db.device_id();
+    let found = if here && of_company(&pc, &path) { s.get_file(&disk, &path).await } else { None };
+    Ok(found.ok_or(clinicflow_store::StoreError::NotFound)?)
+}
+
+fn of_company(pc: &Pc, path: &str) -> bool {
+    path.starts_with(&format!("{}/", pc.tenant.slug)) && !path.contains("..")
+}
+
+/// Cloud: a file a PC keeps, sent after its row. It must be the file the row describes.
+async fn file_in(State(s): State<AppState>, pc: Pc, Path(id): Path<String>, body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    use sha2::Digest;
+    let (disk, node, path, mime, checksum) = sync::file_row(&pc.db, &id).await?;
+    if disk != crate::storage::LOCAL || node != pc.node.device_id {
+        return Ok(Json(json!({"ok": true})));
+    }
+    if !of_company(&pc, &path) || hex::encode(sha2::Sha256::digest(&body)) != checksum {
+        return Err(ApiError::invalid("This is not the file its record describes"));
+    }
+    let failed = |_| ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "storage", "Could not save the file");
+    let place = s.put_file(&pc.tenant, &path, &body, &mime).await.map_err(failed)?;
+    sync::file_arrived(&pc.db, &id, &place.disk).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// PC, for everybody: is there something to do about syncing?
+async fn notice(a: Auth) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"notice": sync::notice(&a.db).await?})))
 }
 
 async fn mrn_block(pc: Pc) -> ApiResult<Json<Value>> {
@@ -134,6 +174,7 @@ pub async fn status_of(db: &Db) -> ApiResult<Value> {
         "connected": cloud.is_some(),
         "cloud": cloud,
         "code": st("node.code").await,
+        "removed": st("last.removed").await.is_some(),
         "last_ok_at": num(st("last.ok_at").await),
         "error": st("last.error").await,
         "error_at": num(st("last.error_at").await),
@@ -150,12 +191,42 @@ async fn status(a: Auth) -> ApiResult<Json<Value>> {
 
 async fn now(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
     admin(&a)?;
-    let result = crate::sync::run_once(&s.tenants, &a.db).await;
+    let result = crate::sync::run_once(&s.tenants, &a.tenant, &a.db).await;
     let mut out = status_of(&a.db).await?;
     if let Ok(Some(r)) = result {
         out["round"] = serde_json::to_value(r).unwrap_or_default();
     }
     Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct Reconnect {
+    email: String,
+    password: String,
+    #[serde(default)]
+    code: String,
+}
+
+/// PC: its access was removed online; an admin signs in to ClinicFlow online again. Data and PC code stay.
+async fn reconnect(State(s): State<AppState>, a: Auth, Json(b): Json<Reconnect>) -> ApiResult<Json<Value>> {
+    admin(&a)?;
+    let cloud = sync::state(&a.db, "cloud.url").await?.ok_or_else(|| ApiError::invalid("This PC was never connected to ClinicFlow online"))?;
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build().unwrap_or_default();
+    let reply: Value = crate::sync::post_json(
+        &client,
+        &format!("{cloud}/api/sync/connect"),
+        None,
+        &json!({"clinic": a.tenant.slug, "email": b.email.trim(), "password": b.password, "code": b.code, "name": "Clinic PC", "device_id": a.db.device_id()}),
+    )
+    .await?;
+    let (Some(token), Some(code)) = (reply["token"].as_str(), reply["code"].as_str()) else {
+        return Err(ApiError::new(axum::http::StatusCode::BAD_GATEWAY, "cloud", "ClinicFlow online sent an unexpected answer"));
+    };
+    sync::set_state(&a.db, "node.token", &s.tenants.sealer().seal(token)?).await?;
+    sync::set_state(&a.db, "node.code", code).await?;
+    sync::set_state(&a.db, "last.removed", "").await?;
+    let _ = crate::sync::run_once(&s.tenants, &a.tenant, &a.db).await;
+    Ok(Json(status_of(&a.db).await?))
 }
 
 async fn issue_done(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {

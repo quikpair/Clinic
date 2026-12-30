@@ -65,10 +65,10 @@ async fn clinic_pc_and_cloud_stay_in_step() {
     let pc = db(&dir, "pc", "pc-device-1").await;
 
     // Connect the PC: code S1, no MRNs of its own yet.
-    let (node, token) = sync::register_node(&cloud, "Front desk", "pc-device-1", None).await.unwrap();
+    let (node, token) = sync::register_node(&cloud, "Front desk", "pc-device-1", None, false).await.unwrap();
     assert_eq!(node.code, "S1");
     assert_eq!(sync::node_by_token(&cloud, &token).await.unwrap().id, node.id);
-    let (again, _) = sync::register_node(&cloud, "Front desk", "pc-device-1", None).await.unwrap();
+    let (again, _) = sync::register_node(&cloud, "Front desk", "pc-device-1", None, false).await.unwrap();
     assert_eq!(again.code, "S1", "the same PC connecting again keeps its code");
     assert!(sync::node_by_token(&cloud, &token).await.is_err(), "the old token stops working");
     sync::become_node(&pc, "https://cloud.example", "S1", "sealed").await.unwrap();
@@ -112,7 +112,7 @@ async fn clinic_pc_and_cloud_stay_in_step() {
     assert_eq!(count(&cloud, "patients").await, cloud_patients + 2);
     assert_eq!(name_of(&cloud, &walk_in.id).await, "Pc Walk In");
     assert_eq!(name_of(&pc, &online.id).await, "Booked Online");
-    let ready = billing::ready_to_bill(&cloud).await.unwrap();
+    let ready = billing::ready_to_bill(&cloud, None).await.unwrap();
     assert!(ready.iter().any(|c| c.patient_id == walk_in.id && c.items.len() == 1), "the PC's visit and its bill line reach the cloud");
 
     // The same patient changed on both sides: the later change wins, everywhere.
@@ -217,7 +217,7 @@ async fn stock_sold_on_both_sides() {
     let cloud = db(&dir, "cloud", "cloud-server").await;
     assert!(demo::seed(&cloud).await.unwrap());
     let pc = db(&dir, "pc", "pc-device-1").await;
-    let (node, _) = sync::register_node(&cloud, "Front desk", "pc-device-1", None).await.unwrap();
+    let (node, _) = sync::register_node(&cloud, "Front desk", "pc-device-1", None, false).await.unwrap();
     sync::become_node(&pc, "https://cloud.example", "S1", "sealed").await.unwrap();
     let link = Direct { cloud: cloud.clone(), node, online: true };
     sync::round(&pc, &link).await.unwrap();
@@ -261,5 +261,170 @@ async fn stock_sold_on_both_sides() {
     sync::round(&pc, &link).await.unwrap();
     assert_eq!((shelf(&pc, &batch).await, shelf(&cloud, &batch).await), (7, 7));
     assert_eq!((sync::open_issues(&pc).await.unwrap().len(), sync::open_issues(&cloud).await.unwrap().len()), (0, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn pair(dir: &std::path::Path) -> (Db, Db, Direct) {
+    std::fs::create_dir_all(dir).unwrap();
+    let cloud = db(dir, "cloud", "cloud-server").await;
+    assert!(demo::seed(&cloud).await.unwrap());
+    let pc = db(dir, "pc", "pc-device-1").await;
+    let (node, _) = sync::register_node(&cloud, "Front desk", "pc-device-1", None, true).await.unwrap();
+    sync::become_node(&pc, "https://cloud.example", &node.code, "sealed").await.unwrap();
+    let link = Direct { cloud: cloud.clone(), node, online: true };
+    sync::round(&pc, &link).await.unwrap();
+    (cloud, pc, link)
+}
+
+async fn walk_in(db: &Db, name: &str, doctor: &str) -> encounters::EncounterRow {
+    let p = new_patient(db, name).await;
+    let mut tx = db.begin().await.unwrap();
+    let c = serde_json::from_value(serde_json::json!({"patient_id": p.id, "practitioner_id": doctor})).unwrap();
+    let v = encounters::check_in(&mut tx, &c, None).await.unwrap();
+    tx.commit().await.unwrap();
+    v
+}
+
+/// The internet is down and patients check in at the desk and online for the same doctor: one queue, nobody lost,
+/// both sides show the same tokens in the end, and check-in goes on.
+#[tokio::test]
+async fn one_queue_when_apart() {
+    let dir = std::env::temp_dir().join(format!("cf-sync-queue-{}", clinicflow_domain::new_id()));
+    let (cloud, pc, link) = pair(&dir).await;
+    // A doctor without a queue yet today.
+    let doctor: String = sqlx::query_scalar("SELECT p.id FROM practitioners p JOIN practitioner_clinics c ON c.practitioner_id = p.id WHERE NOT EXISTS (SELECT 1 FROM queues q WHERE q.practitioner_id = p.id) LIMIT 1")
+        .fetch_optional(cloud.pool())
+        .await
+        .unwrap()
+        .unwrap_or_default();
+    let doctor = if doctor.is_empty() {
+        for db in [&cloud, &pc] {
+            for t in ["queue_tokens", "queues", "number_sequences WHERE key = 'token'"] {
+                sqlx::query(&format!("DELETE FROM {t}")).execute(db.pool()).await.unwrap();
+            }
+        }
+        encounters::practitioners(&cloud, None).await.unwrap()[0].id.clone()
+    } else {
+        doctor
+    };
+    for (db, name) in [(&pc, "Desk One"), (&pc, "Desk Two"), (&cloud, "Online One"), (&cloud, "Online Two"), (&cloud, "Online Three")] {
+        assert!(walk_in(db, name, &doctor).await.token.is_some());
+    }
+    for _ in 0..3 {
+        sync::round(&pc, &link).await.unwrap();
+    }
+    let q = "SELECT t.token_no || ' ' || p.full_name || ' ' || CAST(t.sequence AS TEXT) FROM queue_tokens t JOIN patients p ON p.id = t.patient_id JOIN queues q ON q.id = t.queue_id WHERE q.practitioner_id = ? ORDER BY t.sequence";
+    let list = async |db: &Db| sqlx::query_scalar::<_, String>(&db.sql(q)).bind(&doctor).fetch_all(db.pool()).await.unwrap();
+    let (here, there) = (list(&pc).await, list(&cloud).await);
+    assert_eq!(here, there);
+    assert_eq!(here.len(), 5, "{here:?}");
+    assert!(here[3].contains("B Desk One") && here[4].contains("B Desk Two"), "{here:?}");
+    assert_eq!((sync::open_issues(&pc).await.unwrap().len(), sync::open_issues(&cloud).await.unwrap().len()), (0, 0));
+    assert!(walk_in(&pc, "Next Here", &doctor).await.token.is_some());
+    sync::round(&pc, &link).await.unwrap();
+    assert!(walk_in(&cloud, "Next There", &doctor).await.token.is_some());
+    sync::round(&pc, &link).await.unwrap();
+    assert_eq!((list(&pc).await.len(), list(&cloud).await), (7, list(&pc).await));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A PC that lost its data gets everything back, also what it once made itself, and never gives an old number again.
+#[tokio::test]
+async fn a_pc_starts_over() {
+    let dir = std::env::temp_dir().join(format!("cf-sync-over-{}", clinicflow_domain::new_id()));
+    let (cloud, pc, link) = pair(&dir).await;
+    let mine = new_patient(&pc, "Made Here").await;
+    sync::round(&pc, &link).await.unwrap();
+    let again = db(&dir, "pc2", "pc-device-1").await;
+    let (node, _) = sync::register_node(&cloud, "Front desk", "pc-device-1", None, true).await.unwrap();
+    assert_eq!(node.code, "S2");
+    sync::become_node(&again, "https://cloud.example", &node.code, "sealed").await.unwrap();
+    let link = Direct { cloud: cloud.clone(), node, online: true };
+    sync::round(&again, &link).await.unwrap();
+    assert_eq!(name_of(&again, &mine.id).await, "Made Here");
+    assert_eq!(count(&again, "patients").await, count(&cloud, "patients").await);
+    counts_add_up(&again).await;
+    assert_eq!(sync::round(&again, &link).await.unwrap().received.applied, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A clash is written down once, however often the row comes, and settles itself when the row fits.
+#[tokio::test]
+async fn a_clash_is_told_once() {
+    let dir = std::env::temp_dir().join(format!("cf-sync-clash-{}", clinicflow_domain::new_id()));
+    let (cloud, pc, link) = pair(&dir).await;
+    for (db, id) in [(&pc, "svc-pc"), (&cloud, "svc-cloud")] {
+        let mut tx = db.begin().await.unwrap();
+        let q = tx.sql(
+            "INSERT INTO services (id, code, name, category, module, default_price, tax_rate, is_practitioner_fee, is_active, version, updated_at, updated_by_device) \
+             VALUES (?, 'HOLTER', 'Holter', 'procedure', 'reception', 25000, 0, 0, 1, 1, ?, ?)",
+        );
+        let (hlc, dev) = (tx.hlc(), tx.device());
+        sqlx::query(&q).bind(id).bind(hlc).bind(dev).execute(&mut *tx.tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    for _ in 0..3 {
+        sync::round(&pc, &link).await.unwrap();
+    }
+    assert_eq!((count(&pc, "sync_issues").await, count(&cloud, "sync_issues").await), (1, 1));
+    // Marked as looked at: the same row does not come back as new.
+    let id = sync::open_issues(&cloud).await.unwrap()[0].id.clone();
+    sync::resolve_issue(&cloud, &id).await.unwrap();
+    sync::round(&pc, &link).await.unwrap();
+    assert_eq!(count(&cloud, "sync_issues").await, 1);
+    // Someone gives the one made here another code: both rows are everywhere, nothing left open.
+    let mut tx = pc.begin().await.unwrap();
+    let q = tx.sql("UPDATE services SET code = 'HOLTER2', updated_at = ?, updated_by_device = ? WHERE id = 'svc-pc'");
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    sqlx::query(&q).bind(hlc).bind(dev).execute(&mut *tx.tx).await.unwrap();
+    tx.commit().await.unwrap();
+    sync::round(&pc, &link).await.unwrap();
+    for db in [&pc, &cloud] {
+        assert_eq!(count(db, "services WHERE name = 'Holter'").await, 2);
+        assert!(sync::open_issues(db).await.unwrap().is_empty());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The PC's clock was a year ahead: the cloud refuses its rows with a clear message, and once the clock is right
+/// they are stamped again and go through; a later change online then wins.
+#[tokio::test]
+async fn a_wrong_clock() {
+    let dir = std::env::temp_dir().join(format!("cf-sync-clock-{}", clinicflow_domain::new_id()));
+    let (cloud, pc, link) = pair(&dir).await;
+    let p = new_patient(&pc, "Before").await;
+    let ahead = (clinicflow_store::now_ms() + 365 * 86_400_000) << 16;
+    let q = pc.sql("UPDATE patients SET full_name = 'From The Future', updated_at = ? WHERE id = ?");
+    sqlx::query(&q).bind(ahead).bind(&p.id).execute(pc.pool()).await.unwrap();
+    let e = sync::round(&pc, &link).await.unwrap_err();
+    assert!(e.to_string().contains("date or time"), "{e}");
+    // The clock is right again; the PC has seen its own stamp from the future.
+    pc.observe(ahead);
+    sync::round(&pc, &link).await.unwrap();
+    assert_eq!(name_of(&cloud, &p.id).await, "From The Future");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    rename(&cloud, &p.id, "Corrected Online").await;
+    sync::round(&pc, &link).await.unwrap();
+    assert_eq!(name_of(&pc, &p.id).await, "Corrected Online");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// More rows changed by one statement than fit in a page: all of them go.
+#[tokio::test]
+async fn many_rows_with_one_stamp() {
+    let dir = std::env::temp_dir().join(format!("cf-sync-page-{}", clinicflow_domain::new_id()));
+    let (cloud, pc, link) = pair(&dir).await;
+    let mut tx = cloud.begin().await.unwrap();
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    for i in 0..700 {
+        let q = tx.sql(
+            "INSERT INTO services (id, code, name, category, module, default_price, tax_rate, is_practitioner_fee, is_active, version, updated_at, updated_by_device) \
+             VALUES (?, ?, 'Bulk', 'procedure', 'reception', 25000, 0, 0, 1, 1, ?, ?)",
+        );
+        sqlx::query(&q).bind(format!("bulk-{i}")).bind(format!("BULK{i}")).bind(hlc).bind(&dev).execute(&mut *tx.tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    sync::round(&pc, &link).await.unwrap();
+    assert_eq!(count(&pc, "services WHERE name = 'Bulk'").await, 700);
     let _ = std::fs::remove_dir_all(&dir);
 }

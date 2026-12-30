@@ -76,10 +76,12 @@ async fn sums(c: &mut AnyConnection, sql: impl Fn(&str) -> String, shift_id: &st
     .bind(shift_id)
     .fetch_one(&mut *c)
     .await?;
-    let petty: i64 = sqlx::query_scalar(&sql("SELECT CAST(COALESCE(SUM(amount), 0) AS BIGINT) FROM expenses WHERE cash_shift_id = ? AND deleted_at IS NULL"))
-        .bind(shift_id)
-        .fetch_one(&mut *c)
-        .await?;
+    let petty: i64 = sqlx::query_scalar(&sql(
+        "SELECT CAST(COALESCE(SUM(amount), 0) AS BIGINT) FROM expenses WHERE cash_shift_id = ? AND status = 'paid' AND deleted_at IS NULL",
+    ))
+    .bind(shift_id)
+    .fetch_one(&mut *c)
+    .await?;
     Ok(Sums { cash_in, receipts, given_back, petty, expected: float + cash_in - given_back - petty })
 }
 
@@ -142,9 +144,9 @@ async fn drawer(db: &Db, shift: Shift) -> Result<Drawer> {
     .await?;
     moves.extend(back);
     moves.sort_by_key(|m| std::cmp::Reverse(m.at));
-    let expenses: Vec<Expense> = sqlx::query_as(
-        &db.sql("SELECT id, category, amount, note, spent_at FROM expenses WHERE cash_shift_id = ? AND deleted_at IS NULL ORDER BY spent_at DESC"),
-    )
+    let expenses: Vec<Expense> = sqlx::query_as(&db.sql(
+        "SELECT id, category, amount, note, spent_at FROM expenses WHERE cash_shift_id = ? AND status = 'paid' AND deleted_at IS NULL ORDER BY spent_at DESC",
+    ))
     .bind(&shift.id)
     .fetch_all(db.pool())
     .await?;
@@ -211,6 +213,22 @@ pub struct ExpenseIn {
     pub amount: i64,
     #[serde(default)]
     pub note: Option<String>,
+}
+
+/// Cash for a clinic's bill out of the person's open drawer there, if it holds enough. Returns the drawer.
+pub(crate) async fn take_out(tx: &mut Tx, user_id: &str, clinic_id: &str, amount: i64) -> Result<String> {
+    let shift = open_shift(tx, user_id).await?.ok_or_else(|| StoreError::Invalid("Open your drawer first".into()))?;
+    let (at, float): (String, i64) =
+        sqlx::query_as(&tx.sql("SELECT clinic_id, opening_float FROM cash_shifts WHERE id = ?")).bind(&shift).fetch_one(&mut *tx.tx).await?;
+    if at != clinic_id {
+        return Err(StoreError::Conflict("Your drawer is open in another clinic".into()));
+    }
+    let db = tx.db().clone();
+    let have = sums(tx.conn(), |q| db.sql(q), &shift, float).await?.expected;
+    if amount > have {
+        return Err(StoreError::Invalid(format!("The drawer should only have {}", clinicflow_domain::Paise(have))));
+    }
+    Ok(shift)
 }
 
 /// Petty cash out of the person's open drawer.

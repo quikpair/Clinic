@@ -100,7 +100,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
                         Some(server) => clinicflow_store::tenants::create_postgres_database(&server, "clinicflow_t_demo").await.expect("create demo database"),
                         None => format!("sqlite://{}/tenant-demo.db", a.data.display()),
                     },
-                    "booking,reception,billing,pharmacy,laboratory,radiology,whatsapp,patient_portal,interoperability,abdm,ai_connectors,hrm",
+                    "booking,reception,billing,pharmacy,laboratory,radiology,whatsapp,patient_portal,interoperability,abdm,ai_connectors,hrm,expenses",
                     2,
                 )
                 .await
@@ -108,7 +108,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
         };
         // Demo clinics made before a module existed get it (laboratory came in port step 6).
         let mut t = t;
-        for m in ["laboratory", "radiology", "patient_portal", "interoperability", "abdm", "ai_connectors", "hrm"] {
+        for m in ["laboratory", "radiology", "patient_portal", "interoperability", "abdm", "ai_connectors", "hrm", "expenses"] {
             if !t.has_module(m) {
                 t = tenants.add_module(&t, m).await.expect("add a module to the demo");
             }
@@ -202,7 +202,7 @@ pub async fn run(a: Options) -> std::io::Result<()> {
 
     // Desktop app: keep a connected clinic PC in step with ClinicFlow online (doc 03).
     if a.first_run_setup {
-        tokio::spawn(clinicflow_api::sync::forever(tenants.clone()));
+        tokio::spawn(clinicflow_api::sync::forever(tenants.clone(), a.data.join("files")));
     }
 
     let max_discount_pct = std::env::var("MAX_DISCOUNT_PCT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);

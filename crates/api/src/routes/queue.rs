@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/queue/tokens/{id}/recall", post(recall))
         .route("/queue/tokens/{id}/not-here", post(not_here))
         .route("/queue/tokens/{id}/start", post(start))
+        .route("/queue/tokens/{id}/done", post(done))
         .route("/queue/tokens/{id}/urgent", post(urgent))
         .route("/queue/tokens/{id}/cancel", post(cancel))
         .route("/devices", get(devices).post(add_device))
@@ -102,6 +103,11 @@ async fn not_here(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
 async fn start(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     act(&a)?;
     ok(q::start(&a.db, &id, Some(&a.user.id)).await?)
+}
+
+async fn done(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    act(&a)?;
+    ok(q::done(&a.db, &id, Some(&a.user.id)).await?)
 }
 
 #[derive(Deserialize)]

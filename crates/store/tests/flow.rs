@@ -49,7 +49,7 @@ async fn sign_in() {
 #[tokio::test]
 async fn reception_bills_with_earlier_due() {
     let (db, _d) = fresh().await;
-    let ready = billing::ready_to_bill(&db).await.unwrap();
+    let ready = billing::ready_to_bill(&db, None).await.unwrap();
     assert_eq!(ready.len(), 4, "all four of today's patients have something to pay");
     let abdul = ready.iter().find(|r| r.patient_name == "Abdul Salam").unwrap();
     assert_eq!(abdul.earlier_due, 115_000);
@@ -92,7 +92,7 @@ async fn reception_bills_with_earlier_due() {
     assert_eq!(out.change, Some(30_000));
     assert!(out.invoice_no.starts_with("PMN/INV/"), "{}", out.invoice_no);
     assert_eq!(billing::patient_due(&db, &abdul.patient_id).await.unwrap(), 0);
-    assert_eq!(billing::ready_to_bill(&db).await.unwrap().len(), 3);
+    assert_eq!(billing::ready_to_bill(&db, None).await.unwrap().len(), 3);
 
     // The WhatsApp receipt is waiting in the outbox.
     let jobs = outbox::claim(&db, 10).await.unwrap();
@@ -100,7 +100,7 @@ async fn reception_bills_with_earlier_due() {
 
     // A discount over 20 % needs an administrator.
     let mut tx = db.begin().await.unwrap();
-    let ready = billing::ready_to_bill(&db).await.unwrap();
+    let ready = billing::ready_to_bill(&db, None).await.unwrap();
     let joseph = ready.iter().find(|r| r.patient_name == "Joseph Varghese").unwrap();
     let bill = billing::CounterBill {
         patient_id: joseph.patient_id.clone(),
@@ -349,7 +349,7 @@ async fn walk_in_gets_the_consultation_fee() {
         };
         encounters::check_in(&mut tx, &c, None).await.unwrap();
         tx.commit().await.unwrap();
-        let card = billing::ready_to_bill(&db).await.unwrap().into_iter().find(|r| r.patient_id == p.id).expect("on the billing counter");
+        let card = billing::ready_to_bill(&db, None).await.unwrap().into_iter().find(|r| r.patient_id == p.id).expect("on the billing counter");
         lines_for.push(card.items);
     }
     let (new, review) = (&lines_for[0], &lines_for[1]);

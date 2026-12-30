@@ -150,6 +150,7 @@ pub fn TestsPart() -> impl IntoView {
                 </span>
             </div>
             <ErrorNote error=error/>
+            <SecondVerifier/>
             {move || match tests.get() {
                 None => loading(),
                 Some(all) => {
@@ -647,5 +648,25 @@ pub fn ListPage(scans: bool, on_back: Callback<()>) -> impl IntoView {
             </div>
             {if scans { view! { <ScansPart/> }.into_any() } else { view! { <TestsPart/> }.into_any() }}
         </div>
+    }
+}
+
+/// A small lab has one person who types and verifies.
+#[component]
+fn SecondVerifier() -> impl IntoView {
+    let on = RwSignal::new(None::<Value>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let admin = expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.is_admin()));
+    load("/lab/rules", on, error);
+    view! {
+        <ErrorNote error=error/>
+        {move || on.get().map(|v| view! {
+            <div class="section"><label class="check">
+                <input type="checkbox" disabled=move || !admin || busy.get() prop:checked=v["second_verifier"].as_bool().unwrap_or(true)
+                    on:change=move |ev| super::settings::save("/lab/rules".into(), json!({"second_verifier": event_target_checked(&ev)}), busy, error, move |v| on.set(Some(v)))/>
+                "Results are verified by someone other than the person who typed them"
+            </label></div>
+        })}
     }
 }

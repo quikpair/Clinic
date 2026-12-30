@@ -12,6 +12,7 @@ use clinicflow_domain::attendance::{
 };
 use clinicflow_domain::booking::{add_days, hhmm, minutes, weekday};
 use clinicflow_domain::new_id;
+use clinicflow_domain::report::{Kind as Show, Table};
 use clinicflow_domain::roles::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -180,7 +181,9 @@ pub async fn save_shift(db: &Db, s: &ShiftInput) -> Result<String> {
 pub async fn remove_shift(db: &Db, id: &str, now: i64) -> Result<()> {
     let office = Office::load(db, None).await?;
     let today = day_of(now);
-    let on_it = office.people.iter().filter(|p| p.active && p.assigned(&today).is_some_and(|a| a.shift_id.as_deref() == Some(id))).count();
+    let has = |p: &&Person| p.assigned(&today).is_some_and(|a| a.shift_id.as_deref() == Some(id));
+    let to_come = |p: &&Person| p.roster.iter().any(|(d, s)| *d >= today && s.as_deref() == Some(id));
+    let on_it = office.people.iter().filter(|p| p.active).filter(|p| has(p) || to_come(p)).count();
     if on_it > 0 {
         return Err(StoreError::Conflict(format!("{on_it} {} this shift. Give them another first.", if on_it == 1 { "person has" } else { "people have" })));
     }
@@ -221,9 +224,28 @@ struct Person {
     clinics: Vec<String>,
     /// Oldest first.
     shifts: Vec<Assigned>,
+    /// Days that differ from the usual week: the shift, or none for a day off.
+    roster: HashMap<String, Option<String>>,
+    /// Approved only.
+    leave: Vec<Away>,
+}
+
+/// Approved leave.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(super) struct Away {
+    pub user_id: String,
+    pub from_day: String,
+    pub to_day: String,
+    pub is_half: i64,
+    pub is_paid: i64,
+    pub name: Option<String>,
+    pub type_id: String,
 }
 
 impl Person {
+    fn away(&self, day: &str) -> Option<&Away> {
+        self.leave.iter().find(|l| l.from_day.as_str() <= day && l.to_day.as_str() >= day)
+    }
     fn assigned(&self, day: &str) -> Option<&Assigned> {
         self.shifts.iter().rev().find(|a| a.from_day.as_str() <= day)
     }
@@ -236,6 +258,9 @@ impl Person {
         self.roles.first().map(|r| r.label()).unwrap_or("Staff")
     }
     fn off(&self, day: &str) -> bool {
+        if let Some(r) = self.roster.get(day) {
+            return r.is_none();
+        }
         let w = weekday(day).unwrap_or(0).to_string();
         self.assigned(day).is_some_and(|a| a.off_days.split(',').any(|d| d == w))
     }
@@ -256,6 +281,8 @@ struct Office {
     clinics: BTreeMap<String, ClinicInfo>,
     /// clinic, from, to (`YYYY-MM-DDTHH:MM`), why
     closed: Vec<(String, String, String, String)>,
+    /// clinic (none: all), day, name
+    holidays: Vec<(Option<String>, String, String)>,
     people: Vec<Person>,
 }
 
@@ -272,6 +299,7 @@ impl Office {
                 (id, ClinicInfo { name, on: on == 1, place, since })
             })
             .collect();
+        let holidays = sqlx::query_as("SELECT clinic_id, day, name FROM holidays WHERE deleted_at IS NULL").fetch_all(db.pool()).await?;
         let closed = sqlx::query_as("SELECT clinic_id, starts_at, ends_at, reason FROM clinic_closures WHERE deleted_at IS NULL").fetch_all(db.pool()).await?;
 
         // One person, or everyone: the same three questions.
@@ -288,14 +316,31 @@ impl Office {
             of("user_id")
         ));
         let mut qa = sqlx::query_as::<_, Assigned>(&qa);
+        let qo = db.sql(&format!("SELECT user_id, day, shift_id FROM roster_entries WHERE deleted_at IS NULL{}", of("user_id")));
+        let mut qo = sqlx::query_as::<_, (String, String, Option<String>)>(&qo);
+        let ql = db.sql(&format!(
+            "SELECT l.user_id, l.from_day, l.to_day, l.is_half, l.is_paid, l.type_id, t.name FROM leave_requests l LEFT JOIN leave_types t ON t.id = l.type_id \
+             WHERE l.status = 'approved' AND l.deleted_at IS NULL{} ORDER BY l.from_day",
+            of("l.user_id")
+        ));
+        let mut ql = sqlx::query_as::<_, Away>(&ql);
         if let Some(u) = only {
-            (q, qc, qr, qa) = (q.bind(u), qc.bind(u), qr.bind(u), qa.bind(u));
+            (q, qc, qr, qa, qo, ql) = (q.bind(u), qc.bind(u), qr.bind(u), qa.bind(u), qo.bind(u), ql.bind(u));
         }
         let mut people: Vec<Person> = q
             .fetch_all(db.pool())
             .await?
             .into_iter()
-            .map(|(id, name, status, gone)| Person { id, name, active: status == "active" && gone.is_none(), roles: vec![], clinics: vec![], shifts: vec![] })
+            .map(|(id, name, status, gone)| Person {
+                id,
+                name,
+                active: status == "active" && gone.is_none(),
+                roles: vec![],
+                clinics: vec![],
+                shifts: vec![],
+                roster: HashMap::new(),
+                leave: vec![],
+            })
             .collect();
         let at: HashMap<String, usize> = people.iter().enumerate().map(|(i, p)| (p.id.clone(), i)).collect();
         for (u, c) in qc.fetch_all(db.pool()).await? {
@@ -316,18 +361,31 @@ impl Office {
                 people[*i].shifts.push(a);
             }
         }
-        Ok(Office { rules, shifts, clinics, closed, people })
+        for (u, day, shift) in qo.fetch_all(db.pool()).await? {
+            if let Some(i) = at.get(&u) {
+                people[*i].roster.insert(day, shift);
+            }
+        }
+        for mut l in ql.fetch_all(db.pool()).await? {
+            if let Some(i) = at.get(&l.user_id) {
+                l.name = l.name.or_else(|| super::leave::usual_name(&l.type_id).map(Into::into));
+                people[*i].leave.push(l);
+            }
+        }
+        Ok(Office { rules, shifts, clinics, closed, holidays, people })
     }
 
     fn person(&self, id: &str) -> Result<&Person> {
         self.people.iter().find(|p| p.id == id).ok_or(StoreError::NotFound)
     }
 
-    /// The shift this person has on a day, as it is kept with a check-in. None on a weekly off: those hours are never
-    /// late.
+    /// The shift this person has on a day, as it is kept with a check-in. None on a day off, a holiday or leave: those
+    /// hours are never late.
     fn shift(&self, p: &Person, day: &str) -> Shift {
-        let found = p.assigned(day).and_then(|a| a.shift_id.as_ref()).and_then(|s| self.shifts.get(s));
-        match found.filter(|_| !p.off(day)) {
+        let id = p.roster.get(day).map(|r| r.as_ref()).unwrap_or_else(|| p.assigned(day).and_then(|a| a.shift_id.as_ref()));
+        let found = id.and_then(|s| self.shifts.get(s));
+        let free = p.off(day) || self.holiday(p, day).is_some() || p.away(day).is_some_and(|l| l.is_half == 0);
+        match found.filter(|_| !free) {
             Some((name, parts, _)) => {
                 Shift { name: name.clone(), parts: parts.clone(), late_after_min: self.rules.late_after_min, half_day_min: self.rules.half_day_hours * 60 }
             }
@@ -342,6 +400,20 @@ impl Office {
         self.closed.iter().find(whole).map(|c| c.3.as_str())
     }
 
+    /// A holiday of their clinic. Someone put on the roster that day is expected all the same.
+    fn holiday(&self, p: &Person, day: &str) -> Option<&str> {
+        if p.roster.get(day).is_some_and(|r| r.is_some()) {
+            return None;
+        }
+        let home = p.clinics.first()?;
+        self.holidays.iter().find(|h| h.1 == day && h.0.as_ref().is_none_or(|c| c == home)).map(|h| h.2.as_str())
+    }
+
+    /// A day nobody expects them to work, whether or not they do.
+    fn free(&self, p: &Person, day: &str) -> bool {
+        p.off(day) || self.holiday(p, day).is_some() || self.closed_on(p, day).is_some()
+    }
+
     /// Attendance was already on at one of their clinics.
     fn began(&self, p: &Person, day: &str) -> bool {
         p.clinics.iter().filter_map(|c| self.clinics.get(c)?.since.as_deref()).min().is_some_and(|b| day >= b)
@@ -349,13 +421,22 @@ impl Office {
 
     /// Nobody has seen them yet and their shift is late to start; they may still come.
     fn not_come(&self, p: &Person, day: &str, now: i64) -> bool {
-        self.began(p, day) && self.closed_on(p, day).is_none() && self.shift(p, day).late_from(day_ms(day)).is_some_and(|l| now > l)
+        self.began(p, day) && self.closed_on(p, day).is_none() && p.away(day).is_none() && self.shift(p, day).late_from(day_ms(day)).is_some_and(|l| now > l)
     }
 
     /// A day without a check-in. Absent only once the shift is over.
     fn empty_day(&self, p: &Person, day: &str, now: i64) -> Status {
-        if p.off(day) || self.closed_on(p, day).is_some() {
+        if p.off(day) {
             return Status::Off;
+        }
+        if self.holiday(p, day).is_some() {
+            return Status::Holiday;
+        }
+        if self.closed_on(p, day).is_some() {
+            return Status::Off;
+        }
+        if p.away(day).is_some_and(|l| l.is_half == 0) {
+            return Status::Leave;
         }
         match self.shift(p, day).parts.last() {
             Some(last) if self.began(p, day) && now >= day_ms(day) + last.until() * MINUTE => Status::Absent,
@@ -850,19 +931,13 @@ pub struct DayInfo {
     pub late_min: i64,
     pub worked_min: i64,
     pub overtime_min: i64,
-    /// Why the clinic was closed.
+    /// Why the clinic was closed, the holiday, or the kind of leave.
     pub note: Option<String>,
+    /// Half days worked, on leave with pay, and without pay (absent, or leave without pay): what salary counts.
+    pub worked_halves: i64,
+    pub leave_halves: i64,
+    pub unpaid_halves: i64,
     pub sessions: Vec<SessionInfo>,
-}
-
-impl DayInfo {
-    fn half_days(&self) -> i64 {
-        match self.status {
-            Status::In | Status::Present | Status::Late | Status::Review => 2,
-            Status::Half => 1,
-            _ => 0,
-        }
-    }
 }
 
 fn day_info(office: &Office, p: &Person, book: Option<&Book>, day: &str, now: i64) -> DayInfo {
@@ -878,19 +953,49 @@ fn day_info(office: &Office, p: &Person, book: Option<&Book>, day: &str, now: i6
     } else {
         d.status
     };
+    let away = p.away(day);
+    let half_leave = away.is_some_and(|l| l.is_half == 1) && !office.free(p, day);
+    // With half a day of leave nobody can tell which half: they are not late.
+    let (status, late_min) = match status {
+        Status::Late if half_leave => (Status::Present, 0),
+        s if half_leave => (s, 0),
+        s => (s, d.late_min),
+    };
+    let worked = match status {
+        Status::In | Status::Present | Status::Late | Status::Review => 2,
+        Status::Half => 1,
+        _ => 0,
+    };
+    let worked = if half_leave { worked.min(1) } else { worked };
+    let leave = if half_leave { 1 } else { 2 * i64::from(status == Status::Leave) };
+    let missing = match status {
+        Status::Half | Status::Absent if !office.free(p, day) => 2 - worked - leave,
+        _ => 0,
+    };
+    let paid = away.is_none_or(|l| l.is_paid == 1);
+    let note = match status {
+        Status::Off if !p.off(day) => office.closed_on(p, day).map(Into::into),
+        Status::Holiday => office.holiday(p, day).map(Into::into),
+        Status::Leave => away.and_then(|l| l.name.clone()),
+        _ if half_leave => away.and_then(|l| l.name.as_ref()).map(|n| format!("Half a day of leave ({n})")),
+        _ => None,
+    };
     DayInfo {
         day: day.into(),
         status,
-        late_min: d.late_min,
+        late_min,
         worked_min: d.worked_min,
         overtime_min: d.overtime_min,
-        note: office.closed_on(p, day).filter(|_| status == Status::Off).map(Into::into),
+        note,
+        worked_halves: worked,
+        leave_halves: if paid { leave } else { 0 },
+        unpaid_halves: missing + if paid { 0 } else { leave },
         sessions: stays.iter().map(|s| SessionInfo::of(s)).collect(),
     }
 }
 
 /// The days of a month `YYYY-MM`.
-fn month_days(month: &str) -> Result<Vec<String>> {
+pub(super) fn month_days(month: &str) -> Result<Vec<String>> {
     let first = format!("{month}-01");
     if month.len() != 7 || day_ms(&first) == 0 {
         return bad("Pick a month");
@@ -933,6 +1038,32 @@ pub struct Mine {
     pub late_days: i64,
     /// Newest first, up to today.
     pub days: Vec<DayInfo>,
+    /// Today and the six days after it: the shift, or why there is none.
+    pub week: Vec<Ahead>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Ahead {
+    pub day: String,
+    pub what: String,
+}
+
+/// What someone has on a day to come: "Morning, 08:00 to 14:00", "Weekly off", "Onam".
+fn ahead(office: &Office, p: &Person, day: &str) -> String {
+    let s = office.shift(p, day);
+    let leave = p.away(day).map(|l| l.name.clone().unwrap_or_else(|| "Leave".into()));
+    if p.off(day) {
+        if p.roster.contains_key(day) { "Day off".into() } else { "Weekly off".into() }
+    } else if let Some(h) = office.holiday(p, day).or_else(|| office.closed_on(p, day)) {
+        h.into()
+    } else if let Some(l) = leave.as_ref().filter(|_| s.parts.is_empty()) {
+        l.clone()
+    } else if s.parts.is_empty() {
+        String::new()
+    } else {
+        let half = leave.map(|l| format!(", half a day of leave ({l})")).unwrap_or_default();
+        format!("{}, {}{half}", s.name, times(&s.parts))
+    }
 }
 
 pub async fn mine(db: &Db, user_id: &str, month: &str, now: i64) -> Result<Mine> {
@@ -966,7 +1097,8 @@ pub async fn mine(db: &Db, user_id: &str, month: &str, now: i64) -> Result<Mine>
     list.reverse();
     let s = office.shift(p, &today);
     let shift = match p.assigned(&today) {
-        _ if p.off(&today) => "Weekly off today".into(),
+        _ if p.off(&today) => format!("{} today", ahead(&office, p, &today)),
+        _ if s.parts.is_empty() && (office.holiday(p, &today).is_some() || p.away(&today).is_some()) => format!("{} today", ahead(&office, p, &today)),
         Some(_) if !s.parts.is_empty() => format!("{} shift, {}", s.name, times(&s.parts)),
         _ => String::new(),
     };
@@ -976,6 +1108,7 @@ pub async fn mine(db: &Db, user_id: &str, month: &str, now: i64) -> Result<Mine>
         && p.applies(&office.rules)
         && !office.places(p).is_empty()
         && office.closed_on(p, &today).is_none()
+        && p.away(&today).is_none()
         && from.is_some_and(|f| now >= f)
         && s.end_for(day_ms(&today), now).is_some_and(|e| now < e);
     Ok(Mine {
@@ -987,9 +1120,10 @@ pub async fn mine(db: &Db, user_id: &str, month: &str, now: i64) -> Result<Mine>
         open,
         last,
         today_min,
-        half_days: list.iter().map(DayInfo::half_days).sum(),
+        half_days: list.iter().map(|d| d.worked_halves).sum(),
         late_days: list.iter().filter(|d| d.late_min > 0).count() as i64,
         days: list,
+        week: (0..7).map(|n| shift_day(&today, n)).map(|day| Ahead { what: ahead(&office, p, &day), day }).collect(),
     })
 }
 
@@ -1006,8 +1140,10 @@ pub async fn ask_correction(db: &Db, user_id: &str, punch_id: &str, left_at: &st
     if rows.iter().any(|r| r.kind == "out" && r.source == "manager") {
         return Err(StoreError::Conflict("Your manager has already decided this. Please talk to them.".into()));
     }
-    let start = checked_in.at.unwrap_or(checked_in.made_at);
-    let left = left_time(&checked_in.day, left_at, start, now)?;
+    let checked_in = (checked_in.day.clone(), checked_in.clinic_id.clone(), checked_in.at.unwrap_or(checked_in.made_at));
+    check_open(&mut tx, &checked_in.0).await?;
+    let start = checked_in.2;
+    let left = left_time(&checked_in.0, left_at, start, now)?;
     let waiting: Option<String> =
         sqlx::query_scalar(&tx.sql("SELECT id FROM attendance_requests WHERE punch_id = ? AND status = 'open' AND deleted_at IS NULL"))
             .bind(punch_id)
@@ -1022,7 +1158,7 @@ pub async fn ask_correction(db: &Db, user_id: &str, punch_id: &str, left_at: &st
     }
     let cols = [
         ("user_id", V::T(Some(user_id))),
-        ("clinic_id", V::T(Some(&checked_in.clinic_id))),
+        ("clinic_id", V::T(Some(&checked_in.1))),
         ("punch_id", V::T(Some(punch_id))),
         ("left_at", V::N(Some(left))),
         ("reason", V::T(Some(reason))),
@@ -1031,9 +1167,9 @@ pub async fn ask_correction(db: &Db, user_id: &str, punch_id: &str, left_at: &st
     ];
     insert(&mut tx, "attendance_requests", &new_id(), &cols).await?;
     let name: String = sqlx::query_scalar(&tx.sql("SELECT name FROM users WHERE id = ?")).bind(user_id).fetch_one(&mut *tx.tx).await?;
-    let body = format!("{name} says they left at {} on {}: {reason}", clock(left), short_day(&checked_in.day));
+    let body = format!("{name} says they left at {} on {}: {reason}", clock(left), short_day(&checked_in.0));
     let bosses = [Role::CompanyAdmin, Role::ClinicAdmin];
-    notifications::notify_clinic(&mut tx, &bosses, &checked_in.clinic_id, Some(user_id), "attendance.request", "Attendance to review", &body, "/staff").await?;
+    notifications::notify_clinic(&mut tx, &bosses, &checked_in.1, Some(user_id), "attendance.request", "Attendance to review", &body, "/staff").await?;
     tx.commit().await
 }
 
@@ -1050,7 +1186,7 @@ fn left_time(day: &str, t: &str, start: i64, now: i64) -> Result<i64> {
 }
 
 /// "24 Dec".
-fn short_day(day: &str) -> String {
+pub fn short_day(day: &str) -> String {
     const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let m = day.get(5..7).and_then(|m| m.parse::<usize>().ok()).and_then(|m| M.get(m.wrapping_sub(1)));
     match (m, day.get(8..10)) {
@@ -1080,7 +1216,7 @@ pub struct PersonToday {
     pub role: &'static str,
     /// Shown when the manager has several clinics.
     pub clinic: String,
-    /// in | gone | absent | off | later (the shift has not begun) | none
+    /// in | gone | absent | leave | holiday | off | later (the shift has not begun) | none
     pub state: &'static str,
     pub start: Option<i64>,
     pub end: Option<i64>,
@@ -1137,6 +1273,8 @@ pub async fn today(db: &Db, scope: &Scope, now: i64) -> Result<Today> {
             (Some(_), _, _) => "in",
             (_, Some(_), _) => "gone",
             (_, _, Status::Off) => "off",
+            (_, _, Status::Holiday) => "holiday",
+            (_, _, Status::Leave) => "leave",
             _ if office.not_come(p, &day, now) => "absent",
             _ if !office.shift(p, &day).parts.is_empty() => "later",
             _ => "none",
@@ -1155,7 +1293,7 @@ pub async fn today(db: &Db, scope: &Scope, now: i64) -> Result<Today> {
             note: info.note,
         });
     }
-    let order = |s: &str| ["absent", "in", "gone", "later", "off", "none"].iter().position(|x| *x == s);
+    let order = |s: &str| ["absent", "in", "gone", "later", "leave", "holiday", "off", "none"].iter().position(|x| *x == s);
     people.sort_by_key(|p| (order(p.state), p.late_min == 0));
     Ok(Today { day, review: waiting(&office, &books, scope), people })
 }
@@ -1173,6 +1311,8 @@ pub struct MonthRow {
     pub name: String,
     pub role: &'static str,
     pub half_days: i64,
+    /// With pay.
+    pub leave_halves: i64,
     pub late_days: i64,
     pub worked_min: i64,
     pub overtime_min: i64,
@@ -1183,7 +1323,11 @@ pub struct MonthRow {
 
 /// Staff › Month: a row for each person, up to today.
 pub async fn month(db: &Db, scope: &Scope, month: &str, now: i64) -> Result<Vec<MonthRow>> {
-    let days = month_days(month)?;
+    sheet(db, scope, &month_days(month)?, now).await
+}
+
+/// A row for each person over these days (at least one, in order), up to today.
+async fn sheet(db: &Db, scope: &Scope, days: &[String], now: i64) -> Result<Vec<MonthRow>> {
     let today = day_of(now);
     let office = Office::load(db, None).await?;
     let books = books(db, None, &days[0], &days[days.len() - 1]).await?;
@@ -1199,7 +1343,8 @@ pub async fn month(db: &Db, scope: &Scope, month: &str, now: i64) -> Result<Vec<
             id: p.id.clone(),
             name: p.name.clone(),
             role: p.role(),
-            half_days: list.iter().map(DayInfo::half_days).sum(),
+            half_days: list.iter().map(|d| d.worked_halves).sum(),
+            leave_halves: list.iter().map(|d| d.leave_halves).sum(),
             late_days: list.iter().filter(|d| d.late_min > 0).count() as i64,
             worked_min: list.iter().map(|d| d.worked_min).sum(),
             overtime_min: list.iter().map(|d| d.overtime_min).sum(),
@@ -1208,6 +1353,200 @@ pub async fn month(db: &Db, scope: &Scope, month: &str, now: i64) -> Result<Vec<
         });
     }
     Ok(out)
+}
+
+/// Reports › Attendance: each person's days and hours in a period of at most a year.
+pub async fn report(db: &Db, scope: &Scope, from: &str, to: &str, clinic: Option<&str>, now: i64) -> Result<Table> {
+    let clinic = clinic.filter(|c| !c.is_empty());
+    let p = super::reports::Period::new(from, to, clinic, &None)?;
+    let scope = match clinic {
+        Some(c) if !scope.clinic(c) => return Err(StoreError::NotFound),
+        Some(c) => Scope { all: false, clinics: vec![c.into()], company_admin: false },
+        None => scope.clone(),
+    };
+    let mut days = vec![p.from.clone()];
+    while days[days.len() - 1] < p.to {
+        let Some(next) = add_days(&days[days.len() - 1], 1) else { break };
+        days.push(next);
+    }
+    let hours = |min: i64| format!("{:.1}", min as f64 / 60.0);
+    let rows = sheet(db, &scope, &days, now)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let count = |s: &[Status]| r.days.iter().filter(|d| s.contains(&d.status)).count() as i64;
+            vec![
+                r.name.clone().into(),
+                r.role.to_string().into(),
+                count(&[Status::In, Status::Present, Status::Late, Status::Review]).into(),
+                count(&[Status::Half]).into(),
+                count(&[Status::Absent]).into(),
+                halves_text(r.days.iter().map(|d| if d.status == Status::Leave { 2 } else { d.leave_halves }).sum()).into(),
+                r.late_days.into(),
+                hours(r.worked_min).into(),
+                hours(r.overtime_min).into(),
+                r.forgot.into(),
+                count(&[Status::Review]).into(),
+            ]
+        })
+        .collect();
+    let columns = [
+        ("Name", Show::Text),
+        ("Role", Show::Text),
+        ("Full days", Show::Number),
+        ("Half days", Show::Number),
+        ("Absent", Show::Number),
+        ("Leave", Show::Text),
+        ("Late", Show::Number),
+        ("Hours", Show::Text),
+        ("Overtime hours", Show::Text),
+        ("Forgot to check out", Show::Number),
+        ("To review", Show::Number),
+    ];
+    Ok(Table::new(&columns, rows, "Up to today. Days still to review count as full days until a manager decides."))
+}
+
+/// "1.5" from 3 half days.
+pub fn halves_text(halves: i64) -> String {
+    if halves % 2 == 0 { (halves / 2).to_string() } else { format!("{}.5", halves / 2) }
+}
+
+// ---------------------------------------------------------------- for leave, roster and salary
+
+/// A month whose salary is approved does not change any more.
+fn lock_key(month: &str) -> String {
+    format!("hrm.locked.{month}")
+}
+
+pub(super) async fn check_open(tx: &mut Tx, day: &str) -> Result<()> {
+    let month = day.get(..7).unwrap_or(day);
+    if tx.setting(&lock_key(month)).await?.as_deref() == Some("yes") {
+        return Err(StoreError::Conflict(format!("The salary for {} is approved, so its days cannot change. Cancel the salary first.", month_words(month))));
+    }
+    Ok(())
+}
+
+pub(super) async fn lock(tx: &mut Tx, month: &str, on: bool) -> Result<()> {
+    tx.set_setting(&lock_key(month), if on { "yes" } else { "no" }).await
+}
+
+/// "December 2026".
+pub fn month_words(month: &str) -> String {
+    const M: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let name = month.get(5..7).and_then(|m| m.parse::<usize>().ok()).and_then(|m| M.get(m.wrapping_sub(1)));
+    name.map(|n| format!("{n} {}", &month[..4])).unwrap_or_else(|| month.into())
+}
+
+/// What salary needs about someone's month.
+pub(super) struct PersonMonth {
+    pub id: String,
+    pub name: String,
+    pub role: &'static str,
+    pub clinic: Option<String>,
+    pub active: bool,
+    /// Does this person check in? If not, only leave takes anything off.
+    pub applies: bool,
+    pub days: Vec<DayInfo>,
+}
+
+pub(super) async fn everyone(db: &Db, month: &str, now: i64) -> Result<Vec<PersonMonth>> {
+    let (days, today) = (month_days(month)?, day_of(now));
+    let office = Office::load(db, None).await?;
+    let books = books(db, None, &days[0], &days[days.len() - 1]).await?;
+    Ok(office
+        .people
+        .iter()
+        .map(|p| PersonMonth {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            role: p.role(),
+            clinic: p.clinics.first().cloned(),
+            active: p.active,
+            applies: p.applies(&office.rules),
+            days: days.iter().filter(|d| **d <= today).map(|d| day_info(&office, p, books.get(&p.id), d, now)).collect(),
+        })
+        .collect())
+}
+
+/// Half days of leave these days cost: days off, holidays and closed days do not count. By year.
+pub(super) async fn leave_cost(db: &Db, user_id: &str, from: &str, to: &str, half: bool) -> Result<BTreeMap<String, i64>> {
+    let office = Office::load(db, Some(user_id)).await?;
+    let p = office.person(user_id)?;
+    let mut out = BTreeMap::new();
+    let mut day = from.to_owned();
+    while day.as_str() <= to {
+        if !office.free(p, &day) {
+            *out.entry(day[..4].to_owned()).or_default() += if half { 1 } else { 2 };
+        }
+        day = shift_day(&day, 1);
+    }
+    Ok(out)
+}
+
+/// One day of one person in the roster.
+#[derive(Debug, Clone, Serialize)]
+pub struct Cell {
+    /// The shift that counts.
+    pub shift_id: Option<String>,
+    pub shift: String,
+    pub off: bool,
+    /// Differs from the usual week.
+    pub own: bool,
+    /// A holiday, a closed day or leave.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RosterRow {
+    pub id: String,
+    pub name: String,
+    pub role: &'static str,
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Roster {
+    pub days: Vec<String>,
+    pub shifts: Vec<ShiftInfo>,
+    pub people: Vec<RosterRow>,
+}
+
+/// Staff › Roster: seven days from this one.
+pub async fn roster(db: &Db, scope: &Scope, from: &str, now: i64) -> Result<Roster> {
+    if day_ms(from) == 0 {
+        return bad("Pick a week");
+    }
+    let office = Office::load(db, None).await?;
+    let days: Vec<String> = (0..7).map(|n| shift_day(from, n)).collect();
+    let cell = |p: &Person, day: &String| {
+        let id = p.roster.get(day).cloned().unwrap_or_else(|| p.assigned(day).and_then(|a| a.shift_id.clone()));
+        let off = p.off(day);
+        let id = id.filter(|i| !off && office.shifts.contains_key(i));
+        let leave = p.away(day).map(|l| {
+            let name = l.name.clone().unwrap_or_else(|| "Leave".into());
+            if l.is_half == 1 { format!("{name}, half a day") } else { name }
+        });
+        Cell {
+            shift: id.as_ref().and_then(|i| office.shifts.get(i)).map(|s| s.0.clone()).unwrap_or_default(),
+            shift_id: id,
+            off,
+            own: p.roster.contains_key(day),
+            note: leave.or_else(|| office.holiday(p, day).or_else(|| office.closed_on(p, day)).map(Into::into)),
+        }
+    };
+    let people = office
+        .people
+        .iter()
+        .filter(|p| p.active && p.clinics.iter().any(|c| scope.clinic(c)))
+        .map(|p| RosterRow { id: p.id.clone(), name: p.name.clone(), role: p.role(), cells: days.iter().map(|d| cell(p, d)).collect() })
+        .collect();
+    Ok(Roster { days, shifts: shift_board(db, scope, now).await?.shifts, people })
+}
+
+/// Is this person one of the manager's?
+pub(super) async fn check_person(db: &Db, scope: &Scope, user_id: &str) -> Result<String> {
+    let office = Office::load(db, Some(user_id)).await?;
+    office.person(user_id)?.clinics.iter().find(|c| scope.clinic(c)).cloned().ok_or(StoreError::NotFound)
 }
 
 /// One line of what is known about a day.
@@ -1334,7 +1673,7 @@ async fn phone_words(db: &Db, r: &Row) -> Result<Option<String>> {
 }
 
 /// The manager who writes: nobody but a company admin decides about their own time.
-fn may_decide(scope: &Scope, by: &str, user_id: &str, clinic_id: &str) -> Result<()> {
+pub(super) fn may_decide(scope: &Scope, by: &str, user_id: &str, clinic_id: &str) -> Result<()> {
     if !scope.clinic(clinic_id) {
         return Err(StoreError::NotFound);
     }
@@ -1344,7 +1683,7 @@ fn may_decide(scope: &Scope, by: &str, user_id: &str, clinic_id: &str) -> Result
     Ok(())
 }
 
-fn note_of(note: &str) -> Result<Option<&str>> {
+pub(super) fn note_of(note: &str) -> Result<Option<&str>> {
     let n = note.trim();
     if n.chars().count() > 300 { bad("Keep the note under 300 letters") } else { Ok(Some(n).filter(|n| !n.is_empty())) }
 }
@@ -1372,6 +1711,7 @@ pub async fn decide(db: &Db, scope: &Scope, by: &str, session: &str, d: &Decisio
     let rows = paired(&mut tx, session).await?;
     let row = rows.iter().find(|r| r.id == session).ok_or(StoreError::NotFound)?;
     may_decide(scope, by, &user, &row.clinic_id)?;
+    check_open(&mut tx, &row.day).await?;
     let start = row.at.unwrap_or(row.made_at);
     let left = left_time(&row.day, &d.left_at, start, now)?;
     let punches: Vec<Punch> = rows.iter().filter_map(Row::punch).collect();
@@ -1419,7 +1759,7 @@ async fn settle(tx: &mut Tx, session: &str, by: &str, now: i64) -> Result<()> {
     Ok(())
 }
 
-async fn tell(tx: &mut Tx, user: &str, clinic: &str, kind: &str, title: &str, body: String) -> Result<()> {
+pub(super) async fn tell(tx: &mut Tx, user: &str, clinic: &str, kind: &str, title: &str, body: String) -> Result<()> {
     let n = New { to: To::User(user), clinic_id: Some(clinic), kind, title: title.into(), body, action_url: Some("/attendance".into()), urgent: false };
     notifications::notify(tx, n).await
 }
@@ -1437,6 +1777,7 @@ pub async fn check_out_now(db: &Db, scope: &Scope, by: &str, session: &str, reas
     let open = open_rows(&mut tx, Some(&user)).await?.into_iter().find(|r| r.id == session);
     let row = open.ok_or_else(|| StoreError::Conflict("They have already checked out".into()))?;
     may_decide(scope, by, &user, &row.clinic_id)?;
+    check_open(&mut tx, &row.day).await?;
     let line = Line { user: &user, clinic: &row.clinic_id, day: &row.day, kind: "out", at: Some(now), made_at: now, source: "manager", ..Line::default() };
     write(&mut tx, Line { pairs_with: Some(session), reason: Some(reason), by: Some(by), ..line }).await?;
     settle(&mut tx, session, by, now).await?;
@@ -1480,6 +1821,7 @@ pub async fn add_time(db: &Db, scope: &Scope, by: &str, t: &AddTime, now: i64) -
     };
     let mut tx = db.begin().await?;
     hold(&mut tx, &p.id).await?;
+    check_open(&mut tx, &t.day).await?;
     let q = tx.sql(&format!("{ROW} AND p.user_id = ? AND p.day >= ? AND p.day <= ? ORDER BY p.made_at"));
     let rows: Vec<Row> = sqlx::query_as(&q).bind(&p.id).bind(shift_day(&t.day, -1)).bind(shift_day(&t.day, 1)).fetch_all(&mut *tx.tx).await?;
     let punches: Vec<Punch> = rows.iter().filter_map(Row::punch).collect();

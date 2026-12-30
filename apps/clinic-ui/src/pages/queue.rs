@@ -187,6 +187,8 @@ fn Column(q: DoctorQueue, can_call: bool, doctor_view: bool, run: Callback<(Stri
     };
     let now = q.now.clone();
     let called = now.as_ref().is_some_and(|t| t.status != "in_consultation");
+    // A doctor who writes on paper never opens Consult: reception says when the patient is out.
+    let inside = !doctor_view && now.as_ref().is_some_and(|t| t.status == "in_consultation");
     let now_id = StoredValue::new(now.as_ref().map(|t| t.id.clone()).unwrap_or_default());
     let token_action = move |what: &'static str| run.run((format!("/queue/tokens/{}/{what}", now_id.get_value()), json!({})));
     // Start consultation: the patient goes in, and the doctor's Consult page opens on them.
@@ -251,8 +253,13 @@ fn Column(q: DoctorQueue, can_call: bool, doctor_view: bool, run: Callback<(Stri
                     {(!called).then(|| view! {
                         <button class="btn primary" disabled=n_waiting == 0 on:click=move |_| run.run((format!("/queue/{}/call-next", qid.get_value()), json!({}))) >"Call next"</button>
                     })}
+                    {inside.then(|| view! { <button class="btn" on:click=move |_| token_action("done")>"Doctor done"</button> })}
                     {called.then(|| view! {
-                        {doctor_view.then(|| view! { <button class="btn primary" on:click=start>"Start consultation"</button> })}
+                        {if doctor_view {
+                            view! { <button class="btn primary" on:click=start>"Start consultation"</button> }.into_any()
+                        } else {
+                            view! { <button class="btn primary" on:click=move |_| token_action("start")>"Gone in"</button> }.into_any()
+                        }}
                         <button class="btn" on:click=move |_| token_action("recall")>"Recall"</button>
                         <button class="btn" on:click=move |_| token_action("not-here")>"Not here"</button>
                     })}

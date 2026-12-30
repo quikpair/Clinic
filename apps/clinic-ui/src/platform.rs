@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Deserialize)]
 struct Admin {
+    id: String,
     name: String,
     email: String,
 }
@@ -92,6 +93,17 @@ struct CompanyDetail {
     bills: Vec<crate::pages::plan::Bill>,
     usage: Option<crate::pages::plan::Usage>,
     people: Vec<crate::platform_plans::Person>,
+    #[serde(default)]
+    pcs: Vec<Pc>,
+}
+
+/// A clinic PC of the company.
+#[derive(Clone, Debug, Deserialize)]
+struct Pc {
+    code: String,
+    name: String,
+    status: String,
+    last_seen_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -113,6 +125,7 @@ enum View {
     Server,
     Logs,
     Activity,
+    Admins,
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +156,10 @@ fn status_badge(status: &str) -> impl IntoView + use<> {
 fn action_text(a: &str) -> &'static str {
     match a {
         "login" => "Signed in",
+        "admin.add" => "Added a super admin",
+        "admin.off" => "Switched a super admin off",
+        "admin.on" => "Switched a super admin on",
+        "admin.password" => "Changed the password",
         "company.create" => "Created the company",
         "company.pause" => "Paused",
         "company.resume" => "Resumed",
@@ -267,7 +284,7 @@ fn Shell(me: Me) -> impl IntoView {
             pf.me.set(None);
         })
     };
-    let tabs: [(View, &'static str, &'static str); 9] = [
+    let tabs: [(View, &'static str, &'static str); 10] = [
         (View::Overview, "Overview", "overview"),
         (View::Companies, "Companies", "companies"),
         (View::Plans, "Plans", "billing"),
@@ -277,6 +294,7 @@ fn Shell(me: Me) -> impl IntoView {
         (View::Server, "Server", "server"),
         (View::Logs, "Logs", "log"),
         (View::Activity, "Activity", "activity"),
+        (View::Admins, "Super admins", "user"),
     ];
     // A refresh comes back to the same page; an open company goes back to the list.
     if let Some(l) = api::last_page()
@@ -329,8 +347,10 @@ fn Shell(me: Me) -> impl IntoView {
         View::Server => "Server",
         View::Logs => "Logs",
         View::Activity => "Activity",
+        View::Admins => "Super admins",
     };
     let who = format!("{} ({})", me.admin.name, me.admin.email);
+    let my_id = me.admin.id.clone();
     view! {
         <div class="shell pf">
             <nav class="rail" aria-label="Super admin">
@@ -365,6 +385,7 @@ fn Shell(me: Me) -> impl IntoView {
                     View::Server => view! { <crate::platform_ops::ServerPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Logs => view! { <crate::platform_ops::LogsPage on_error=Callback::new(move |e: String| pf.check(&e))/> }.into_any(),
                     View::Activity => view! { <Activity/> }.into_any(),
+                    View::Admins => view! { <Admins me=my_id.clone()/> }.into_any(),
                 }}
             </main>
             <nav class="tabs-bottom" aria-label="Super admin">{nav()}</nav>
@@ -786,6 +807,17 @@ fn CompanyPage(id: String, places: Places) -> impl IntoView {
                     </div>
                     <crate::platform_plans::CompanyPlan company=c.id.clone() sub=d.subscription.clone() modules=c.modules.clone() bills=d.bills.clone() usage=d.usage.clone() changed=said/>
                     {(!d.people.is_empty() && !paused).then(|| view! { <crate::platform_plans::OpenToHelp company=c.id.clone() people=d.people.clone() changed=said/> })}
+                    {(!d.pcs.is_empty()).then(|| view! {
+                        <div class="panel">
+                            <div class="section"><div class="section-title">"Clinic PCs"</div></div>
+                            <div class="list">{d.pcs.iter().map(|p| {
+                                let quiet = p.last_seen_at.is_none_or(|t| js_sys::Date::now() as i64 - t > 86_400_000);
+                                let (tone, word) = if p.status != "active" { ("", "Disconnected") } else if quiet { ("warn", "Not syncing") } else { ("ok", "Syncing") };
+                                view! { <div class="li"><span class="grow"><strong>{format!("{}, {}", p.code, p.name)}</strong>
+                                    <div class="sub">{p.last_seen_at.map(|t| format!("Seen {}", crate::util::ago_text(t))).unwrap_or_else(|| "Not seen yet".into())}</div></span><Badge tone=tone>{word}</Badge></div> }
+                            }).collect_view()}</div>
+                        </div>
+                    })}
                     <div class="panel">
                         <div class="section"><div class="section-title">"Activity"</div></div>
                         <AuditList rows=d.audit.clone()/>
@@ -838,6 +870,70 @@ fn Activity() -> impl IntoView {
         <div class="page">
             <ErrorNote error=error/>
             <div class="panel">{move || rows.get().map(|r| view! { <AuditList rows=r/> })}</div>
+        </div>
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct AdminRow {
+    id: String,
+    email: String,
+    name: String,
+    status: String,
+    last_login_at: Option<i64>,
+}
+
+/// Who may open super admin, and one's own password.
+#[component]
+fn Admins(me: String) -> impl IntoView {
+    use crate::pages::settings::{get_str, save, text, text_with};
+    let me = StoredValue::new(me);
+    let list = RwSignal::new(None::<Vec<AdminRow>>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let said = RwSignal::new(None::<&'static str>);
+    let (person, pass) = (RwSignal::new(json!({})), RwSignal::new(json!({})));
+    let secret = |label, form, key, hint| text_with(label, form, key, "password", hint, Signal::derive(|| false));
+    let load = move || crate::pages::settings::load("/platform/admins", list, error);
+    load();
+    view! {
+        <div class="page">
+            <ErrorNote error=error/>
+            {move || said.get().map(|s| view! { <p class="note ok" role="status">{s}</p> })}
+            <div class="panel">
+                <div class="list">{move || list.get().unwrap_or_default().into_iter().map(|a| {
+                    let (mine, on, id) = (me.with_value(|m| *m == a.id), a.status == "active", a.id.clone());
+                    view! { <div class="li"><span class="grow"><strong>{if mine { format!("{} (you)", a.name) } else { a.name.clone() }}</strong>
+                        <div class="sub">{format!("{}, {}", a.email, a.last_login_at.map(|t| format!("signed in {}", crate::util::ago_text(t))).unwrap_or_else(|| "never signed in".into()))}</div></span>
+                        {(!on).then(|| view! { <Badge tone="">"Off"</Badge> })}
+                        {(!mine).then(|| view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| {
+                            if !on || confirm("Switch this super admin off? They are signed out at once.") {
+                                save(format!("/platform/admins/{id}/{}", if on { "off" } else { "on" }), json!({}), busy, error, move |_| load());
+                            }
+                        }>{if on { "Switch off" } else { "Switch on" }}</button> })}</div> }
+                }).collect_view()}</div>
+            </div>
+            <div class="panel"><div class="section">
+                <div class="section-title">"Add a super admin"</div>
+                <div class="fields">{text("Name", person, "name")}{text("Email", person, "email")}{secret("First password", person, "password", "At least 10 characters")}</div>
+                <button class="btn primary" disabled=move || busy.get() on:click=move |_| {
+                    save("/platform/admins".into(), json!({"name": get_str(person, "name"), "email": get_str(person, "email"), "password": get_str(person, "password")}), busy, error, move |_| {
+                        person.set(json!({}));
+                        said.set(Some("Added. Give them the password in person."));
+                        load();
+                    });
+                }>"Add"</button>
+            </div></div>
+            <div class="panel"><div class="section">
+                <div class="section-title">"Change your password"</div>
+                <div class="fields">{secret("Present password", pass, "old", "")}{secret("New password", pass, "new", "At least 10 characters")}</div>
+                <button class="btn" disabled=move || busy.get() on:click=move |_| {
+                    save("/platform/password".into(), json!({"old": get_str(pass, "old"), "new": get_str(pass, "new")}), busy, error, move |_| {
+                        pass.set(json!({}));
+                        said.set(Some("Password changed. Your other sign-ins have ended."));
+                    });
+                }>"Change password"</button>
+            </div></div>
         </div>
     }
 }

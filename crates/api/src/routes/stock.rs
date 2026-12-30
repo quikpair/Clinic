@@ -18,9 +18,11 @@ pub fn routes() -> Router<AppState> {
         .route("/pharmacy/stock/{medicine_id}/level", post(level))
         .route("/pharmacy/stock/{medicine_id}/barcodes", post(barcodes))
         .route("/pharmacy/catalog", post(add_medicine))
+        .route("/pharmacy/catalog/{id}", post(save_medicine))
+        .route("/pharmacy/catalog/{id}/stop", post(stop_medicine))
         .route("/pharmacy/receipts", get(receipts).post(receive))
         .route("/pharmacy/suppliers", get(suppliers).post(add_supplier))
-        .route("/pharmacy/suppliers/{id}", get(account))
+        .route("/pharmacy/suppliers/{id}", get(account).post(save_supplier))
         .route("/pharmacy/suppliers/{id}/pay", post(pay))
         .route("/pharmacy/suppliers/{id}/return", post(return_goods))
 }
@@ -102,6 +104,30 @@ async fn add_medicine(a: Auth, Json(b): Json<stock::NewMedicine>) -> ApiResult<J
     need(&a, Permission::PharmacyStock)?;
     let mut tx = a.db.begin().await?;
     let id = stock::add_medicine(&mut tx, &b).await?;
+    tx.commit().await?;
+    ok(json!({"id": id}))
+}
+
+async fn save_medicine(a: Auth, Path(id): Path<String>, Json(b): Json<stock::NewMedicine>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::PharmacyStock)?;
+    let mut tx = a.db.begin().await?;
+    stock::save_medicine(&mut tx, Some(&id), &b).await?;
+    tx.commit().await?;
+    ok(json!({"id": id}))
+}
+
+async fn stop_medicine(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::PharmacyStock)?;
+    let mut tx = a.db.begin().await?;
+    stock::stop_medicine(&mut tx, &id).await?;
+    tx.commit().await?;
+    ok(true)
+}
+
+async fn save_supplier(a: Auth, Path(id): Path<String>, Json(b): Json<stock::SupplierIn>) -> ApiResult<Json<Value>> {
+    need(&a, Permission::PharmacyStock)?;
+    let mut tx = a.db.begin().await?;
+    stock::save_supplier(&mut tx, Some(&id), &b).await?;
     tx.commit().await?;
     ok(json!({"id": id}))
 }

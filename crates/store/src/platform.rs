@@ -38,6 +38,15 @@ pub async fn add_admin(control: &Db, email: &str, name: &str, password: &str) ->
     if password.chars().count() < 10 {
         return Err(StoreError::Invalid("Super admin passwords need at least 10 characters".into()));
     }
+    let email = email.trim();
+    if !email.contains('@') || email.contains(' ') || name.trim().is_empty() {
+        return Err(StoreError::Invalid("Give a name and an email".into()));
+    }
+    let q = control.sql("SELECT COUNT(*) FROM platform_admins WHERE email = ?");
+    let taken: i64 = sqlx::query_scalar(&q).bind(email.to_lowercase()).fetch_one(control.pool()).await?;
+    if taken > 0 {
+        return Err(StoreError::Conflict("This email is already a super admin".into()));
+    }
     let id = clinicflow_domain::new_id();
     sqlx::query(&control.sql("INSERT INTO platform_admins (id, email, name, password_hash, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)"))
         .bind(&id)
@@ -48,6 +57,52 @@ pub async fn add_admin(control: &Db, email: &str, name: &str, password: &str) ->
         .execute(control.pool())
         .await?;
     Ok(id)
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct AdminRow {
+    pub id: String,
+    pub email: String,
+    pub name: String,
+    /// active | off
+    pub status: String,
+    pub last_login_at: Option<i64>,
+}
+
+pub async fn admins(control: &Db) -> Result<Vec<AdminRow>> {
+    Ok(sqlx::query_as("SELECT id, email, name, status, last_login_at FROM platform_admins ORDER BY created_at").fetch_all(control.pool()).await?)
+}
+
+/// Switch a super admin off (signed out at once) or on again. Nobody switches themselves off, so one always stays.
+pub async fn switch_admin(control: &Db, me: &str, id: &str, on: bool) -> Result<()> {
+    if me == id {
+        return Err(StoreError::Conflict("You cannot switch yourself off".into()));
+    }
+    let q = control.sql("UPDATE platform_admins SET status = ? WHERE id = ?");
+    if sqlx::query(&q).bind(if on { "active" } else { "off" }).bind(id).execute(control.pool()).await?.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    if !on {
+        sqlx::query(&control.sql("DELETE FROM platform_sessions WHERE admin_id = ?")).bind(id).execute(control.pool()).await?;
+    }
+    audit(control, Some(me), if on { "admin.on" } else { "admin.off" }, None, &admin_by_id(control, id).await?.name).await
+}
+
+/// Change one's own password; every other sign-in of this person ends.
+pub async fn change_password(control: &Db, me: &str, token: &str, old: &str, new: &str) -> Result<()> {
+    let q = control.sql("SELECT password_hash FROM platform_admins WHERE id = ?");
+    let hash: String = sqlx::query_scalar(&q).bind(me).fetch_optional(control.pool()).await?.ok_or(StoreError::NotFound)?;
+    if !verify_password(old, &hash) {
+        return Err(StoreError::Invalid("The present password is wrong".into()));
+    }
+    if new.chars().count() < 10 {
+        return Err(StoreError::Invalid("Super admin passwords need at least 10 characters".into()));
+    }
+    let q = control.sql("UPDATE platform_admins SET password_hash = ? WHERE id = ?");
+    sqlx::query(&q).bind(hash_password(new)?).bind(me).execute(control.pool()).await?;
+    let q = control.sql("DELETE FROM platform_sessions WHERE admin_id = ? AND token_hash <> ?");
+    sqlx::query(&q).bind(me).bind(token_hash(token)).execute(control.pool()).await?;
+    audit(control, Some(me), "admin.password", None, "").await
 }
 
 /// Check the password and open a session. The same error for a wrong email and a wrong password.

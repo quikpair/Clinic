@@ -8,6 +8,7 @@ use crate::{AppState, routes};
 use axum::body::Body;
 use axum::http::{Method, Request, header};
 use clinicflow_domain::booking::{add_days, weekday};
+use clinicflow_domain::report::REPORTS;
 use clinicflow_domain::roles::Permission::{self, *};
 use clinicflow_store::repo::ai::{self, Done, Live};
 use clinicflow_store::repo::reports;
@@ -157,23 +158,6 @@ pub const TOOLS: &[Tool] = tools! {
         ("from_time", "string", "HH:MM, for blocked or extra"), ("to_time", "string", "HH:MM"), ("reason", "string", "") }
 };
 
-const REPORTS: &[(&str, &str)] = &[
-    ("summary", "visits, new patients, billed, received and the trend"),
-    ("days", "day by day"),
-    ("doctors", "each doctor"),
-    ("flow", "how long each step of a visit took"),
-    ("hours", "the busiest weekdays and hours"),
-    ("services", "each service"),
-    ("gst", "GST"),
-    ("discounts", "discounts"),
-    ("medicines", "medicines sold"),
-    ("purchases", "purchases"),
-    ("returns", "returns"),
-    ("corrections", "stock corrections"),
-    ("suppliers", "suppliers"),
-    ("feedback", "patients' ratings"),
-];
-
 const PERIODS: &str = "today, yesterday, this_week, last_week, last_7_days, last_30_days, this_month, last_month, this_year or last_year";
 
 /// Both days of a named period.
@@ -280,8 +264,8 @@ const REPORT: &[(&str, &str, &str)] = &[
 /// The tools that are not one route.
 fn special() -> Vec<(&'static str, &'static str, String, Value)> {
     let mut report = object(REPORT);
-    report["properties"]["report"]["enum"] = REPORTS.iter().map(|r| r.0).collect();
-    let reports = REPORTS.iter().map(|(k, w)| format!("{k} ({w})")).collect::<Vec<_>>().join(", ");
+    report["properties"]["report"]["enum"] = REPORTS.iter().map(|r| r.key).collect();
+    let reports = REPORTS.iter().map(|r| format!("{} ({})", r.key, r.about)).collect::<Vec<_>>().join(", ");
     vec![
         (
             "get_current_user",

@@ -40,7 +40,7 @@ fn cash() -> Option<billing::PaymentIn> {
 async fn void_refund_settle_and_collections() {
     let (db, dir) = fresh().await;
     let user: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'reception@demo'").fetch_one(db.pool()).await.unwrap();
-    let ready = billing::ready_to_bill(&db).await.unwrap();
+    let ready = billing::ready_to_bill(&db, None).await.unwrap();
     let card = |name: &str| ready.iter().find(|r| r.patient_name == name).unwrap().clone();
 
     // Abdul pays ₹550 in cash; Joseph's bill is left unpaid; Lakshmi's goes to an insurance account.

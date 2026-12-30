@@ -39,7 +39,7 @@ async fn drawer_shares_and_payouts() {
     assert!(cash::open(&mut tx, &user, &clinic, 0).await.is_err());
 
     // Abdul pays his bill in cash: it goes into the drawer and Anu earns her share.
-    let ready = billing::ready_to_bill(&db).await.unwrap();
+    let ready = billing::ready_to_bill(&db, None).await.unwrap();
     let abdul = ready.iter().find(|r| r.patient_name == "Abdul Salam").unwrap();
     // With the rule on, someone without an open drawer cannot take cash.
     cash::set_needs_drawer(&mut tx, true).await.unwrap();

@@ -3,6 +3,7 @@
 //! Invoice: draft → issued → partially_paid → paid. Payments are spread over open invoices, oldest first.
 
 use super::encounters;
+use super::lab::{V, insert, update};
 use super::notifications::{self, New, To};
 use crate::{Db, Result, StoreError, Tx, now_ms, today};
 use clinicflow_domain::billing::{self, Due, Line, Method};
@@ -36,6 +37,21 @@ pub async fn services(db: &Db, clinic_id: Option<&str>) -> Result<Vec<Service>> 
     .await?)
 }
 
+/// Nothing to pay for a visit on the list: its draft goes away, with the reason kept.
+pub async fn put_aside(tx: &mut Tx, invoice_id: &str, reason: &str) -> Result<()> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(StoreError::Invalid("Say why there is nothing to bill".into()));
+    }
+    let q = tx.sql("SELECT status FROM invoices WHERE id = ? AND source_module = 'reception' AND deleted_at IS NULL");
+    let status: Option<String> = sqlx::query_scalar(&q).bind(invoice_id).fetch_optional(&mut *tx.tx).await?;
+    if status.ok_or(StoreError::NotFound)? != "draft" {
+        return Err(StoreError::Conflict("This bill was already issued. Reload the list.".into()));
+    }
+    let now = Some(now_ms());
+    update(tx, "invoices", invoice_id, &[("void_reason", V::T(Some(reason))), ("voided_at", V::N(now)), ("deleted_at", V::N(now))]).await
+}
+
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct CreditAccount {
     pub id: String,
@@ -46,12 +62,92 @@ pub struct CreditAccount {
     pub kind: String,
     pub credit_days: i64,
     pub credit_limit: i64,
+    pub is_active: i64,
 }
 
-pub async fn credit_accounts(db: &Db) -> Result<Vec<CreditAccount>> {
-    Ok(sqlx::query_as("SELECT id, code, name, type, credit_days, credit_limit FROM credit_accounts WHERE is_active = 1 AND deleted_at IS NULL ORDER BY name")
-        .fetch_all(db.pool())
-        .await?)
+/// `all`: also those not in use.
+pub async fn credit_accounts(db: &Db, all: bool) -> Result<Vec<CreditAccount>> {
+    let used = if all { "" } else { "is_active = 1 AND " };
+    Ok(sqlx::query_as(&format!(
+        "SELECT id, code, name, type, credit_days, credit_limit, is_active FROM credit_accounts WHERE {used}deleted_at IS NULL ORDER BY name"
+    ))
+    .fetch_all(db.pool())
+    .await?)
+}
+
+/// An insurance company or a business that pays for its people.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(default)]
+pub struct AccountInput {
+    pub name: String,
+    /// insurance | corporate
+    #[sqlx(rename = "type")]
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub contact_name: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub gstin: Option<String>,
+    pub address: Option<String>,
+    /// Paise; 0: no limit.
+    pub credit_limit: i64,
+    pub credit_days: i64,
+    pub is_active: i64,
+}
+
+pub async fn account_details(db: &Db, id: &str) -> Result<AccountInput> {
+    let q = db.sql(
+        "SELECT name, type, contact_name, phone, email, gstin, address, credit_limit, credit_days, is_active FROM credit_accounts WHERE id = ? AND deleted_at IS NULL",
+    );
+    sqlx::query_as(&q).bind(id).fetch_optional(db.pool()).await?.ok_or(StoreError::NotFound)
+}
+
+/// Add an account, or change one (`id`).
+pub async fn save_account(tx: &mut Tx, id: Option<&str>, a: &AccountInput) -> Result<String> {
+    let name = a.name.trim();
+    if name.is_empty() || name.chars().count() > 120 {
+        return Err(StoreError::Invalid("Give the insurance or company a name".into()));
+    }
+    if !["insurance", "corporate"].contains(&a.kind.as_str()) {
+        return Err(StoreError::Invalid("Choose insurance or company".into()));
+    }
+    if !(0..=365).contains(&a.credit_days) || a.credit_limit < 0 {
+        return Err(StoreError::Invalid("Days to pay: 0 to 365. The limit cannot be below zero.".into()));
+    }
+    let text = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let gstin = text(&a.gstin).map(|g| g.to_uppercase());
+    if gstin.as_ref().is_some_and(|g| g.len() != 15) {
+        return Err(StoreError::Invalid("A GSTIN has 15 characters".into()));
+    }
+    let q = tx.sql("SELECT id FROM credit_accounts WHERE LOWER(name) = ? AND deleted_at IS NULL");
+    let same: Option<String> = sqlx::query_scalar(&q).bind(name.to_lowercase()).fetch_optional(&mut *tx.tx).await?;
+    if same.is_some_and(|s| Some(s.as_str()) != id) {
+        return Err(StoreError::Conflict(format!("{name} is already in the list")));
+    }
+    let (contact, phone, email, address) = (text(&a.contact_name), text(&a.phone), text(&a.email), text(&a.address));
+    let mut cols = vec![
+        ("name", V::T(Some(name))),
+        ("type", V::T(Some(&a.kind))),
+        ("contact_name", V::T(contact.as_deref())),
+        ("phone", V::T(phone.as_deref())),
+        ("email", V::T(email.as_deref())),
+        ("gstin", V::T(gstin.as_deref())),
+        ("address", V::T(address.as_deref())),
+        ("credit_limit", V::N(Some(a.credit_limit))),
+        ("credit_days", V::N(Some(a.credit_days))),
+        ("is_active", V::N(Some(i64::from(a.is_active != 0)))),
+    ];
+    if let Some(id) = id {
+        let q = tx.sql("SELECT id FROM credit_accounts WHERE id = ? AND deleted_at IS NULL");
+        let known: Option<String> = sqlx::query_scalar(&q).bind(id).fetch_optional(&mut *tx.tx).await?;
+        update(tx, "credit_accounts", &known.ok_or(StoreError::NotFound)?, &cols).await?;
+        return Ok(id.to_owned());
+    }
+    let id = clinicflow_domain::new_id();
+    let code = name.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_uppercase() + &id[id.len() - 4..].to_uppercase();
+    cols.push(("code", V::T(Some(&code))));
+    insert(tx, "credit_accounts", &id, &cols).await?;
+    Ok(id)
 }
 
 /// A line waiting on an encounter's draft invoice.
@@ -81,21 +177,25 @@ pub struct ReadyCard {
     pub practitioner_id: Option<String>,
     pub practitioner_name: Option<String>,
     pub status: String,
+    /// `YYYY-MM-DD`: a visit of an earlier day stays until it is billed or put aside.
+    pub visit_date: String,
     pub since: i64,
     pub reasons: Vec<ReadyReason>,
     pub items: Vec<Charge>,
     pub earlier_due: i64,
 }
 
-/// Today's patients with something to pay: a draft invoice with lines (doctor finished, tests to pay first, or a
-/// booked visit to pay before check-in).
-pub async fn ready_to_bill(db: &Db) -> Result<Vec<ReadyCard>> {
+/// Patients with something to pay: a draft invoice with lines (doctor finished, tests to pay first, or a booked visit
+/// to pay before check-in). A visit nobody billed stays on the list on later days; someone who never came in does not.
+pub async fn ready_to_bill(db: &Db, clinic_id: Option<&str>) -> Result<Vec<ReadyCard>> {
     let drafts: Vec<(String, String)> = sqlx::query_as(&db.sql(
         "SELECT i.id, i.encounter_id FROM invoices i JOIN encounters e ON e.id = i.encounter_id \
-         WHERE i.status = 'draft' AND i.source_module = 'reception' AND i.visit_date = ? AND i.deleted_at IS NULL AND e.status <> 'cancelled' \
+         WHERE i.status = 'draft' AND i.source_module = 'reception' AND (i.visit_date = ? OR e.status <> 'planned') AND (? IS NULL OR i.clinic_id = ?) AND i.deleted_at IS NULL AND e.status <> 'cancelled' \
          AND EXISTS (SELECT 1 FROM invoice_items it WHERE it.invoice_id = i.id AND it.deleted_at IS NULL) ORDER BY i.created_at",
     ))
     .bind(today())
+    .bind(clinic_id)
+    .bind(clinic_id)
     .fetch_all(db.pool())
     .await?;
     let mut out = Vec::with_capacity(drafts.len());
@@ -124,6 +224,7 @@ pub async fn ready_to_bill(db: &Db) -> Result<Vec<ReadyCard>> {
             practitioner_id: e.practitioner_id,
             practitioner_name: e.practitioner_name,
             status: e.status,
+            visit_date: e.visit_date,
             since: e.created_at,
             reasons,
             items,

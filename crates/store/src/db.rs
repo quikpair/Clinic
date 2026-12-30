@@ -95,8 +95,11 @@ impl Db {
             (Backend::Postgres, Some(_)) => 4,
             (Backend::Postgres, None) => 10,
         };
+        // A Postgres server that does not answer must not hold a request for long.
+        let wait = std::time::Duration::from_secs(if backend == Backend::Postgres { 10 } else { 30 });
         let pool = AnyPoolOptions::new()
             .max_connections(max)
+            .acquire_timeout(wait)
             .idle_timeout(std::time::Duration::from_secs(300))
             .after_connect(move |conn, _| {
                 let schema = schema.clone();
@@ -118,7 +121,23 @@ impl Db {
     }
 
     pub async fn migrate_tenant(&self) -> Result<()> {
-        migrate::run(self, migrate::TENANT).await
+        migrate::run(self, migrate::TENANT).await?;
+        // Go on after the newest change here, also when this computer's clock was put back while it was off.
+        let made: Option<i64> = sqlx::query_scalar("SELECT MAX(hlc) FROM change_log").fetch_one(self.pool()).await?;
+        let seen = crate::sync::state(self, crate::sync::CLOCK).await?.and_then(|s| s.parse().ok()).unwrap_or(0);
+        self.set_clock(made.unwrap_or(0).max(seen));
+        Ok(())
+    }
+
+    /// The newest stamp given or seen here.
+    pub fn clock_now(&self) -> i64 {
+        self.clock.lock().map(|c| c.last().0).unwrap_or(0)
+    }
+
+    pub(crate) fn set_clock(&self, stamp: i64) {
+        if let Ok(mut c) = self.clock.lock() {
+            *c = Clock::new(clinicflow_domain::hlc::Hlc(stamp));
+        }
     }
 
     pub async fn migrate_control(&self) -> Result<()> {

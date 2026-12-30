@@ -6,6 +6,7 @@ use super::consult::{Letterhead, print_head};
 use crate::api::{self, Data};
 use crate::util::clock;
 use clinicflow_domain::barcode;
+use clinicflow_ui_kit::rs;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -53,6 +54,119 @@ pub(super) enum Paper {
     Slip(Slip),
     Lab(Box<Given>),
     Scan(Box<Given>),
+    Bill(Box<BillPaper>),
+    Token(TokenSlip),
+}
+
+/// What reception gives a patient at check-in.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TokenSlip {
+    pub clinic: String,
+    pub token: String,
+    pub doctor: String,
+    pub patient: String,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+struct BillLine {
+    description: String,
+    quantity: i64,
+    unit_price: i64,
+    tax_rate: i64,
+    total: i64,
+    hsn: Option<String>,
+    batch_no: Option<String>,
+    expiry: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+struct BillPayment {
+    receipt_no: String,
+    method_code: String,
+    reference: Option<String>,
+    amount: i64,
+    paid_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+struct BillSums {
+    invoice_no: Option<String>,
+    status: String,
+    patient_name: Option<String>,
+    mrn: Option<String>,
+    account_name: Option<String>,
+    subtotal: i64,
+    discount_total: i64,
+    tax_total: i64,
+    rounding: i64,
+    total: i64,
+    amount_paid: i64,
+    amount_refunded: i64,
+    balance: i64,
+    payments: Vec<BillPayment>,
+}
+
+/// A bill as it is given to the patient, with its receipts.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(super) struct BillPaper {
+    letterhead: Letterhead,
+    gstin: Option<String>,
+    doctor: Option<String>,
+    customer: Option<String>,
+    issued_at: i64,
+    lines: Vec<BillLine>,
+    bill: BillSums,
+}
+
+/// Fetch a bill and print it.
+pub(super) fn print_bill(id: String, printing: RwSignal<Option<Paper>>, error: RwSignal<Option<String>>) {
+    spawn_local(async move {
+        match api::get::<Data<BillPaper>>(&format!("/billing/bills/{id}/paper")).await {
+            Ok(b) => print(Paper::Bill(Box::new(b.data)), printing),
+            Err(e) => error.set(Some(e)),
+        }
+    });
+}
+
+fn bill_paper(p: BillPaper) -> impl IntoView {
+    let b = p.bill;
+    let who = b.patient_name.filter(|n| !n.trim().is_empty()).or(p.customer).unwrap_or_else(|| "Walk-in customer".into());
+    let medicines = p.lines.iter().any(|l| l.batch_no.is_some());
+    let row = |label: &'static str, amount: String| view! { <tr><td>{label}</td><td class="num">{amount}</td></tr> };
+    view! {
+        <article class="rx-print rx-letter rx-statement" aria-hidden="true">
+            {print_head(p.letterhead)}
+            {p.gstin.map(|g| view! { <p>"GSTIN "{g}</p> })}
+            <div class="rx-patient"><span><b>{who}</b></span><span>{b.mrn}</span><span>{full_day(p.issued_at)}</span></div>
+            <h2>{if b.status == "void" { "Bill (void)" } else { "Bill" }}</h2>
+            <p class="rx-no">{b.invoice_no}</p>
+            {p.doctor.map(|d| view! { <p>{if d.starts_with("Dr") { d } else { format!("Dr. {d}") }}</p> })}
+            {b.account_name.map(|a| view! { <p>"Billed to "<b>{a}</b></p> })}
+            <table>
+                <thead><tr><th>"Item"</th>{medicines.then(|| view! { <th>"Batch, expiry"</th> })}<th class="num">"Qty"</th><th class="num">"Price"</th><th class="num">"GST"</th><th class="num">"Amount"</th></tr></thead>
+                <tbody>{p.lines.into_iter().map(|l| view! {
+                    <tr><td>{l.description}{l.hsn.map(|h| view! { <br/><small>"HSN "{h}</small> })}</td>
+                        {medicines.then(|| view! { <td>{l.batch_no}{l.expiry.map(|e| format!(", {}", super::stock::month(&e)))}</td> })}
+                        <td class="num">{l.quantity}</td><td class="num">{rs(l.unit_price)}</td><td class="num">{format!("{}%", l.tax_rate)}</td><td class="num">{rs(l.total)}</td></tr>
+                }).collect_view()}</tbody>
+            </table>
+            <table class="rx-sums"><tbody>
+                {row("Before tax", rs(b.subtotal))}
+                {(b.discount_total > 0).then(|| row("Discount", format!("− {}", rs(b.discount_total))))}
+                {(b.tax_total > 0).then(|| row("GST", rs(b.tax_total)))}
+                {(b.rounding != 0).then(|| row("Round off", rs(b.rounding)))}
+                <tr class="rx-total"><td>"Total"</td><td class="num">{rs(b.total)}</td></tr>
+                {row("Paid", rs(b.amount_paid))}
+                {(b.amount_refunded > 0).then(|| row("Given back", rs(b.amount_refunded)))}
+                {(b.balance > 0).then(|| row("Still to pay", rs(b.balance)))}
+            </tbody></table>
+            {b.payments.into_iter().map(|p| view! {
+                <p>{format!("Receipt {}, {}: {}{}", p.receipt_no, super::bills::method_label(&p.method_code), rs(p.amount), p.reference.map(|r| format!(", ref {r}")).unwrap_or_default())}
+                    {format!(", {}", full_day(p.paid_at))}</p>
+            }).collect_view()}
+        </article>
+    }
 }
 
 /// `24/12 16:08`.
@@ -212,6 +326,17 @@ pub(super) fn Printing(what: RwSignal<Option<Paper>>) -> impl IntoView {
             .into_any(),
             Paper::Lab(g) => lab_report(*g).into_any(),
             Paper::Scan(g) => scan_report(*g).into_any(),
+            Paper::Bill(b) => bill_paper(*b).into_any(),
+            Paper::Token(t) => view! {
+                <article class="rx-print rx-letter rx-slip" aria-hidden="true">
+                    <style>"@page{size:80mm 100mm;margin:2mm}"</style>
+                    <b>{t.clinic}</b><hr/>
+                    <p>"Your token"</p><h2 class="rx-token">{t.token}</h2>
+                    <p><b>{t.doctor}</b></p><hr/>
+                    <p>{t.patient}<br/>{short(t.at)}</p>
+                </article>
+            }
+            .into_any(),
         })
     }
 }

@@ -69,11 +69,14 @@ enum Open {
     Move,
     Ways,
     Edit(Option<Account>),
+    /// A move that was really an expense.
+    Expense(String),
 }
 
 #[component]
 pub(crate) fn Accounts() -> impl IntoView {
     let admin = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.is_admin()));
+    let spends = expect_context::<Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("expenses") && s.can("expenses.approve")));
     let list = RwSignal::new(None::<Vec<Account>>);
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
@@ -158,7 +161,9 @@ pub(crate) fn Accounts() -> impl IntoView {
                                         view! {
                                             <tr>
                                                 <td>{super::bookings::day_text(&e.day)}</td>
-                                                <td>{e.what}<div class="sub">{e.detail}</div>
+                                                <td>{e.what.clone()}<div class="sub">{e.detail}</div>
+                                                    {e.move_id.clone().filter(|_| spends && e.what == "Money out").map(|id| view! { <button class="btn link small no-print"
+                                                        on:click=move |_| open.set(Open::Expense(id.clone()))>"Make it an expense"</button> })}
                                                     {e.move_id.map(|id| view! { <button class="btn link small no-print" disabled=move || busy.get()
                                                         on:click=move |_| save(format!("/accounts/moves/{id}/cancel"), json!({}), busy, error, move |_| done())>"Cancel this"</button> })}</td>
                                                 <td class="num hide-sm">{(!out).then(|| rs(e.amount))}</td>
@@ -182,6 +187,7 @@ pub(crate) fn Accounts() -> impl IntoView {
             match open.get() {
                 Open::No => ().into_any(),
                 Open::Move => view! { <MoveSheet accounts=accounts on_close=close done=Callback::new(move |()| done())/> }.into_any(),
+                Open::Expense(id) => view! { <super::expenses::FromMove move_id=id on_close=close done=Callback::new(move |()| done())/> }.into_any(),
                 Open::Ways => view! { <WaysSheet accounts=accounts on_close=close done=Callback::new(move |()| done())/> }.into_any(),
                 Open::Edit(a) => view! { <EditSheet account=a on_close=close done=Callback::new(move |()| done())/> }.into_any(),
             }

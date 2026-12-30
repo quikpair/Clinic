@@ -66,7 +66,7 @@ async fn n(db: &Db, sql: &str) -> i64 {
 
 /// A bill nobody has paid: (id, amount due).
 async fn bill(db: &Db, at: usize) -> (String, i64) {
-    let c = billing::ready_to_bill(db).await.unwrap().remove(at);
+    let c = billing::ready_to_bill(db, None).await.unwrap().remove(at);
     let user: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'reception@demo'").fetch_one(db.pool()).await.unwrap();
     let b = billing::CounterBill {
         patient_id: c.patient_id.clone(),

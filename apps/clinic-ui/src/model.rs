@@ -1,5 +1,6 @@
 //! What the API sends (only the fields the screens use).
 
+use clinicflow_domain::report::{REPORTS, Report};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -50,6 +51,10 @@ impl Session {
     }
     pub fn is_admin(&self) -> bool {
         self.user.roles.iter().chain(std::iter::once(&self.user.role)).any(|r| r == "company_admin" || r == "clinic_admin")
+    }
+    /// The reports this person may open. By permission, not role: Settings › Roles can give or take it.
+    pub fn reports(&self) -> Vec<&'static Report> {
+        REPORTS.iter().filter(|r| r.in_plan(|m| self.has(m)) && r.allowed(|p| self.can(p.as_str()))).collect()
     }
 }
 
@@ -106,6 +111,8 @@ pub struct ReadyCard {
     pub token: Option<String>,
     pub practitioner_id: Option<String>,
     pub practitioner_name: Option<String>,
+    #[serde(default)]
+    pub visit_date: String,
     pub since: i64,
     pub reasons: Vec<String>,
     pub items: Vec<Charge>,
@@ -127,10 +134,13 @@ pub struct CreditAccount {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
+    #[serde(default)]
+    pub is_active: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct InvoiceOut {
+    pub invoice_id: String,
     pub invoice_no: String,
     pub total: i64,
     pub amount_paid: i64,
@@ -244,4 +254,55 @@ pub struct Message {
     pub status: String,
     pub error: Option<String>,
     pub created_at: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{Page, pages_for};
+    use clinicflow_domain::roles::{Permission, Role, effective};
+
+    fn session(role: Role, changes: &[(Permission, bool)], modules: &[&str]) -> Session {
+        let permissions = effective(role, changes).into_iter().map(|p| p.as_str().to_string()).collect();
+        let role = role.as_str().to_string();
+        let user =
+            User { id: "u".into(), name: "U".into(), email: "u@demo".into(), roles: vec![role.clone()], role, permissions, helper: None, read_only: false };
+        Session {
+            token: String::new(),
+            user,
+            clinic: ClinicInfo { slug: "demo".into(), name: "Demo".into(), modules: modules.iter().map(|m| (*m).into()).collect() },
+        }
+    }
+
+    #[test]
+    fn reports_follow_permissions() {
+        let every = ["booking", "billing", "pharmacy", "laboratory", "radiology", "whatsapp", "hrm"];
+        // The groups someone sees, and how many reports; the menu shows Reports when there is one.
+        let see = |s: Session| {
+            let list = s.reports();
+            assert_eq!(pages_for(&s).contains(&Page::Reports), !list.is_empty());
+            let mut groups: Vec<_> = list.iter().map(|r| r.group).collect();
+            groups.dedup();
+            (groups.join(", "), list.len())
+        };
+        let all = "Clinic, Patients, Money, Lab and scans, Pharmacy, Staff".to_string();
+        for role in Role::ALL {
+            let expected = match role {
+                Role::CompanyAdmin | Role::ClinicAdmin => (all.clone(), REPORTS.len()),
+                // Attendance has its own permission.
+                Role::Accountant => (all.clone(), REPORTS.len() - 1),
+                Role::PharmacyManager => ("Pharmacy".into(), 9),
+                // The H1 register names patients.
+                Role::PurchaseOfficer => ("Pharmacy".into(), 8),
+                Role::LabManager | Role::Radiologist => ("Lab and scans".into(), 1),
+                _ => (String::new(), 0),
+            };
+            assert_eq!(see(session(role, &[], &every)), expected, "{role:?}");
+        }
+        let changed = |role, allowed| see(session(role, &[(Permission::ReportsView, allowed)], &every));
+        assert_eq!(changed(Role::Receptionist, true).1, REPORTS.len() - 1, "given in Settings");
+        assert_eq!(changed(Role::Accountant, false).1, 0, "taken away in Settings");
+        assert_eq!(see(session(Role::PurchaseOfficer, &[], &["billing"])).1, 0, "no pharmacy in the plan");
+        assert_eq!(see(session(Role::Accountant, &[], &["billing"])).0, "Clinic, Patients, Money, Staff");
+    }
 }

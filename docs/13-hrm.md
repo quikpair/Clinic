@@ -11,8 +11,8 @@ decision: **staff and users are the same people**; a staff member may or may not
 | Doctors' share of fees and paying it out | Yes (`practitioner_fee_rules`, `practitioner_earnings`, `payouts`) |
 | Doctors' weekly sessions, leave, clinic closed days | Yes (`practitioner_schedules`, `schedule_exceptions`, `clinic_closures`) |
 | Petty cash from an open drawer | Yes (`expenses`), nothing wider (doc 14) |
-| Attendance, geofence, shifts, staff leave | **No** |
-| Salary, advances, payslips | **No** |
+| Attendance, geofence, shifts, staff leave | Built 2026-12-26 to 2026-12-29 (§9) |
+| Salary, advances, payslips | Built 2026-12-29 (§9) |
 | `hrm` and `expenses` in super admin's module list | The switch is there, but nothing is behind it |
 
 ## 1. Attendance
@@ -57,7 +57,8 @@ One large button on Today and in **My attendance**.
 A PC has no GPS; its browser guesses from Wi-Fi and can be far out. So the geofence is for phones. For cleaners and
 others without a phone, an admin can pair one PC or tablet at the desk as an **attendance screen** (the pairing TVs and
 kiosks already use): pick your name, type your PIN. It counts as inside because it stays in the clinic. Off unless
-turned on for the clinic (open question H-1).
+turned on for the clinic (open question H-1). **Not built.** Until then a manager writes their time (Staff › Today › Add
+time), or turns *Checks in and out* off for them.
 
 ### 1.4 Forgotten check-out (force checkout)
 
@@ -81,10 +82,10 @@ turned on for the clinic (open question H-1).
 
 - **Shift:** name, start, end, break, late after N minutes (default 10), half day under N hours. More than one part a
   day is allowed (09:00–13:00 and 16:00–20:00).
-- **Roster:** a week grid of person × day; copy last week; weekly off. Doctors' booking sessions are shown in the grid
-  but still edited where they are today, so there is one place for them.
+- **Roster:** a week grid of person × day; copy last week; weekly off. Doctors' booking sessions are not in the grid; they
+  stay where they are today.
 - Day status: Present, Late, Half day, Absent, Leave, Weekly off, Holiday, To review. Holidays are a list per clinic;
-  a clinic closure is offered as a holiday, never made one by itself.
+  a day the clinic is closed counts as closed by itself, also for pay.
 - Late, early and overtime minutes are worked out. Overtime counts only when approved.
 
 ### 1.6 How far the geofence can be trusted
@@ -103,13 +104,15 @@ Managers see the distance ("23 m, inside"), not a trail. Exact points are blanke
 
 - Types with days a year: Casual, Sick, Earned, Without pay (editable). Balance per person and year.
 - Ask in the app → a manager approves → the roster and attendance fill by themselves.
-- Approving a doctor's leave writes the existing `schedule_exceptions`, so booking stops, and lists the bookings to move.
+- Approving a doctor's full-day leave writes the existing `schedule_exceptions`, so booking stops, and says how many
+  bookings to move. For half a day nobody says which half, so booking goes on and the desk is told the number.
 
 ## 3. Staff record
 
 Designation, department, join and leave dates, address, emergency contact, ID, bank details (sealed, shown masked),
 documents with expiry and a reminder 30 days before (medical and nursing council, lab licence, AERB, contract).
-**Staff who never sign in** can be added with *Can sign in* off; they do not use up the plan's staff limit.
+**Staff who never sign in** can be added with *Can sign in* off; they do not use up the plan's staff limit. (Not built: for
+now they are added like other staff.)
 
 ## 4. Salary
 
@@ -121,8 +124,8 @@ documents with expiry and a reminder 30 days before (medical and nursing council
   one rounding rule, tested in `crates/domain`.
 - **Advances:** money out on the day it is given; recovered by an amount a month. It is not an expense twice.
 - **Doctors' fee share stays in Payouts.** A run shows "₹ X waiting in Payouts" beside the doctor and never adds it.
-- **PF, ESI, professional tax:** rules with rates and limits the owner can edit, off by default. The starting figures
-  must be checked by the clinic's accountant; we do not file returns.
+- **PF, ESI, professional tax:** a fixed amount a month per person, as the clinic's accountant worked it out. Rules with
+  rates and limits are step 5, not built. We do not file returns.
 - **In the books:** each Pay writes one expense per clinic and account ("Salaries, December 2026, 8 people"), so
   profit is right and nobody reads a colleague's salary in the expenses list.
 - Cancelling a paid run reverses its expense; the paid amount stays as an advance.
@@ -166,7 +169,7 @@ attendance_punches    user, clinic, day, kind in|out|stay|ask, at, source phone|
                       (one exception: the exact point is blanked after 90 days)
 attendance_refusals   user, clinic, at, distance_m, accuracy_m, why
 attendance_requests   correction or overtime: asked time, reason, status, decided_by
-leave_types, leave_balances, leave_requests
+leave_types, leave_requests (what is left is worked out from the requests)
 staff_pay, staff_advances, payroll_runs, payroll_lines
 ```
 
@@ -176,7 +179,8 @@ staff_pay, staff_advances, payroll_runs, payroll_lines
 - One open check-in is enforced in the service. Two made during an outage show under To review, not as a sync error.
 - **Force checkout** is a sweep in the existing worker (`WhatsApp::tick`, every few minutes per company with `hrm`),
   only where `is_node` is false. Running it twice changes nothing.
-- **Salary tables are not copied to clinic PCs.** A connected PC opens Salary online; a PC-only clinic keeps its own.
+- **Staff records and salary tables are not copied to clinic PCs**, and the change log names the row but never the amount.
+  A connected PC says to open Salary online; a PC-only clinic keeps its own.
 - Clinic time is IST in the code today (`day_of`), and this follows it. Outside India needs `clinics.timezone` first.
 
 ## 8. Phones
@@ -195,10 +199,10 @@ Mock-ups are agreed before each step. Each step can go live alone.
 | Step | What | Done when |
 |---|---|---|
 | **1. Attendance** (built 2026-12-26, phones not tried yet) | Attendance place per clinic, Check in / out, force checkout, corrections, shifts, Staff › Today and Month, Excel, Android location | Outside is refused, inside works, on a real Android phone and iPhone; a forgotten check-out closes by itself and shows To review |
-| **2. Expenses** | Doc 14: every clinic expense, bill photo, monthly bills, profit | December's profit agrees with the accounts by hand |
-| **3. Leave and roster** | Leave, holidays, week grid, attendance screen with PIN, staff who never sign in | A doctor's approved leave stops booking |
-| **4. Salary** | Pay set-up, advances, monthly run, payslips, salaries into Expenses | One real month agrees with the clinic's own sheet |
-| **5. Extras** | PF / ESI / tax rules, documents with expiry, payslip on WhatsApp (needs a Meta template) | Checked by an accountant |
+| **2. Expenses** (built 2026-12-29) | Doc 14: every clinic expense, bill photo, monthly bills, profit | December's profit agrees with the accounts by hand |
+| **3. Leave and roster** (built 2026-12-29, without the attendance screen with PIN and staff who never sign in) | Leave, holidays, week grid, attendance screen with PIN, staff who never sign in | A doctor's approved leave stops booking |
+| **4. Salary** (built 2026-12-29, no real month tried yet) | Pay set-up, advances, monthly run, payslips, salaries into Expenses | One real month agrees with the clinic's own sheet |
+| **5. Extras** | PF / ESI / tax rules, payslip on WhatsApp (needs a Meta template) | Checked by an accountant |
 
 **Tests that must exist:** just inside and just outside the radius; weak accuracy; another clinic's staff; night shift;
 two sessions a day; force checkout run twice; real check-out arriving after a system one; month locked after payroll;

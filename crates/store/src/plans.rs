@@ -364,41 +364,57 @@ pub async fn roll(tenants: &Tenants, today: &str) -> Result<usize> {
             .await?;
     let mut done = 0;
     for id in due {
-        // A server that was off for months catches up month by month.
-        for _ in 0..24 {
-            let t = tenants.by_id(&id).await?;
-            let s = of(c, &t).await?;
-            let (Some(plan), Some(from), Some(end)) = (s.plan, s.period_start, s.period_end) else { break };
-            if end.as_str() > today {
-                break;
-            }
-            let free = s.trial_until.as_deref().is_some_and(|u| end.as_str() <= u);
-            if s.monthly > 0 && !free && t.status == "active" {
-                let name = std::iter::once(plan.name.clone()).chain(s.addons.iter().map(addons::words)).collect::<Vec<_>>().join(" + ");
-                bill(c, &t, &name, s.monthly, &from, &end).await?;
-            }
-            let moved = sqlx::query(&c.sql("UPDATE tenants SET period_start = ?, period_end = ? WHERE id = ? AND period_end = ?"))
-                .bind(&end)
-                .bind(next_month(&end))
-                .bind(&id)
-                .bind(&end)
-                .execute(c.pool())
-                .await?;
-            if moved.rows_affected() == 0 {
-                break;
-            }
-            done += 1;
-            addons::end_month(c, &t, &plan, &end).await?;
-            if let Some(next) = s.next {
-                let kept = addons::of(c, &id).await?;
-                let above = over(&usage(&tenants.db(&t).await?).await?, &addons::raised(&next.limits, &kept));
-                if above.is_empty() {
-                    apply(tenants, &t, &next).await?;
-                    audit(c, None, "plan.set", Some(&id), &next.name).await?;
-                } else {
-                    // It waits another month; super admin sees why.
-                    audit(c, None, "plan.waits", Some(&id), &above.join("; ")).await?;
-                }
+        // One company's trouble (its database is down) leaves its month as it is, to try again, and not the others'.
+        match roll_one(tenants, &id, today).await {
+            Ok(n) => done += n,
+            Err(e) => tracing::warn!(tenant = %id, error = %e, "its month is not closed yet"),
+        }
+    }
+    Ok(done)
+}
+
+async fn roll_one(tenants: &Tenants, id: &str, today: &str) -> Result<usize> {
+    let c = tenants.control();
+    let mut done = 0;
+    // A server that was off for months catches up month by month.
+    for _ in 0..24 {
+        let t = tenants.by_id(id).await?;
+        let s = of(c, &t).await?;
+        let (Some(plan), Some(from), Some(end)) = (s.plan, s.period_start, s.period_end) else { break };
+        if end.as_str() > today {
+            break;
+        }
+        // Ask its database first: once the month is moved on, a planned change would wait for the next one.
+        let used = match &s.next {
+            Some(_) => Some(usage(&tenants.db(&t).await?).await?),
+            None => None,
+        };
+        let free = s.trial_until.as_deref().is_some_and(|u| end.as_str() <= u);
+        if s.monthly > 0 && !free && t.status == "active" {
+            let name = std::iter::once(plan.name.clone()).chain(s.addons.iter().map(addons::words)).collect::<Vec<_>>().join(" + ");
+            bill(c, &t, &name, s.monthly, &from, &end).await?;
+        }
+        let moved = sqlx::query(&c.sql("UPDATE tenants SET period_start = ?, period_end = ? WHERE id = ? AND period_end = ?"))
+            .bind(&end)
+            .bind(next_month(&end))
+            .bind(id)
+            .bind(&end)
+            .execute(c.pool())
+            .await?;
+        if moved.rows_affected() == 0 {
+            break;
+        }
+        done += 1;
+        addons::end_month(c, &t, &plan, &end).await?;
+        if let Some(next) = s.next {
+            let kept = addons::of(c, id).await?;
+            let above = over(&used.unwrap_or_default(), &addons::raised(&next.limits, &kept));
+            if above.is_empty() {
+                apply(tenants, &t, &next).await?;
+                audit(c, None, "plan.set", Some(id), &next.name).await?;
+            } else {
+                // It waits another month; super admin sees why.
+                audit(c, None, "plan.waits", Some(id), &above.join("; ")).await?;
             }
         }
     }

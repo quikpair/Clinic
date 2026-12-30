@@ -16,6 +16,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/billing/bills", get(list))
         .route("/billing/bills/{id}", get(bill))
+        .route("/billing/bills/{id}/paper", get(paper))
         .route("/billing/bills/{id}/pay", post(pay))
         .route("/billing/bills/{id}/void", post(void))
         .route("/billing/bills/{id}/refund", post(refund))
@@ -52,6 +53,19 @@ async fn list(a: Auth, Query(q): Query<bills::BillsQ>) -> ApiResult<Json<Value>>
 async fn bill(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     need(&a, Permission::BillingReports)?;
     ok(bills::bill(&a.db, &id).await?)
+}
+
+/// The bill as it is printed. Whoever makes bills at a counter prints today's; the pharmacy only its own.
+async fn paper(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    if a.can(Permission::BillingReports) && a.module("billing").is_ok() {
+        return ok(bills::paper(&a.db, &id, None, false).await?);
+    }
+    if a.can(Permission::InvoicesCreate) && a.module("billing").is_ok() {
+        return ok(bills::paper(&a.db, &id, None, true).await?);
+    }
+    a.module("pharmacy")?;
+    a.require(Permission::PharmacySell)?;
+    ok(bills::paper(&a.db, &id, Some("pharmacy"), true).await?)
 }
 
 #[derive(Deserialize)]

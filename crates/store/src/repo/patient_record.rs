@@ -997,7 +997,7 @@ pub struct DocumentInfo {
     pub document_date: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, Serialize, sqlx::FromRow)]
 pub struct PatientDocument {
     pub id: String,
     pub document_id: String,

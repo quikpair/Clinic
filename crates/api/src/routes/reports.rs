@@ -5,9 +5,11 @@ use crate::{ApiError, AppState, Auth};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use clinicflow_domain::report::{REPORTS, Report};
 use clinicflow_domain::roles::Permission;
-use clinicflow_store::repo::report_email;
 use clinicflow_store::repo::reports::{self, Period};
+use clinicflow_store::repo::{attendance, report_email};
+use clinicflow_store::{StoreError, now_ms};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -34,23 +36,12 @@ async fn period(a: &Auth, q: &Q) -> Result<Period, ApiError> {
     Ok(Period::new(&q.from, &q.to, q.clinic.as_deref(), &reports::clinics_of(&a.db, &a.user.id).await?)?)
 }
 
-/// Pharmacy managers see the pharmacy's own reports; everything else needs "See reports and trends".
 fn may(a: &Auth, kind: &str) -> Result<(), ApiError> {
-    match kind {
-        "medicines" | "purchases" | "returns" | "corrections" | "suppliers" => {
-            a.module("pharmacy")?;
-            a.require(Permission::PharmacySuppliers).or_else(|_| a.require(Permission::ReportsView))
-        }
-        "services" | "gst" | "discounts" => {
-            a.module("billing")?;
-            a.require(Permission::ReportsView)
-        }
-        "feedback" => {
-            a.module("patient_portal").or_else(|_| a.module("whatsapp"))?;
-            a.require(Permission::ReportsView)
-        }
-        _ => a.require(Permission::ReportsView),
+    let r = Report::find(kind).ok_or(StoreError::NotFound)?;
+    if !r.in_plan(|m| a.tenant.has_module(m)) {
+        a.module(r.modules[0])?;
     }
+    if r.allowed(|p| a.can(p)) { Ok(()) } else { Err(ApiError::forbidden("You do not have access to this")) }
 }
 
 /// When the signed-in person gets the summary by email.
@@ -75,7 +66,9 @@ async fn set_email(a: Auth, Json(b): Json<Email>) -> ApiResult<Json<Value>> {
 }
 
 async fn clinics(a: Auth) -> ApiResult<Json<Value>> {
-    a.require(Permission::ReportsView).or_else(|_| a.require(Permission::PharmacySuppliers))?;
+    if !REPORTS.iter().any(|r| may(&a, r.key).is_ok()) {
+        return Err(ApiError::forbidden("You do not have access to this"));
+    }
     ok(reports::clinics(&a.db, &reports::clinics_of(&a.db, &a.user.id).await?).await?)
 }
 
@@ -86,5 +79,10 @@ async fn summary(a: Auth, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
 
 async fn table(a: Auth, Path(kind): Path<String>, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
     may(&a, &kind)?;
+    if kind == "attendance" {
+        // Who sees whose days is attendance's own rule, not the clinics of the person's roles.
+        let scope = attendance::scope(&a.db, &a.user.id).await?;
+        return ok(attendance::report(&a.db, &scope, &q.from, &q.to, q.clinic.as_deref(), now_ms()).await?);
+    }
     ok(reports::table(&a.db, &kind, &period(&a, &q).await?).await?)
 }

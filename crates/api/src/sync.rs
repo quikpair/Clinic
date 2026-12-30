@@ -2,12 +2,14 @@
 //! [`EVERY`] seconds in the background and when staff press "Sync now".
 
 use clinicflow_store::sync::{self, Applied, Link, PullBody, PullReply, PushBody, Report};
-use clinicflow_store::{Db, Result, StoreError, Tenants, now_ms};
+use clinicflow_store::{Db, Result, StoreError, Tenant, Tenants, now_ms};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const EVERY: u64 = 20;
+
+const REMOVED: &str = "This PC is no longer connected (its access was removed). Connect it again.";
 
 /// One round at a time on this computer (the background loop and "Sync now").
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -45,13 +47,41 @@ pub async fn post_json<T: DeserializeOwned>(client: &reqwest::Client, url: &str,
             .and_then(|v| v["error"]["message"].as_str().map(String::from))
             .unwrap_or_else(|| format!("ClinicFlow online answered {status}"));
         return Err(match status.as_u16() {
-            401 => StoreError::Remote("This PC is no longer connected (its access was removed). Connect it again.".into()),
+            401 => StoreError::Remote(REMOVED.into()),
             409 => StoreError::Conflict(msg),
             400..=499 => StoreError::Invalid(msg),
             _ => StoreError::Remote(msg),
         });
     }
     serde_json::from_str(&text).map_err(|_| StoreError::Remote("ClinicFlow online sent an answer this app does not understand. Update the app.".into()))
+}
+
+impl Http {
+    fn file(&self, method: reqwest::Method, id: &str) -> reqwest::RequestBuilder {
+        self.client.request(method, format!("{}/api/sync/files/{id}", self.base)).bearer_auth(&self.token)
+    }
+
+    /// A patient's file that is kept online.
+    pub async fn get_file(&self, id: &str) -> Option<Vec<u8>> {
+        let r = self.file(reqwest::Method::GET, id).send().await.ok()?.error_for_status().ok()?;
+        Some(r.bytes().await.ok()?.to_vec())
+    }
+
+    async fn send_file(&self, id: &str, bytes: Vec<u8>) -> bool {
+        self.file(reqwest::Method::POST, id).body(bytes).send().await.is_ok_and(|r| r.status().is_success())
+    }
+}
+
+/// Files added on this PC go online after their rows, a few at each round. One that is lost here is left alone.
+async fn send_files(files: &std::path::Path, db: &Db, link: &Http) -> Result<()> {
+    for f in sync::files_to_send(db, 20).await? {
+        if let Ok(bytes) = tokio::fs::read(files.join(&f.path)).await
+            && !link.send_file(&f.id, bytes).await
+        {
+            break;
+        }
+    }
+    Ok(())
 }
 
 impl Link for Http {
@@ -77,13 +107,19 @@ pub async fn link(tenants: &Tenants, db: &Db) -> Result<Option<Http>> {
 }
 
 /// One round for one company, with the outcome kept for the Cloud sync screen.
-pub async fn run_once(tenants: &Tenants, db: &Db) -> Result<Option<Report>> {
+pub async fn run_once(tenants: &Tenants, t: &Tenant, db: &Db) -> Result<Option<Report>> {
     let Some(link) = link(tenants, db).await? else { return Ok(None) };
     let _one = ONE_AT_A_TIME.lock().await;
     match sync::round(db, &link).await {
         Ok(r) => {
             sync::set_state(db, "last.ok_at", &now_ms().to_string()).await?;
             sync::set_state(db, "last.error", "").await?;
+            sync::set_state(db, "last.removed", "").await?;
+            if let Some(m) = &r.modules
+                && tenants.follow_modules(t, m).await?
+            {
+                tracing::info!(company = %t.slug, "modules changed online");
+            }
             Ok(Some(r))
         }
         Err(e) => {
@@ -94,6 +130,9 @@ pub async fn run_once(tenants: &Tenants, db: &Db) -> Result<Option<Report>> {
             if !matches!(e, StoreError::Remote(_)) {
                 tracing::warn!(error = %e, "sync round failed");
             }
+            if msg == REMOVED {
+                sync::set_state(db, "last.removed", "1").await?;
+            }
             sync::set_state(db, "last.error", &msg).await?;
             sync::set_state(db, "last.error_at", &now_ms().to_string()).await?;
             Err(e)
@@ -101,13 +140,17 @@ pub async fn run_once(tenants: &Tenants, db: &Db) -> Result<Option<Report>> {
     }
 }
 
-/// Background: every company on this computer that is connected to the cloud.
-pub async fn forever(tenants: Tenants) {
+/// Background: every company on this computer that is connected to the cloud. `files`: where patients' files are.
+pub async fn forever(tenants: Tenants, files: std::path::PathBuf) {
     loop {
         if let Ok(list) = tenants.all_active().await {
             for t in list {
-                if let Ok(db) = tenants.db(&t).await {
-                    let _ = run_once(&tenants, &db).await;
+                if let Ok(db) = tenants.db(&t).await
+                    && let Ok(Some(_)) = run_once(&tenants, &t, &db).await
+                    && let Ok(Some(link)) = link(&tenants, &db).await
+                    && let Err(e) = send_files(&files, &db, &link).await
+                {
+                    tracing::warn!(error = %e, "files not sent");
                 }
             }
         }

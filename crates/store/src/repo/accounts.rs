@@ -192,7 +192,7 @@ pub async fn cancel_move(tx: &mut Tx, id: &str) -> Result<()> {
 const FLOW: &str = "\
     SELECT COALESCE(payment_account_id, CASE WHEN method_code = 'cash' THEN 'cash' ELSE 'bank' END) AS account, paid_at AS at, amount - charge_amount AS amount, 'payment' AS kind, id FROM payments WHERE status = 'completed' AND deleted_at IS NULL \
     UNION ALL SELECT COALESCE(payment_account_id, CASE WHEN method_code = 'cash' THEN 'cash' ELSE 'bank' END), refunded_at, -amount, 'refund', id FROM refunds WHERE deleted_at IS NULL \
-    UNION ALL SELECT COALESCE(payment_account_id, 'cash'), spent_at, -amount, 'expense', id FROM expenses WHERE deleted_at IS NULL \
+    UNION ALL SELECT COALESCE(payment_account_id, 'cash'), spent_at, -amount, 'expense', id FROM expenses WHERE status = 'paid' AND deleted_at IS NULL \
     UNION ALL SELECT COALESCE(payment_account_id, CASE WHEN method_code = 'cash' THEN 'cash' ELSE 'bank' END), paid_at, -amount, 'payout', id FROM payouts WHERE deleted_at IS NULL \
     UNION ALL SELECT COALESCE(payment_account_id, CASE WHEN method = 'cash' THEN 'cash' ELSE 'bank' END), created_at, amount, 'supplier', id FROM supplier_ledger_entries WHERE kind = 'payment' AND deleted_at IS NULL \
     UNION ALL SELECT from_account_id, moved_at, -amount, 'out', id FROM account_moves WHERE from_account_id IS NOT NULL AND cancelled_at IS NULL AND deleted_at IS NULL \
@@ -235,6 +235,8 @@ struct Raw {
     no: Option<String>,
     who: Option<String>,
     note: Option<String>,
+    source: Option<String>,
+    paid_to: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -279,7 +281,7 @@ pub async fn statement(db: &Db, id: &str, from: &str, to: &str) -> Result<Statem
         "SELECT f.at, f.amount, f.kind, f.id, \
            COALESCE(p.receipt_no, r.refund_no, o.payout_no, s.reference_no) AS no, \
            COALESCE(pp.full_name, rp.full_name, d.name, sp.name) AS who, \
-           COALESCE(e.category, s.notes) AS note \
+           COALESCE(e.category, s.notes) AS note, e.source, e.paid_to \
          FROM ({FLOW}) f \
          LEFT JOIN payments p ON f.kind = 'payment' AND p.id = f.id LEFT JOIN patients pp ON pp.id = p.patient_id \
          LEFT JOIN refunds r ON f.kind = 'refund' AND r.id = f.id LEFT JOIN patients rp ON rp.id = r.patient_id \
@@ -308,7 +310,8 @@ pub async fn statement(db: &Db, id: &str, from: &str, to: &str) -> Result<Statem
         let what = match (r.kind.as_str(), moved) {
             ("payment", _) => "Receipt".into(),
             ("refund", _) => "Refund".into(),
-            ("expense", _) => "Petty cash".into(),
+            ("expense", _) if r.source.as_deref() == Some("drawer") => "Petty cash".into(),
+            ("expense", _) => "Expense".into(),
             ("payout", _) => "Paid to doctor".into(),
             ("supplier", _) => "Paid to supplier".into(),
             ("in", Some((_, Some(f), ..))) => format!("Moved from {}", name(f)),
@@ -318,7 +321,7 @@ pub async fn statement(db: &Db, id: &str, from: &str, to: &str) -> Result<Statem
         };
         let parts = match moved {
             Some(m) => [m.3.clone(), m.4.clone(), None],
-            None => [r.no, r.who, r.note],
+            None => [r.no, r.who.or(r.paid_to), r.note],
         };
         let detail = parts.into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
         entries.push(Entry { at: r.at, day: crate::db::day_of(r.at), what, detail, amount: r.amount, balance, move_id: moved.map(|m| m.0.clone()) });

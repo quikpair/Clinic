@@ -30,6 +30,8 @@ struct Status {
     every_seconds: i64,
     #[serde(default)]
     issues: Vec<Issue>,
+    #[serde(default)]
+    removed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -123,6 +125,7 @@ fn OnThisPc(s: Status, status: RwSignal<Option<Status>>) -> impl IntoView {
                 </dl>
             </div>
         </div>
+        {s.removed.then(|| view! { <Reconnect status=status/> })}
         <div class="panel">
             <div class="section">
                 <div class="section-title">{format!("Needs a person ({})", issues.len())}</div>
@@ -157,6 +160,39 @@ fn OnThisPc(s: Status, status: RwSignal<Option<Status>>) -> impl IntoView {
                 }}
             </div>
         </div>
+    }
+}
+
+/// The PC's access was removed online: an admin signs in there again. Nothing on the PC is lost.
+#[component]
+fn Reconnect(status: RwSignal<Option<Status>>) -> impl IntoView {
+    use super::settings::{text, text_with};
+    let form = RwSignal::new(json!({}));
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let go = move |_| {
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::post::<Status>("/sync/reconnect", form.get_untracked()).await {
+                Ok(s) => status.set(Some(s)),
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <div class="panel"><div class="section">
+            <div class="section-title">"Connect this PC again"</div>
+            <p class="muted">"Sign in as an admin of this clinic in ClinicFlow online. Everything on this PC stays and is sent."</p>
+            <ErrorNote error=error/>
+            <div class="fields">
+                {text("Email", form, "email")}
+                {text_with("Password", form, "password", "password", "", Signal::derive(|| false))}
+                {text("Code from your app, if you use one", form, "code")}
+            </div>
+            <button class="btn primary" disabled=move || busy.get() on:click=go>{move || if busy.get() { "Connecting…" } else { "Connect again" }}</button>
+        </div></div>
     }
 }
 

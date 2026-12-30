@@ -49,6 +49,9 @@ impl Tenant {
     }
 }
 
+/// How long a database that did not answer is left alone before it is tried again.
+const DOWN_FOR_MS: i64 = 15_000;
+
 /// Opens each tenant's database on first use and keeps the pool.
 #[derive(Clone)]
 pub struct Tenants {
@@ -56,13 +59,17 @@ pub struct Tenants {
     sealer: Sealer,
     device_id: Arc<str>,
     pools: Arc<RwLock<HashMap<String, Db>>>,
+    /// One opening at a time for each company, never holding up the others.
+    opening: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Companies whose database did not answer a moment ago (when).
+    down: Arc<std::sync::Mutex<HashMap<String, i64>>>,
     places: Arc<Places>,
 }
 
 impl Tenants {
     pub fn new(control: Db, sealer: Sealer) -> Tenants {
         let device_id = control.device_id().into();
-        Tenants { control, sealer, device_id, pools: Default::default(), places: Default::default() }
+        Tenants { control, sealer, device_id, pools: Default::default(), opening: Default::default(), down: Default::default(), places: Default::default() }
     }
 
     /// Where new company data can go (the common database, our Postgres server).
@@ -153,6 +160,9 @@ impl Tenants {
 
     /// Close and forget the company's pool (before a move, or after its database changed).
     pub async fn forget(&self, tenant_id: &str) {
+        if let Ok(mut m) = self.down.lock() {
+            m.remove(tenant_id);
+        }
         if let Some(db) = self.pools.write().await.remove(tenant_id) {
             db.close().await;
         }
@@ -166,14 +176,42 @@ impl Tenants {
         if let Some(db) = self.pools.read().await.get(&t.id) {
             return Ok(db.clone());
         }
-        let mut pools = self.pools.write().await;
-        if let Some(db) = pools.get(&t.id) {
+        let gate = self.opening.lock().map(|mut m| m.entry(t.id.clone()).or_default().clone()).unwrap_or_default();
+        let _one = gate.lock().await;
+        if let Some(db) = self.pools.read().await.get(&t.id) {
             return Ok(db.clone());
         }
-        let db = self.open(t).await?;
-        db.migrate_tenant().await?;
-        pools.insert(t.id.clone(), db.clone());
-        Ok(db)
+        let down = |m: &HashMap<String, i64>| m.get(&t.id).is_some_and(|at| now_ms() - at < DOWN_FOR_MS);
+        if self.down.lock().is_ok_and(|m| down(&m)) {
+            return Err(StoreError::Remote("This clinic's database does not answer. Try again in a minute.".into()));
+        }
+        let opened = async {
+            let db = self.open(t).await?;
+            db.migrate_tenant().await?;
+            Ok::<_, StoreError>(db)
+        };
+        match opened.await {
+            Ok(db) => {
+                self.pools.write().await.insert(t.id.clone(), db.clone());
+                Ok(db)
+            }
+            Err(e) => {
+                if let Ok(mut m) = self.down.lock() {
+                    m.insert(t.id.clone(), now_ms());
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// A clinic PC takes over what the company may use, as set in ClinicFlow online. True when it changed.
+    pub async fn follow_modules(&self, t: &Tenant, modules: &str) -> Result<bool> {
+        if t.modules == modules || modules.trim().is_empty() {
+            return Ok(false);
+        }
+        let c = &self.control;
+        sqlx::query(&c.sql("UPDATE tenants SET modules = ?, plan_modules = ? WHERE id = ?")).bind(modules).bind(modules).bind(&t.id).execute(c.pool()).await?;
+        Ok(true)
     }
 
     /// Which tenant owns this WhatsApp number (webhook routing).

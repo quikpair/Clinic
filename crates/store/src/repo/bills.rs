@@ -195,6 +195,61 @@ pub async fn bill(db: &Db, id: &str) -> Result<Bill> {
     Ok(Bill { row, subtotal, discount_total, tax_total, rounding, void_reason, items, payments, refunds, refundable, can_void, approvals, approval_above })
 }
 
+/// One line of a printed bill: medicines carry what the law wants on a pharmacy bill.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct PaperLine {
+    pub description: String,
+    pub quantity: i64,
+    pub unit_price: i64,
+    pub discount: i64,
+    pub tax_rate: i64,
+    pub total: i64,
+    pub hsn: Option<String>,
+    pub batch_no: Option<String>,
+    pub expiry: Option<String>,
+}
+
+/// A bill to give the patient, with what was paid on it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Paper {
+    pub letterhead: super::clinical::Letterhead,
+    pub gstin: Option<String>,
+    pub doctor: Option<String>,
+    /// A walk-in customer without a patient record.
+    pub customer: Option<String>,
+    pub issued_at: i64,
+    pub lines: Vec<PaperLine>,
+    pub bill: Bill,
+}
+
+/// `counter`: only today's bills, for someone at a counter who does not see the bills page.
+pub async fn paper(db: &Db, id: &str, module: Option<&str>, counter: bool) -> Result<Paper> {
+    let bill = bill(db, id).await?;
+    let other = module.is_some_and(|m| m != bill.row.source_module);
+    if bill.row.status == "draft" || other || (counter && bill.row.visit_date != today() && crate::day_of(bill.row.created_at) != today()) {
+        return Err(StoreError::NotFound);
+    }
+    let (clinic, issued_at, doctor): (String, Option<i64>, Option<String>) = sqlx::query_as(&db.sql(
+        "SELECT i.clinic_id, i.issued_at, d.name FROM invoices i LEFT JOIN encounters e ON e.id = i.encounter_id LEFT JOIN practitioners d ON d.id = e.practitioner_id WHERE i.id = ?",
+    ))
+    .bind(id)
+    .fetch_one(db.pool())
+    .await?;
+    let lines = sqlx::query_as(&db.sql(
+        "SELECT ii.description, ii.quantity, ii.unit_price, ii.discount, ii.tax_rate, ii.total, m.hsn_code AS hsn, b.batch_no, b.expiry_date AS expiry \
+         FROM invoice_items ii LEFT JOIN medicines m ON m.id = ii.medicine_id LEFT JOIN stock_batches b ON b.id = ii.batch_id \
+         WHERE ii.invoice_id = ? AND ii.deleted_at IS NULL ORDER BY ii.sort, ii.id",
+    ))
+    .bind(id)
+    .fetch_all(db.pool())
+    .await?;
+    let customer: Option<Option<String>> =
+        sqlx::query_scalar(&db.sql("SELECT customer_name FROM sales WHERE invoice_id = ? AND deleted_at IS NULL")).bind(id).fetch_optional(db.pool()).await?;
+    let gstin = super::admin::organisation(db).await?.gstin.filter(|g| !g.trim().is_empty());
+    let letterhead = super::clinical::clinic_head(db, &clinic).await?;
+    Ok(Paper { letterhead, gstin, doctor, customer: customer.flatten(), issued_at: issued_at.unwrap_or(bill.row.created_at), lines, bill })
+}
+
 // ---------------------------------------------------------------- void and refund
 
 pub async fn void(tx: &mut Tx, id: &str, reason: &str) -> Result<()> {

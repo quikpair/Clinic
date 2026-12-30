@@ -80,6 +80,13 @@ pub struct Mine {
     half_days: i64,
     late_days: i64,
     days: Vec<DayInfo>,
+    week: Vec<Ahead>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Ahead {
+    day: String,
+    what: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -207,7 +214,7 @@ pub async fn press(what: &str) -> Result<(), Said> {
     }
 }
 
-const TABLES: &[&str] = &["attendance_punches", "attendance_requests", "staff_shifts", "clinics"];
+const TABLES: &[&str] = &["attendance_punches", "attendance_requests", "staff_shifts", "clinics", "leave_requests", "holidays", "roster_entries"];
 
 /// One's own attendance now, kept up to date; for the shell.
 pub fn watch(into: RwSignal<Option<Mine>>) {
@@ -319,6 +326,8 @@ pub(super) fn status_badge(d: &DayInfo) -> Option<(&'static str, String)> {
         Status::Late => ("warn", format!("Late {}", how_long(d.late_min))),
         Status::Half => ("info", "Half day".into()),
         Status::Absent => ("bad", "Absent".into()),
+        Status::Leave => ("info", "Leave".into()),
+        Status::Holiday => ("", "Holiday".into()),
         Status::Off if d.note.is_some() => ("", "Closed".into()),
         Status::Off => ("", "Weekly off".into()),
         Status::None => return None,
@@ -446,6 +455,8 @@ pub fn Attendance() -> impl IntoView {
                     })}</div>
                 </div>
             </div>
+            {move || data.with(|d| d.as_ref().filter(|d| d.applies).map(|d| d.week.iter().map(|a| (a.day.clone(), a.what.clone())).collect::<Vec<_>>())).map(super::salary::week_view)}
+            <super::leave::MyLeave/>
             {move || fixing.get().map(|(id, day)| view! {
                 <CorrectSheet session=id day=day on_close=Callback::new(move |sent: bool| { fixing.set(None); if sent { said.set(None); load(); } })/>
             })}
