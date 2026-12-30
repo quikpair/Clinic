@@ -14,7 +14,7 @@ const MINUTE: i64 = 60_000;
 const TRIES_HERE: (i64, i64) = (5, 5 * MINUTE);
 const TRIES_ANYWHERE: (i64, i64) = (50, 60 * MINUTE);
 const CODE_TRIES: i64 = 5;
-const TWO_STEP_FOR: i64 = 5 * MINUTE;
+pub(crate) const TWO_STEP_FOR: i64 = 5 * MINUTE;
 const RESET_FOR: i64 = 60 * MINUTE;
 const RECOVERY_CODES: usize = 8;
 
@@ -72,7 +72,7 @@ pub async fn sign_in(db: &Db, email: &str, password: &str, from: &str, device_id
     Ok(SignedIn::Yes(Box::new(open_session(db, &id, device_id, Some(device)).await?)))
 }
 
-async fn ticket(db: &Db, kind: &str, user_id: &str, lasts: i64) -> Result<String> {
+pub(crate) async fn ticket(db: &Db, kind: &str, user_id: &str, lasts: i64) -> Result<String> {
     let (token, now) = (new_token(), now_ms());
     sqlx::query(&db.sql("DELETE FROM sign_in_tickets WHERE expires_at < ?")).bind(now).execute(db.pool()).await?;
     let q = db.sql("INSERT INTO sign_in_tickets (token_hash, kind, user_id, created_at, expires_at, tries) VALUES (?, ?, ?, ?, ?, 0)");
@@ -165,8 +165,17 @@ async fn code_ok(db: &Db, sealer: &Sealer, user_id: &str, code: &str) -> Result<
 
 /// The code after the password.
 pub async fn finish(db: &Db, sealer: &Sealer, ticket: &str, code: &str, device_id: &str, device: &str) -> Result<(String, User)> {
-    let gone = || StoreError::Conflict("That took too long, or too many wrong codes. Sign in again.".into());
     let user_id = ticket_user(db, "two_step", ticket).await?.ok_or_else(gone)?;
+    pass(db, sealer, ticket, &user_id, code).await?;
+    open_session(db, &user_id, device_id, Some(device)).await
+}
+
+pub(crate) fn gone() -> StoreError {
+    StoreError::Conflict("That took too long, or too many wrong codes. Sign in again.".into())
+}
+
+/// Check the code for this ticket and use the ticket up. Staff and super admins (whose ids are in the control database).
+pub(crate) async fn pass(db: &Db, sealer: &Sealer, ticket: &str, user_id: &str, code: &str) -> Result<()> {
     // Counted before it is checked, so many tries at once do not get through.
     let q = db.sql("UPDATE sign_in_tickets SET tries = tries + 1 WHERE token_hash = ? AND tries < ?");
     if sqlx::query(&q).bind(token_hash(ticket)).bind(CODE_TRIES).execute(db.pool()).await?.rows_affected() == 0 {
@@ -177,7 +186,7 @@ pub async fn finish(db: &Db, sealer: &Sealer, ticket: &str, code: &str, device_i
     if failures(db, &who, now_ms() - 15 * MINUTE).await? >= 15 {
         return Err(wait());
     }
-    if !code_ok(db, sealer, &user_id, code).await? {
+    if !code_ok(db, sealer, user_id, code).await? {
         let q = db.sql("INSERT INTO sign_in_failures (id, who, at) VALUES (?, ?, ?)");
         sqlx::query(&q).bind(clinicflow_domain::new_id()).bind(who).bind(now_ms()).execute(db.pool()).await?;
         return Err(StoreError::Invalid("Wrong code. Enter the newest one from the app.".into()));
@@ -185,16 +194,21 @@ pub async fn finish(db: &Db, sealer: &Sealer, ticket: &str, code: &str, device_i
     if !spend(db, ticket).await? {
         return Err(gone());
     }
-    open_session(db, &user_id, device_id, Some(device)).await
+    Ok(())
 }
 
 async fn password_ok(db: &Db, user_id: &str, password: &str) -> Result<()> {
+    let hash: String = sqlx::query_scalar(&db.sql("SELECT password_hash FROM users WHERE id = ?")).bind(user_id).fetch_one(db.pool()).await?;
+    own_password(db, user_id, password, &hash).await
+}
+
+/// One's own password, asked again by someone already signed in. Wrong ones are counted.
+pub(crate) async fn own_password(db: &Db, user_id: &str, password: &str, hash: &str) -> Result<()> {
     let who = token_hash(&format!("own|{user_id}"));
     if failures(db, &who, now_ms() - TRIES_HERE.1).await? >= TRIES_HERE.0 {
         return Err(wait());
     }
-    let hash: String = sqlx::query_scalar(&db.sql("SELECT password_hash FROM users WHERE id = ?")).bind(user_id).fetch_one(db.pool()).await?;
-    if verify_password(password, &hash) {
+    if verify_password(password, hash) {
         return Ok(());
     }
     let q = db.sql("INSERT INTO sign_in_failures (id, who, at) VALUES (?, ?, ?)");
@@ -212,7 +226,11 @@ pub struct Setup {
 /// Start: a new secret for the authenticator app. It counts only once a first code was entered.
 pub async fn start(db: &Db, sealer: &Sealer, user: &User, password: &str) -> Result<Setup> {
     password_ok(db, &user.id, password).await?;
-    if two_step_on(db, &user.id).await? {
+    begin(db, sealer, &user.id, &user.email).await
+}
+
+pub(crate) async fn begin(db: &Db, sealer: &Sealer, user_id: &str, email: &str) -> Result<Setup> {
+    if two_step_on(db, user_id).await? {
         return Err(StoreError::Conflict("Two-step sign-in is already on".into()));
     }
     let mut raw = [0u8; 20];
@@ -221,15 +239,27 @@ pub async fn start(db: &Db, sealer: &Sealer, user: &User, password: &str) -> Res
         "INSERT INTO two_step (user_id, secret_sealed, confirmed_at, last_step, recovery) VALUES (?, ?, NULL, 0, '[]') \
          ON CONFLICT (user_id) DO UPDATE SET secret_sealed = excluded.secret_sealed, last_step = 0, recovery = '[]' WHERE two_step.confirmed_at IS NULL",
     );
-    sqlx::query(&q).bind(&user.id).bind(sealer.seal(&hex::encode(raw))?).execute(db.pool()).await?;
+    sqlx::query(&q).bind(user_id).bind(sealer.seal(&hex::encode(raw))?).execute(db.pool()).await?;
     let key = base32(&raw);
     let name: String =
-        user.email.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        email.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
     Ok(Setup { link: format!("otpauth://totp/ClinicFlow:{name}?secret={key}&issuer=ClinicFlow"), key })
 }
 
 /// The first code was right: on from now, with codes for a lost phone (shown once).
 pub async fn confirm(db: &Db, sealer: &Sealer, user_id: &str, code: &str) -> Result<Vec<String>> {
+    let (codes, hashes) = first_code(db, sealer, user_id, code).await?;
+    let mut tx = db.begin().await?;
+    sqlx::query(&tx.sql(CONFIRM)).bind(now_ms()).bind(hashes).bind(user_id).execute(&mut *tx.tx).await?;
+    tx.log("users", user_id, "update", &json!({"two_step": "on"})).await?;
+    tx.commit().await?;
+    Ok(codes)
+}
+
+pub(crate) const CONFIRM: &str = "UPDATE two_step SET confirmed_at = ?, recovery = ? WHERE user_id = ?";
+
+/// Check the first code and make the codes for a lost phone: to show, and hashed (JSON) to keep.
+pub(crate) async fn first_code(db: &Db, sealer: &Sealer, user_id: &str, code: &str) -> Result<(Vec<String>, String)> {
     match row(db, user_id).await? {
         Some(r) if r.confirmed_at.is_none() => {}
         _ => return Err(StoreError::Conflict("Start again".into())),
@@ -246,16 +276,7 @@ pub async fn confirm(db: &Db, sealer: &Sealer, user_id: &str, code: &str) -> Res
         })
         .collect();
     let hashes: Vec<String> = codes.iter().map(|c| token_hash(&c.replace('-', ""))).collect();
-    let mut tx = db.begin().await?;
-    sqlx::query(&tx.sql("UPDATE two_step SET confirmed_at = ?, recovery = ? WHERE user_id = ?"))
-        .bind(now_ms())
-        .bind(json!(hashes).to_string())
-        .bind(user_id)
-        .execute(&mut *tx.tx)
-        .await?;
-    tx.log("users", user_id, "update", &json!({"two_step": "on"})).await?;
-    tx.commit().await?;
-    Ok(codes)
+    Ok((codes, json!(hashes).to_string()))
 }
 
 pub async fn turn_off(db: &Db, user_id: &str, password: &str) -> Result<()> {

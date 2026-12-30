@@ -110,6 +110,7 @@ Nothing here is used by a clinic yet.
 | 69 | Expenses (doc 14) | Built 2026-12-29. Module `expenses`, permissions `expenses.create` and `expenses.approve`. Bills paid now or to pay, a photo of the bill, approval above an amount, bills that come every month, paid from an account or one's own drawer, and turning an old account move into an expense. Only paid ones count in the accounts and reports |
 | 70 | Leave, holidays, roster, staff record, salary (doc 13 steps 3 and 4) | Built 2026-12-29. **Attendance** also shows the week ahead, one's own leave and salary slips. **Staff:** Leave (answer, give, holidays, kinds), Roster, Records (dates, bank account sealed, documents with a reminder 30 days before they run out), Salary (pay from a month on, advances, the month from draft to approved to paid, slip as PDF). Approving closes the month. Salary is for company admins and accountants, is never copied to clinic PCs, and is in no export or AI answer. No real clinic month was compared yet |
 | 71 | Daily counter, sync and super admin repairs | Built 2026-12-29. Billing any earlier visit, bills put aside, token slip, a second verifier in the lab, changing medicines and suppliers. A PC says when it is out of step, can be connected again, and sends and fetches files. Tried for real between two servers on PostgreSQL: work done on the PC while the cloud was off arrived after it came back. Super admin: more admins, change password, each company's PCs |
+| 72 | Two-step sign-in for super admin (same look as `my-account.html`) | Built 2026-12-30. Super admins › Two-step sign-in: a code from the phone after the password, eight codes for a lost phone, five wrong codes end the try. Another super admin can turn it off for someone who lost their phone; both are in Activity. Not forced: each super admin turns it on |
 
 ## Port of the whole current app
 
@@ -156,7 +157,6 @@ The "Not yet" notes in the table were true when each row was written; most have 
 - **Clinic PCs:** the cloud's Activity page does not show work done on a PC; no backup or restore from the PC's own screen;
   the licence is not signed, so there is no limit on how long a PC works offline; PCs do not find each other on the
   local network by themselves.
-- **Super admin:** no two-step sign-in yet.
 - **ABDM:** never tried against the real sandbox, only against our stand-in.
 - **Smaller:** a link to share a lab report, adding a family member in the patient portal, a radiology day by room, a list
   of referring doctors to manage, the running text line on the TV.

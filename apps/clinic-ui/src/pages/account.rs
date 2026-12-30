@@ -46,7 +46,7 @@ pub fn Account() -> impl IntoView {
                     <p class="muted">{format!("{}, {}", d.name, d.email)}</p>
                     <div class="two-up">
                     <PasswordPart/>
-                    <TwoStep on=d.two_step changed=Callback::new(move |_| load())/>
+                    <TwoStep at="/me/two-step" on=d.two_step changed=Callback::new(move |_| load())/>
                     <super::my_notifications::MyNotifications/>
                     <div class="panel"><div class="section">
                         <span class="section-title">"Where you are signed in"</span>
@@ -109,8 +109,9 @@ fn PasswordPart() -> impl IntoView {
     }
 }
 
+/// Also used by super admin: `at` is where its three calls are.
 #[component]
-fn TwoStep(on: bool, changed: Callback<()>) -> impl IntoView {
+pub fn TwoStep(at: &'static str, on: bool, changed: Callback<()>) -> impl IntoView {
     let form = RwSignal::new(json!({"password": "", "code": ""}));
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
@@ -119,8 +120,7 @@ fn TwoStep(on: bool, changed: Callback<()>) -> impl IntoView {
     let codes = RwSignal::new(Vec::<String>::new());
     let first = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
-        let path = if on { "/me/two-step/off" } else { "/me/two-step/start" };
-        save(path.into(), form.get_untracked(), busy, error, move |v: Value| {
+        save(format!("{at}/{}", if on { "off" } else { "start" }), form.get_untracked(), busy, error, move |v: Value| {
             form.set(json!({"password": "", "code": ""}));
             if on {
                 changed.run(());
@@ -132,7 +132,7 @@ fn TwoStep(on: bool, changed: Callback<()>) -> impl IntoView {
     };
     let confirm = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
-        save("/me/two-step/confirm".into(), form.get_untracked(), busy, error, move |v: Value| {
+        save(format!("{at}/confirm"), form.get_untracked(), busy, error, move |v: Value| {
             codes.set(v["codes"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_owned)).collect()).unwrap_or_default());
         });
     };

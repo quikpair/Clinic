@@ -36,6 +36,13 @@ fn tag() -> String {
     clinicflow_domain::new_id().replace('-', "")[20..28].to_lowercase().replace(|c: char| c.is_ascii_digit(), "x")
 }
 
+async fn signed_in(control: &Db, email: &str, password: &str) -> (String, platform::Admin) {
+    match platform::login(control, email, password).await.unwrap() {
+        platform::SignedIn::Yes(token, admin) => (token, admin),
+        platform::SignedIn::Code(_) => panic!("no second step was set up"),
+    }
+}
+
 #[tokio::test]
 async fn super_admin_sign_in() {
     let d = dir();
@@ -45,18 +52,18 @@ async fn super_admin_sign_in() {
     assert!(platform::ensure_first_admin(&control, "Root@Example.com", "Root", "a-long-password").await.unwrap());
     assert!(!platform::ensure_first_admin(&control, "other@example.com", "Other", "a-long-password").await.unwrap(), "only the first time");
     assert!(platform::login(&control, "root@example.com", "wrong-password").await.is_err());
-    let (token, admin) = platform::login(&control, "root@example.com", "a-long-password").await.unwrap();
+    let (token, admin) = signed_in(&control, "root@example.com", "a-long-password").await;
     assert_eq!(admin.email, "root@example.com");
     assert_eq!(platform::admin_by_token(&control, &token).await.unwrap().id, admin.id);
     // A second super admin, switched off again; and a new password, which ends the other sign-ins.
     let second = platform::add_admin(&control, "Two@example.com", "Two", "another-long-one").await.unwrap();
     assert!(platform::add_admin(&control, "two@example.com", "Two", "another-long-one").await.is_err());
-    let (two, _) = platform::login(&control, "two@example.com", "another-long-one").await.unwrap();
+    let (two, _) = signed_in(&control, "two@example.com", "another-long-one").await;
     assert!(platform::switch_admin(&control, &admin.id, &admin.id, false).await.is_err());
     platform::switch_admin(&control, &admin.id, &second, false).await.unwrap();
     assert!(platform::admin_by_token(&control, &two).await.is_err());
     assert!(platform::login(&control, "two@example.com", "another-long-one").await.is_err());
-    let (other, _) = platform::login(&control, "root@example.com", "a-long-password").await.unwrap();
+    let (other, _) = signed_in(&control, "root@example.com", "a-long-password").await;
     assert!(platform::change_password(&control, &admin.id, &token, "wrong", "a-newer-password").await.is_err());
     platform::change_password(&control, &admin.id, &token, "a-long-password", "a-newer-password").await.unwrap();
     assert!(platform::admin_by_token(&control, &other).await.is_err());

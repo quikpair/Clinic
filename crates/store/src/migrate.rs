@@ -11,6 +11,7 @@ pub(crate) const CONTROL: &[(&str, &str)] = &[
     ("control_0006_plans", include_str!("../migrations/control_0006_plans.sql")),
     ("control_0007_ai_clients", include_str!("../migrations/control_0007_ai_clients.sql")),
     ("control_0008_addons", include_str!("../migrations/control_0008_addons.sql")),
+    ("control_0009_super_admin_two_step", include_str!("../migrations/control_0009_super_admin_two_step.sql")),
 ];
 
 pub(crate) const TENANT: &[(&str, &str)] = &[

@@ -7,7 +7,7 @@ use clinicflow_notify::pay::{FakeGateway, Payments};
 use clinicflow_notify::reach::FakeReach;
 use clinicflow_notify::whatsapp::WhatsApp;
 use clinicflow_store::repo::{demo, sign_in};
-use clinicflow_store::{Db, Sealer, Tenants};
+use clinicflow_store::{Db, Sealer, Tenants, platform};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -33,6 +33,71 @@ impl Web {
 
 fn token(v: &Value) -> String {
     v["token"].as_str().unwrap().to_owned()
+}
+
+/// The second step of a super admin, whose sign-in opens every company.
+async fn super_admin(web: &Web, tenants: &Tenants) {
+    let control = tenants.control();
+    let id = platform::add_admin(control, "root@x.in", "Root", "a-long-password").await.unwrap();
+    platform::add_admin(control, "two@x.in", "Two", "another-long-one").await.unwrap();
+    let sign_in = async |email: &str, password: &str| web.call("/platform/login", "", Some(json!({"email": email, "password": password}))).await.1;
+    let root = token(&sign_in("root@x.in", "a-long-password").await);
+    let two = token(&sign_in("two@x.in", "another-long-one").await);
+
+    let start = async |password: &str| web.call("/platform/two-step/start", &root, Some(json!({"password": password}))).await;
+    assert_eq!(start("not-my-password").await.0, 422);
+    let s = start("a-long-password").await.1;
+    assert!(s["data"]["qr"].as_str().unwrap().contains("<svg"));
+    let sealed: String = sqlx::query_scalar("SELECT secret_sealed FROM two_step").fetch_one(control.pool()).await.unwrap();
+    assert!(!sealed.contains(s["data"]["key"].as_str().unwrap()));
+    assert!(sign_in("root@x.in", "a-long-password").await["token"].is_string(), "not on before the first code");
+    assert_eq!(web.call("/platform/two-step/confirm", &root, Some(json!({"code": "12"}))).await.0, 422);
+    let at = |later| sign_in::code_now(control, tenants.sealer(), &id, later);
+    let on = web.call("/platform/two-step/confirm", &root, Some(json!({"code": at(-1).await.unwrap()}))).await;
+    assert_eq!(on.0, 200, "{}", on.1);
+    let spare = on.1["data"]["codes"][0].as_str().unwrap().to_owned();
+
+    // The password alone opens nothing now.
+    let half = sign_in("root@x.in", "a-long-password").await;
+    assert!(half["token"].is_null() && half["admin"].is_null(), "{half}");
+    let ticket = half["two_step"].as_str().unwrap().to_owned();
+    for t in [ticket.clone(), format!("platform.{ticket}")] {
+        assert_eq!(web.call("/platform/me", &t, None).await.0, 401);
+    }
+    let code = async |t: &str, c: &str| web.call("/platform/login/code", "", Some(json!({"ticket": t, "code": c}))).await;
+    assert_eq!(code(&ticket, "000000").await.0, 422);
+    let now = at(1).await.unwrap();
+    let (st, v) = code(&ticket, &now).await;
+    assert_eq!((st, web.call("/platform/me", &token(&v), None).await.0), (200, 200), "{v}");
+    assert_eq!(code(&ticket, &now).await.0, 409, "a sign-in is finished once");
+    let next = async || sign_in("root@x.in", "a-long-password").await["two_step"].as_str().unwrap().to_owned();
+    let again = next().await;
+    assert_eq!(code(&again, &now).await.0, 422, "a code works once");
+    assert_eq!(code(&again, &spare).await.0, 200, "a kept code");
+    assert_eq!(code(&next().await, &spare).await.0, 422, "and only once");
+    let again = next().await;
+    for _ in 0..5 {
+        code(&again, "1").await;
+    }
+    assert_eq!(code(&again, "1").await.0, 409, "five wrong codes end it");
+    // Someone switched off between the password and the code stays out.
+    let (waiting, off) = (next().await, format!("/platform/admins/{id}/off"));
+    assert_eq!(web.call(&off, &two, Some(json!({}))).await.0, 200);
+    assert_eq!(code(&waiting, "1").await.0, 409);
+    assert_eq!(web.call(&off.replace("/off", "/on"), &two, Some(json!({}))).await.0, 200);
+
+    // Lost phone: another super admin turns it off, not oneself without the password.
+    let root = token(&code(&next().await, on.1["data"]["codes"][1].as_str().unwrap()).await.1);
+    let reset = format!("/platform/admins/{id}/two-step-off");
+    assert_eq!(web.call(&reset, &root, Some(json!({}))).await.0, 409);
+    assert_eq!(web.call("/platform/two-step/off", &root, Some(json!({"password": "not-my-password"}))).await.0, 422);
+    let list = async || web.call("/platform/admins", &two, None).await.1["data"][0]["two_step"].clone();
+    assert_eq!(list().await, 1);
+    assert_eq!(web.call(&reset, &two, Some(json!({}))).await.0, 200);
+    assert_eq!(list().await, 0);
+    assert!(sign_in("root@x.in", "a-long-password").await["token"].is_string());
+    let trail = web.call("/platform/audit", &two, None).await.1["data"].to_string();
+    assert!(trail.contains("admin.two_step.on") && trail.contains("admin.two_step.off"));
 }
 
 #[tokio::test]
@@ -66,6 +131,8 @@ async fn signing_in() {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let web = Web { at: format!("http://{}", l.local_addr().unwrap()), http: reqwest::Client::new() };
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+    super_admin(&web, &tenants).await;
 
     // Two devices; one signs the other out.
     let me = "reception@demo";
