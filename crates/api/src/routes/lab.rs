@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
-use clinicflow_store::repo::{catalog as lists, encounters, lab};
+use clinicflow_store::repo::{catalog as lists, encounters, lab, report_links};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -28,6 +28,8 @@ pub fn routes() -> Router<AppState> {
         .route("/lab/orders/{id}/amend", post(amend))
         .route("/lab/specimens/{id}/reject", post(reject))
         .route("/lab/reports/{id}", get(report))
+        .route("/lab/orders/{id}/share", get(shared).post(share).delete(unshare))
+        .route("/shared-reports/{slug}", post(open_shared))
 }
 
 fn ok<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
@@ -214,6 +216,44 @@ async fn cancel(a: Auth, Path(id): Path<String>, Json(w): Json<Why>) -> ApiResul
     bench(&a)?;
     lab::cancel(&a.db, &id, &w.reason).await?;
     ok(json!({}))
+}
+
+/// How many links to this report still work.
+async fn shared(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    ok(json!({"working": report_links::working(&a.db, &id).await?}))
+}
+
+/// A private link to give to the patient: 7 days, always the newest report.
+async fn share(State(s): State<AppState>, a: Auth, h: axum::http::HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    if clinicflow_store::sync::is_node(&a.db).await? {
+        return Err(
+            clinicflow_store::StoreError::Conflict("Share it from ClinicFlow online: a link made on this PC would not open outside the clinic".into()).into()
+        );
+    }
+    let l = report_links::make(&a.db, &id, &a.user.id).await?;
+    let base = s.whatsapp.public_url().map(str::to_owned).unwrap_or_else(|| super::fhir::origin(&h));
+    ok(json!({"url": format!("{base}/r/{}#{}", a.tenant.slug, l.token), "expires_at": l.expires_at}))
+}
+
+async fn unshare(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    reader(&a)?;
+    report_links::stop(&a.db, &id, &a.user.id).await?;
+    ok(json!({}))
+}
+
+#[derive(Deserialize)]
+struct SharedCode {
+    code: String,
+}
+
+/// The patient opens the link: no sign-in.
+async fn open_shared(State(s): State<AppState>, Path(slug): Path<String>, Json(b): Json<SharedCode>) -> ApiResult<Json<Value>> {
+    let ended = || ApiError::new(axum::http::StatusCode::NOT_FOUND, "not_found", "This link has ended. Ask the clinic for a new one.");
+    let (t, db) = super::bookings::company_any(&s, &slug, "laboratory").await.map_err(|_| ended())?;
+    let report = report_links::open(&db, &b.code).await.map_err(|_| ended())?;
+    ok(json!({"clinic": t.name, "report": report}))
 }
 
 /// A given report as it was printed.

@@ -133,11 +133,12 @@ struct ResultRow {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Opened {
+pub(crate) struct Opened {
     title: String,
     patient: String,
     mrn: String,
     doctor: Option<String>,
+    given_at: i64,
     corrected: bool,
     rows: Vec<ResultRow>,
     texts: Vec<(String, String)>,
@@ -553,7 +554,7 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
         <ErrorNote error=error/>
         {move || {
             if let Some(r) = opened.get() {
-                return view! { <Report r=r back=Callback::new(move |_| opened.set(None))/> }.into_any();
+                return view! { <Report r=r back=Some(Callback::new(move |_| opened.set(None)))/> }.into_any();
             }
             let Some(d) = data.get() else { return view! { <p class="muted">"Loading…"</p> }.into_any() };
             match tab.get().as_str() {
@@ -675,11 +676,12 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
 }
 
 #[component]
-fn Report(r: Opened, back: Callback<()>) -> impl IntoView {
+pub(crate) fn Report(r: Opened, back: Option<Callback<()>>) -> impl IntoView {
     view! {
         <section class="panel section">
             <div><h2>{r.title}</h2><div class="sub">{format!("{}, {}", r.patient, r.mrn)}</div>
-                {r.doctor.map(|d| view! { <div class="sub">{format!("Asked by {d}")}</div> })}</div>
+                {r.doctor.map(|d| view! { <div class="sub">{format!("Asked by {d}")}</div> })}
+                {(r.given_at > 0).then(|| view! { <div class="sub">{format!("Given {}", day_text(&crate::pages::bills::day_of(r.given_at)))}</div> })}</div>
             {r.corrected.then(|| view! { <p class="note-warn">"This is a corrected report."</p> })}
             {(!r.rows.is_empty()).then(|| view! {
                 <div class="list">
@@ -692,7 +694,7 @@ fn Report(r: Opened, back: Callback<()>) -> impl IntoView {
             {r.texts.into_iter().map(|(label, t)| view! { <div><h3>{label}</h3><p class="portal-text">{t}</p></div> }).collect_view()}
             <p class="muted small">"Talk to your doctor about what this means for you."</p>
             <div class="row-end">
-                <button class="btn" on:click=move |_| back.run(())>"Back"</button>
+                {back.map(|b| view! { <button class="btn" on:click=move |_| b.run(())>"Back"</button> })}
                 <button class="btn primary" on:click=move |_| { if let Some(w) = web_sys::window() { let _ = w.print(); } }>"Print or save"</button>
             </div>
         </section>

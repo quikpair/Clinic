@@ -17,6 +17,8 @@
 *{box-sizing:border-box}
 /* A layout rule must not bring back what the page hides. */
 [hidden]{display:none!important}
+a.btn{text-decoration:none}
+a.btn:not(.primary,.ghost,.danger){color:var(--ink)}
 html,body{margin:0;height:100%}
 body{font:16px/1.4 var(--font);color:var(--ink);background:var(--base);-webkit-font-smoothing:antialiased;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}

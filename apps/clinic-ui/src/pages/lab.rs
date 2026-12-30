@@ -271,6 +271,79 @@ fn labels(o: &Order) -> Vec<Label> {
         .collect()
 }
 
+/// A private link for the patient, for a report already given.
+#[component]
+fn Share(order: String, close: Callback<()>) -> impl IntoView {
+    let at = StoredValue::new(format!("/lab/orders/{order}/share"));
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    // Links that work now, and the one made here: (address, the day it ends).
+    let working = RwSignal::new(0_i64);
+    let made = RwSignal::new(None::<(String, String)>);
+    let copied = RwSignal::new(false);
+    spawn_local(async move {
+        match api::get::<Data<Value>>(&at.get_value()).await {
+            Ok(v) => working.set(v.data["working"].as_i64().unwrap_or(0)),
+            Err(e) => error.set(Some(e)),
+        }
+    });
+    let make = move |_| {
+        super::settings::save(at.get_value(), json!({}), busy, error, move |v: Value| {
+            let day = super::bills::day_of(v["expires_at"].as_i64().unwrap_or(0));
+            made.set(Some((v["url"].as_str().unwrap_or_default().to_owned(), crate::util::day_text(&day))));
+            working.update(|n| *n += 1);
+        })
+    };
+    let stop = move |_| {
+        busy.set(true);
+        spawn_local(async move {
+            match api::delete::<Value>(&at.get_value()).await {
+                Ok(_) => {
+                    made.set(None);
+                    copied.set(false);
+                    working.set(0);
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        })
+    };
+    view! {
+        <Sheet title="Share the report" on_close=close>
+            <div class="sheet-body">
+                <p>"Make a private link and send it to the patient. It opens without signing in, works for 7 days, and shows the newest report if it is amended."</p>
+                <ErrorNote error=error/>
+                {move || match made.get() {
+                    None => view! { <button class="btn primary" disabled=move || busy.get() on:click=make>"Make a link"</button> }.into_any(),
+                    Some((url, day)) => {
+                        let (copy, wa) = (url.clone(), format!("https://wa.me/?text={}", q(&format!("Your lab report: {url}"))));
+                        view! {
+                            <div class="field">
+                                <label for="share-url">"Link"</label>
+                                <input id="share-url" class="input" readonly prop:value=url/>
+                                <span class="hint">{format!("Works until {day}. Anyone who has it can read the report, so send it only to the patient.")}</span>
+                            </div>
+                            <div class="row-end">
+                                <a class="btn" href=wa target="_blank" rel="noopener noreferrer">"Send on WhatsApp"</a>
+                                <button class="btn primary" on:click=move |_| {
+                                    let _ = window().navigator().clipboard().write_text(&copy);
+                                    copied.set(true);
+                                }>{move || if copied.get() { "Copied" } else { "Copy link" }}</button>
+                            </div>
+                        }.into_any()
+                    }
+                }}
+                {move || (working.get() > 0).then(|| view! {
+                    <div class="spread">
+                        <span class="muted">{move || if working.get() == 1 { "1 link works now".to_owned() } else { format!("{} links work now", working.get()) }}</span>
+                        <button class="btn small danger" disabled=move || busy.get() on:click=stop>"Stop sharing"</button>
+                    </div>
+                })}
+            </div>
+        </Sheet>
+    }
+}
+
 #[component]
 fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl IntoView {
     let senior = senior();
@@ -286,6 +359,7 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
     let cancelling = RwSignal::new(false);
     let reject_reason = RwSignal::new(String::new());
     let printing = RwSignal::new(None::<Paper>);
+    let sharing = RwSignal::new(false);
     let set_order = move |o: Order| {
         values.set(o.rows.iter().map(|r| ((r.item_id.clone(), r.test_id.clone()), r.value.clone().unwrap_or_default())).collect());
         order.set(Some(o));
@@ -343,6 +417,7 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
             <super::pay_first::GoAhead shown=super::pay_first::refused(error) stage=stage.into() id=id.get_value()
                 done=Callback::new(move |()| if let Some((path, body)) = tried.get_value() { act(path, body) })/>
             <Printing what=printing/>
+            <Show when=move || sharing.get()><Share order=id.get_value() close=Callback::new(move |_| sharing.set(false))/></Show>
             {move || order.get().map(|o| {
                 let status = o.card.status.clone();
                 let editable = matches!(status.as_str(), "collected" | "in_process" | "to_verify");
@@ -538,6 +613,7 @@ fn OrderPanel(id: String, close: Callback<()>, reload: Callback<()>) -> impl Int
                                     <div class="section lab-foot">
                                         {o.reports.first().map(|r| r.id.clone()).map(|rid| view! {
                                             <button class="btn" on:click=move |_| prints::print_report(format!("/lab/reports/{rid}"), Paper::Lab, printing, error)>"Print report"</button>
+                                            <button class="btn" on:click=move |_| sharing.set(true)>"Share"</button>
                                         })}
                                         {move || if !senior {
                                             view! { <span></span> }.into_any()

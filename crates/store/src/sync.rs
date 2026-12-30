@@ -30,6 +30,7 @@ const LOCAL_ONLY: &[&str] = &[
     "two_step",
     "sign_in_tickets",
     "sign_in_failures",
+    "report_links",
     "schema_migrations",
     "sync_nodes",
     "sync_state",

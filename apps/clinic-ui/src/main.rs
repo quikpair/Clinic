@@ -14,6 +14,7 @@ mod portal;
 mod portal_push;
 mod public_booking;
 mod screens;
+mod shared_report;
 mod signup;
 mod util;
 
@@ -27,6 +28,9 @@ fn main() {
     } else if path.starts_with("/p/") {
         // The patient portal: patients sign in with a phone code.
         leptos::mount::mount_to_body(portal::Portal);
+    } else if path.starts_with("/r/") {
+        // A lab report behind the link staff gave the patient.
+        leptos::mount::mount_to_body(shared_report::SharedReport);
     } else if path == "/reset" {
         // The link in the "forgot password" email.
         leptos::mount::mount_to_body(pages::account::ResetPage);
