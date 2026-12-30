@@ -681,7 +681,7 @@ pub(crate) fn Report(r: Opened, back: Option<Callback<()>>) -> impl IntoView {
         <section class="panel section">
             <div><h2>{r.title}</h2><div class="sub">{format!("{}, {}", r.patient, r.mrn)}</div>
                 {r.doctor.map(|d| view! { <div class="sub">{format!("Asked by {d}")}</div> })}
-                {(r.given_at > 0).then(|| view! { <div class="sub">{format!("Given {}", day_text(&crate::pages::bills::day_of(r.given_at)))}</div> })}</div>
+                {(r.given_at > 0).then(|| view! { <div class="sub">{format!("Given {}", crate::util::day_text(&crate::pages::bills::day_of(r.given_at)))}</div> })}</div>
             {r.corrected.then(|| view! { <p class="note-warn">"This is a corrected report."</p> })}
             {(!r.rows.is_empty()).then(|| view! {
                 <div class="list">
