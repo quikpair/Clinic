@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/radiology/room-list/{id}", post(room_save))
         .route("/radiology/room-list/{id}/remove", post(room_remove))
         .route("/radiology/worklist", get(worklist))
+        .route("/radiology/day", get(day))
         .route("/radiology/slots", get(slots))
         .route("/radiology/referring-doctors", get(referring))
         .route("/radiology/orders", post(register))
@@ -148,6 +149,22 @@ async fn worklist(a: Auth, Query(q): Query<Wl>) -> ApiResult<Json<Value>> {
     let stages: Vec<Value> =
         rad::STAGES.iter().map(|(k, label)| json!({"key": k, "label": label, "count": counts.iter().find(|c| c.0 == *k).map(|c| c.1).unwrap_or(0)})).collect();
     Ok(Json(json!({"data": cards, "stages": stages})))
+}
+
+#[derive(Deserialize)]
+struct DayQ {
+    date: String,
+}
+
+/// A day by room, for the scan department at its own clinic.
+async fn day(a: Auth, Query(q): Query<DayQ>) -> ApiResult<Json<Value>> {
+    a.module("radiology")?;
+    if !staff(&a) {
+        return Err(ApiError::forbidden("You cannot see the scan work queue"));
+    }
+    let mine = a.user.clinic_id.clone();
+    let rooms: Vec<rad::RoomDay> = rad::day_by_room(&a.db, &q.date).await?.into_iter().filter(|r| mine.as_deref().is_none_or(|c| c == r.clinic_id)).collect();
+    ok(rooms)
 }
 
 #[derive(Deserialize)]

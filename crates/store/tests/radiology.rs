@@ -113,6 +113,15 @@ async fn scan_order_to_signed_report() {
     assert!(rad::book(&db, &xr.id, &usg, at + 10 * 60_000).await.is_err(), "overlaps the ultrasound");
     assert!(rad::book(&db, &xr.id, &usg, at - 6 * 3_600_000).await.is_err(), "before 08:00");
     assert_eq!(rad::worklist(&db, "upcoming", None).await.unwrap().1.len(), 1);
+    // The day by room: every room is there, the scan is in its own with its end time; other days are free.
+    let rooms = rad::day_by_room(&db, &day).await.unwrap();
+    assert_eq!(rooms.len(), rad::rooms(&db).await.unwrap().len());
+    for r in &rooms {
+        let scans: Vec<_> = r.scans.iter().map(|s| (s.card.id.as_str(), s.ends_at)).collect();
+        assert_eq!(scans, if r.id == usg { vec![(us.id.as_str(), at + e.duration_minutes * 60_000)] } else { vec![] });
+    }
+    assert!(rad::day_by_room(&db, &clinicflow_store::today()).await.unwrap().iter().all(|r| r.scans.is_empty()));
+    assert!(rad::day_by_room(&db, "someday").await.is_err());
 
     // The clinic closes tomorrow 10:30–12:00: the booked scan is shown and stays, the desk is told, no times then.
     let tech = admin::StaffInput {

@@ -139,6 +139,12 @@ async fn queue_calls_and_devices() {
     let cols = q::tv(&db, &seen).await.unwrap();
     assert_eq!(cols[0].waiting, 1);
     assert!(!serde_json::to_string(&cols).unwrap().contains("Sara"));
+    // The running text: one line, spaces tidied, 200 letters at most, empty takes it away.
+    let say = |t: &str| q::TvRules { doctors: vec![], ticker: Some(t.into()) };
+    q::set_tv_rules(&db, &tv.id, &say("  Lab opens\n at 7:00 ")).await.unwrap();
+    assert_eq!(q::device_by_secret(&db, "secret-1").await.unwrap().tv_rules().ticker.as_deref(), Some("Lab opens at 7:00"));
+    assert!(q::set_tv_rules(&db, &tv.id, &say(&"a".repeat(201))).await.is_err());
+    assert_eq!(q::set_tv_rules(&db, &tv.id, &say(" ")).await.unwrap().tv_rules(), q::TvRules::default());
     // A new code unpairs; removing stops it at once.
     q::new_code(&db, &tv.id, "222222").await.unwrap();
     assert!(q::device_by_secret(&db, "secret-1").await.is_err());
@@ -175,6 +181,7 @@ async fn walk_ins_at_the_kiosk() {
     assert!(q::walk_in(&db, &k, phone, &me).await.is_err());
     let rules = KioskRules { walk_ins: true, register: false, slips: true, doctors: vec![anu.clone()] };
     let k = q::set_kiosk_rules(&db, &k.id, &rules).await.unwrap();
+    assert!(q::set_tv_rules(&db, &k.id, &q::TvRules::default()).await.is_err(), "not a TV");
     let choices = q::kiosk_doctors(&db, &k).await.unwrap();
     assert_eq!(choices.iter().map(|d| (d.id.as_str(), d.fee, d.waiting)).collect::<Vec<_>>(), [(anu.as_str(), Some(30_000), 1)]);
 

@@ -29,6 +29,7 @@ pub fn routes() -> Router<AppState> {
         .route("/queue/tokens/{id}/cancel", post(cancel))
         .route("/devices", get(devices).post(add_device))
         .route("/devices/{id}/kiosk", post(kiosk_rules))
+        .route("/devices/{id}/tv", post(tv_rules))
         .route("/devices/{id}/code", post(new_code))
         .route("/devices/{id}/remove", post(remove_device))
         .route("/devices/pair", post(pair))
@@ -145,6 +146,7 @@ async fn devices(a: Auth) -> ApiResult<Json<Value>> {
         .into_iter()
         .map(|d| {
             let mut v = json!(d);
+            v["tv"] = if d.kind == "tv" { json!(d.tv_rules()) } else { Value::Null };
             v["kiosk"] = if d.kind == "kiosk" { json!(d.rules()) } else { Value::Null };
             v
         })
@@ -162,6 +164,11 @@ async fn add_device(State(s): State<AppState>, a: Auth, Json(d): Json<NewDevice>
 async fn kiosk_rules(a: Auth, Path(id): Path<String>, Json(r): Json<q::KioskRules>) -> ApiResult<Json<Value>> {
     devices_admin(&a)?;
     ok(q::set_kiosk_rules(&a.db, &id, &r).await?)
+}
+
+async fn tv_rules(a: Auth, Path(id): Path<String>, Json(r): Json<q::TvRules>) -> ApiResult<Json<Value>> {
+    devices_admin(&a)?;
+    ok(q::set_tv_rules(&a.db, &id, &r).await?)
 }
 
 async fn new_code(a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
@@ -205,7 +212,9 @@ async fn device(s: &AppState, h: &HeaderMap, kind: &str) -> Result<(Tenant, Db, 
 
 async fn tv(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let (t, db, d) = device(&s, &h, "tv").await?;
-    Ok(Json(json!({"company": t.name, "clinic": d.clinic_name, "name": d.name, "columns": q::tv(&db, &d).await?, "now": clinicflow_store::now_ms()})))
+    Ok(Json(
+        json!({"company": t.name, "clinic": d.clinic_name, "name": d.name, "ticker": d.tv_rules().ticker, "columns": q::tv(&db, &d).await?, "now": clinicflow_store::now_ms()}),
+    ))
 }
 
 async fn tv_live(State(s): State<AppState>, h: HeaderMap, Query(q): Query<super::Since>) -> ApiResult<Json<Value>> {

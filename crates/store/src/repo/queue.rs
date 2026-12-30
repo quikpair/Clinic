@@ -479,7 +479,21 @@ impl Default for KioskRules {
     }
 }
 
+/// What a TV shows (Settings › Devices), kept in the device's `settings`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TvRules {
+    /// Empty: every doctor at the clinic.
+    pub doctors: Vec<String>,
+    /// One line that runs along the bottom, e.g. the clinic's hours.
+    pub ticker: Option<String>,
+}
+
 impl Device {
+    pub fn tv_rules(&self) -> TvRules {
+        self.settings.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
+    }
+
     pub fn rules(&self) -> KioskRules {
         self.settings.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
     }
@@ -584,6 +598,20 @@ pub async fn set_kiosk_rules(db: &Db, id: &str, r: &KioskRules) -> Result<Device
         return Err(StoreError::NotFound);
     }
     let v = json!(r);
+    set_device(db, id, "settings = ?", vec![text(v.to_string())], json!({"settings": v})).await?;
+    device(db, id).await
+}
+
+pub async fn set_tv_rules(db: &Db, id: &str, r: &TvRules) -> Result<Device> {
+    let d = device(db, id).await?;
+    if d.kind != "tv" || d.status == "revoked" {
+        return Err(StoreError::NotFound);
+    }
+    let ticker = r.ticker.as_deref().map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+    if ticker.as_deref().is_some_and(|t| t.chars().count() > 200) {
+        return Err(StoreError::Invalid("The running text can have 200 letters at most".into()));
+    }
+    let v = json!(TvRules { doctors: r.doctors.clone(), ticker });
     set_device(db, id, "settings = ?", vec![text(v.to_string())], json!({"settings": v})).await?;
     device(db, id).await
 }
