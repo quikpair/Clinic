@@ -3,6 +3,7 @@
 //! the distance are always worked out here, never taken from the app.
 
 use super::admin::{self, Scope};
+use super::auth::{hash_password, verify_password};
 use super::lab::{V, insert};
 use super::notifications::{self, New, To};
 use crate::{Db, Result, StoreError, Tx, day_ms, day_of};
@@ -480,6 +481,8 @@ pub struct StaffShift {
     pub shift_id: Option<String>,
     pub off_days: String,
     pub checks_in: bool,
+    /// For the attendance screen.
+    pub has_pin: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -491,6 +494,7 @@ pub struct ShiftBoard {
 /// Staff › Shifts.
 pub async fn shift_board(db: &Db, scope: &Scope, now: i64) -> Result<ShiftBoard> {
     let office = Office::load(db, None).await?;
+    let pins = pins(db).await?;
     let today = day_of(now);
     let of = |p: &Person| p.assigned(&today).and_then(|a| a.shift_id.clone()).filter(|s| office.shifts.get(s).is_some_and(|s| !s.2));
     let staff = |p: &&Person| p.active && !p.clinics.is_empty();
@@ -518,6 +522,7 @@ pub async fn shift_board(db: &Db, scope: &Scope, now: i64) -> Result<ShiftBoard>
             shift_id: of(p),
             off_days: p.assigned(&today).map(|a| a.off_days.clone()).unwrap_or_default(),
             checks_in: p.applies(&office.rules),
+            has_pin: pins.contains_key(&p.id),
         })
         .collect();
     Ok(ShiftBoard { shifts, people })
@@ -867,6 +872,13 @@ pub async fn press(db: &Db, user_id: &str, what: Press, fix: &Fix, now: i64) -> 
         return Ok(answer);
     }
     let line = Line { user: user_id, clinic, made_at: now, source: "phone", fix: Some((fix, distance_m)), by: Some(user_id), ..Line::default() };
+    enter(&mut tx, &office, p, open, line, what, now).await?;
+    tx.commit().await?;
+    Ok(answer)
+}
+
+/// Write the line. `open`: the check-in still open, which must be there for Out and Stay.
+async fn enter(tx: &mut Tx, office: &Office, p: &Person, open: Option<Row>, line: Line<'_>, what: Press, now: i64) -> Result<()> {
     match open {
         None => {
             // After midnight in a shift that began the evening before: that is the day it counts for.
@@ -874,12 +886,12 @@ pub async fn press(db: &Db, user_id: &str, what: Press, fix: &Fix, now: i64) -> 
             let last_night = office.shift(p, &before);
             let night = last_night.is_for_day_before((now - day_ms(&today)) / MINUTE);
             let (day, shift) = if night { (before, last_night) } else { (today.clone(), office.shift(p, &today)) };
-            write(&mut tx, Line { day: &day, kind: "in", at: Some(now), shift: Some(&shift), ..line }).await?;
+            write(tx, Line { day: &day, kind: "in", at: Some(now), shift: Some(&shift), ..line }).await?;
         }
         Some(o) => {
             let mut at = now;
             if what == Press::Stay {
-                let kept = paired(&mut tx, &o.id).await?;
+                let kept = paired(tx, &o.id).await?;
                 let until = kept.iter().filter(|r| r.kind == "stay").filter_map(|r| r.at).max();
                 let limit = rules::limit(&office.rules, o.at.unwrap_or(o.made_at), o.shift_end(), until);
                 if now < limit.close_at - office.rules.close_after_hours * HOUR {
@@ -887,11 +899,132 @@ pub async fn press(db: &Db, user_id: &str, what: Press, fix: &Fix, now: i64) -> 
                 }
                 at = limit.close_at.max(now) + STAY_MS;
             }
-            write(&mut tx, Line { day: &o.day, kind: what.word(), at: Some(at), pairs_with: Some(&o.id), ..line }).await?;
+            write(tx, Line { day: &o.day, kind: what.word(), at: Some(at), pairs_with: Some(&o.id), ..line }).await?;
         }
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- the screen at the desk, for those without a phone
+
+/// Wrong PINs before a person's PIN stops working for a while.
+const PIN_TRIES: i64 = 5;
+const PIN_REST_MS: i64 = 10 * MINUTE;
+
+/// Someone on the attendance screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AtScreen {
+    pub id: String,
+    pub name: String,
+    pub role: &'static str,
+    /// Checked in since.
+    pub since: Option<i64>,
+}
+
+async fn pins(db: &Db) -> Result<HashMap<String, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, pin_hash FROM staff_pins WHERE deleted_at IS NULL").fetch_all(db.pool()).await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Who may use the screen of a clinic: they work there, check in, and have a PIN.
+fn uses_screen(office: &Office, p: &Person, clinic: &str) -> bool {
+    p.active && p.applies(&office.rules) && p.clinics.iter().any(|c| c == clinic)
+}
+
+fn screen_on(office: &Office, clinic: &str) -> Result<()> {
+    if office.clinics.get(clinic).is_some_and(|c| c.on) { Ok(()) } else { bad("Attendance is not turned on for this clinic yet") }
+}
+
+pub async fn at_screen(db: &Db, clinic: &str) -> Result<Vec<AtScreen>> {
+    let office = Office::load(db, None).await?;
+    screen_on(&office, clinic)?;
+    let pins = pins(db).await?;
+    let mut tx = db.begin().await?;
+    let open = open_rows(&mut tx, None).await?;
     tx.commit().await?;
-    Ok(answer)
+    let since = |id: &str| open.iter().find(|o| o.user_id == id).map(|o| o.at.unwrap_or(o.made_at));
+    let list = office.people.iter().filter(|p| pins.contains_key(&p.id) && uses_screen(&office, p, clinic));
+    Ok(list.map(|p| AtScreen { id: p.id.clone(), name: p.name.clone(), role: p.role(), since: since(&p.id) }).collect())
+}
+
+/// Check in or Check out with a PIN on a screen paired with a clinic. The screen stays there, so no place is asked.
+pub async fn press_at_screen(db: &Db, clinic: &str, user_id: &str, pin: &str, what: Press, now: i64) -> Result<()> {
+    if what == Press::Stay {
+        return bad("Check out when you leave");
+    }
+    let office = Office::load(db, Some(user_id)).await?;
+    screen_on(&office, clinic)?;
+    let p = office.person(user_id)?;
+    let hash = pins(db).await?.remove(user_id).filter(|_| uses_screen(&office, p, clinic)).ok_or(StoreError::NotFound)?;
+    // The try is counted before the PIN is looked at, so many at once do not get more of them.
+    let mut tx = db.begin().await?;
+    hold(&mut tx, user_id).await?;
+    let q = tx.sql("SELECT fails, locked_until FROM pin_tries WHERE id = ?");
+    let (fails, until): (i64, i64) = sqlx::query_as(&q).bind(user_id).fetch_optional(&mut *tx.tx).await?.unwrap_or_default();
+    if until > now {
+        return Err(StoreError::Conflict(format!("Too many wrong PINs. Try again at {}, or ask your manager for a new PIN.", clock(until + MINUTE))));
+    }
+    let fails = if until > 0 { 1 } else { fails + 1 };
+    let until = if fails >= PIN_TRIES { now + PIN_REST_MS } else { 0 };
+    set_tries(&mut tx, user_id, fails, until).await?;
+    tx.commit().await?;
+    if !verify_password(pin, &hash) {
+        return bad("That PIN is not right");
+    }
+    let mut tx = db.begin().await?;
+    hold(&mut tx, user_id).await?;
+    set_tries(&mut tx, user_id, 0, 0).await?;
+    let open = open_rows(&mut tx, Some(user_id)).await?.pop();
+    match (what, &open) {
+        (Press::In, Some(o)) => return Err(StoreError::Conflict(format!("You are already checked in since {}", clock(o.at.unwrap_or(o.made_at))))),
+        (Press::Out, None) => return Err(StoreError::Conflict("You are not checked in".into())),
+        _ => {}
+    }
+    let line = Line { user: user_id, clinic, made_at: now, source: "screen", by: Some(user_id), ..Line::default() };
+    enter(&mut tx, &office, p, open, line, what, now).await?;
+    tx.commit().await
+}
+
+async fn set_tries(tx: &mut Tx, user_id: &str, fails: i64, until: i64) -> Result<()> {
+    let q = tx.sql(
+        "INSERT INTO pin_tries (id, fails, locked_until) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET fails = excluded.fails, locked_until = excluded.locked_until",
+    );
+    sqlx::query(&q).bind(user_id).bind(fails).bind(until).execute(&mut *tx.tx).await?;
+    Ok(())
+}
+
+/// A new PIN for someone (`on`), told once to the manager who asked; or none, and they are off the screen.
+pub async fn set_pin(db: &Db, scope: &Scope, user_id: &str, on: bool) -> Result<Option<String>> {
+    let office = Office::load(db, Some(user_id)).await?;
+    let p = office.person(user_id)?;
+    if !p.clinics.iter().any(|c| scope.clinic(c)) {
+        return Err(StoreError::NotFound);
+    }
+    if on && !(p.active && p.applies(&office.rules)) {
+        return bad("Turn on Checks in and out for them first");
+    }
+    let pin = loop {
+        let n = format!("{:04}", rand::random::<u16>() % 10_000);
+        // Not 0000, nor 1234: the first ones anybody tries.
+        let (a, b) = (n.as_bytes(), |i: usize, by: u8| n.as_bytes()[i].wrapping_add(by));
+        if !(1..4).all(|i| a[i] == a[0]) && !(1..4).all(|i| a[i] == b(i - 1, 1)) {
+            break n;
+        }
+    };
+    let hash = if on { hash_password(&pin)? } else { String::new() };
+    let mut tx = db.begin().await?;
+    let (hlc, dev) = (tx.hlc(), tx.device());
+    let q = tx.sql(
+        "INSERT INTO staff_pins (id, pin_hash, version, updated_at, updated_by_device, deleted_at) VALUES (?, ?, 1, ?, ?, ?) \
+         ON CONFLICT (id) DO UPDATE SET pin_hash = excluded.pin_hash, version = staff_pins.version + 1, updated_at = excluded.updated_at, \
+         updated_by_device = excluded.updated_by_device, deleted_at = excluded.deleted_at",
+    );
+    sqlx::query(&q).bind(user_id).bind(hash).bind(hlc).bind(dev).bind((!on).then(crate::now_ms)).execute(&mut *tx.tx).await?;
+    // Never the PIN itself.
+    tx.log("staff_pins", user_id, if on { "upsert" } else { "delete" }, &json!({"pin": if on { "changed" } else { "removed" }})).await?;
+    set_tries(&mut tx, user_id, 0, 0).await?;
+    tx.commit().await?;
+    Ok(on.then_some(pin))
 }
 
 // ---------------------------------------------------------------- what a person sees of their own
@@ -1596,6 +1729,8 @@ pub async fn day_page(db: &Db, scope: Option<&Scope>, user_id: &str, day: &str, 
         let written = r.at.map(clock);
         let (at, what, mut more) = match (r.kind.as_str(), r.source.as_str()) {
             ("in", "manager") => (r.at.unwrap_or(r.made_at), format!("Check in written by {by}"), vec![]),
+            ("in", "screen") => (r.at.unwrap_or(r.made_at), "Checked in at the attendance screen".into(), vec![]),
+            ("out", "screen") => (r.at.unwrap_or(r.made_at), "Checked out at the attendance screen".into(), vec![]),
             ("in", _) => (r.at.unwrap_or(r.made_at), "Checked in".into(), vec![]),
             ("out", "system") => {
                 let as_what = written.map(|w| format!("Written as {w}, the shift end")).unwrap_or_else(|| "The time is not known".into());

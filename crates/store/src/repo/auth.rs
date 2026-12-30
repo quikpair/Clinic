@@ -147,7 +147,7 @@ pub async fn login(db: &Db, email: &str, password: &str, device_id: &str) -> Res
 /// The same error for a wrong email and a wrong password, so accounts cannot be guessed.
 pub(crate) async fn check_password(db: &Db, email: &str, password: &str) -> Result<String> {
     let row: Option<(String, String)> =
-        sqlx::query_as(&db.sql("SELECT id, password_hash FROM users WHERE email = ? AND status = 'active' AND deleted_at IS NULL"))
+        sqlx::query_as(&db.sql("SELECT id, password_hash FROM users WHERE email = ? AND status = 'active' AND can_sign_in = 1 AND deleted_at IS NULL"))
             .bind(email.trim().to_lowercase())
             .fetch_optional(db.pool())
             .await?;
@@ -194,7 +194,7 @@ pub async fn user_by_token(db: &Db, token: &str) -> Result<User> {
     let (hash, now) = (token_hash(token), now_ms());
     type Found = (String, Option<i64>, Option<String>, i64);
     let found: Option<Found> = sqlx::query_as(&db.sql(
-        "SELECT u.id, s.last_seen_at, s.helper, s.read_only FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active' AND u.deleted_at IS NULL",
+        "SELECT u.id, s.last_seen_at, s.helper, s.read_only FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active' AND u.can_sign_in = 1 AND u.deleted_at IS NULL",
     ))
     .bind(&hash)
     .bind(now)

@@ -516,7 +516,7 @@ pub async fn devices(db: &Db, clinic_ids: Option<&[String]>) -> Result<Vec<Devic
 #[derive(Debug, Clone, Deserialize)]
 pub struct NewDevice {
     pub clinic_id: String,
-    /// tv | kiosk
+    /// tv | kiosk | attendance
     #[serde(rename = "type")]
     pub kind: String,
     pub name: String,
@@ -526,8 +526,8 @@ pub struct NewDevice {
 
 /// Add a TV or kiosk. Returns it with a pairing code (10 minutes) to type on the device.
 pub async fn add_device(db: &Db, d: &NewDevice, code: &str, user: Option<&str>) -> Result<(Device, String)> {
-    if !matches!(d.kind.as_str(), "tv" | "kiosk") {
-        return Err(StoreError::Invalid("A TV or a kiosk".into()));
+    if !matches!(d.kind.as_str(), "tv" | "kiosk" | "attendance") {
+        return Err(StoreError::Invalid("A TV, a kiosk or an attendance screen".into()));
     }
     let name = d.name.trim();
     if name.is_empty() {

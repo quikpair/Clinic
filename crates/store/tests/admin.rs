@@ -32,6 +32,7 @@ fn input(name: &str, email: &str, roles: &[(&str, Option<&str>)]) -> StaffInput 
         password: Some("first-pass-1".into()),
         roles: roles.iter().map(|(r, c)| Grant { role: (*r).into(), clinic_id: c.map(String::from) }).collect(),
         default_clinic: None,
+        never_signs_in: false,
     }
 }
 

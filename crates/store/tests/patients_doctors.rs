@@ -229,6 +229,7 @@ async fn doctors_hours_and_time_off() {
         &owner,
         None,
         &StaffInput {
+            never_signs_in: false,
             name: "Anu Mathew".into(),
             email: "anu@care.test".into(),
             phone: None,
@@ -352,6 +353,7 @@ async fn doctors_hours_and_time_off() {
         &owner,
         None,
         &StaffInput {
+            never_signs_in: false,
             name: "Riyas".into(),
             email: "riyas@care.test".into(),
             phone: None,

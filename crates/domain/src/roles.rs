@@ -24,6 +24,8 @@ pub enum Role {
     BillingStaff,
     Accountant,
     TvManager,
+    /// Cleaners, helpers, drivers: on the staff list for attendance and salary, with no work in the app.
+    SupportStaff,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -78,7 +80,7 @@ pub enum Permission {
 }
 
 impl Role {
-    pub const ALL: [Role; 18] = [
+    pub const ALL: [Role; 19] = [
         Role::CompanyAdmin,
         Role::ClinicAdmin,
         Role::Receptionist,
@@ -97,6 +99,7 @@ impl Role {
         Role::BillingStaff,
         Role::Accountant,
         Role::TvManager,
+        Role::SupportStaff,
     ];
 
     pub fn parse(s: &str) -> Option<Role> {
@@ -123,6 +126,7 @@ impl Role {
             Role::BillingStaff => "billing_staff",
             Role::Accountant => "accountant",
             Role::TvManager => "tv_manager",
+            Role::SupportStaff => "support_staff",
         }
     }
 
@@ -147,6 +151,7 @@ impl Role {
             Role::BillingStaff => "Billing",
             Role::Accountant => "Accounts",
             Role::TvManager => "TV screens",
+            Role::SupportStaff => "Support staff",
         }
     }
 
@@ -199,7 +204,7 @@ impl Role {
             Role::Radiologist => matches!(p, PatientsView | ClinicalDocuments | ScanDesk | ScanPerform | ScanReport | ScanCatalog | PaymentsCollect),
             Role::PurchaseOfficer => matches!(p, PharmacyStock | PharmacySuppliers),
             Role::InventoryManager | Role::WarehouseManager => matches!(p, PharmacyStock | PharmacyApproveTransfers),
-            Role::TvManager => false,
+            Role::TvManager | Role::SupportStaff => false,
         }
     }
 }

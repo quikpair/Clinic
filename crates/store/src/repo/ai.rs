@@ -219,7 +219,7 @@ pub async fn refresh(control: &Db, db: &Db, slug: &str, client: &Client, token: 
 
 /// The person still works here and their role still allows it.
 async fn may_connect(db: &Db, user_id: &str) -> Result<bool> {
-    let q = db.sql("SELECT id FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL");
+    let q = db.sql("SELECT id FROM users WHERE id = ? AND status = 'active' AND can_sign_in = 1 AND deleted_at IS NULL");
     let there: Option<String> = sqlx::query_scalar(&q).bind(user_id).fetch_optional(db.pool()).await?;
     Ok(there.is_some() && super::auth::user_by_id(db, user_id).await?.may(clinicflow_domain::roles::Permission::AiConnect))
 }

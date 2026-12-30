@@ -131,6 +131,7 @@ async fn scan_order_to_signed_report() {
         password: Some("tech-pass-12".into()),
         roles: vec![admin::Grant { role: "radiology_technician".into(), clinic_id: Some(main.clone()) }],
         default_clinic: None,
+        never_signs_in: false,
     };
     admin::save_staff(&db, &all, &owner, None, &tech).await.unwrap();
     let c = ClosureInput {

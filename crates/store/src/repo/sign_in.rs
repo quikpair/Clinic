@@ -83,7 +83,7 @@ pub(crate) async fn ticket(db: &Db, kind: &str, user_id: &str, lasts: i64) -> Re
 async fn ticket_user(db: &Db, kind: &str, token: &str) -> Result<Option<String>> {
     let q = db.sql(
         "SELECT t.user_id FROM sign_in_tickets t JOIN users u ON u.id = t.user_id \
-         WHERE t.token_hash = ? AND t.kind = ? AND t.expires_at > ? AND t.tries < ? AND u.status = 'active' AND u.deleted_at IS NULL",
+         WHERE t.token_hash = ? AND t.kind = ? AND t.expires_at > ? AND t.tries < ? AND u.status = 'active' AND u.can_sign_in = 1 AND u.deleted_at IS NULL",
     );
     Ok(sqlx::query_scalar(&q).bind(token_hash(token)).bind(kind).bind(now_ms()).bind(CODE_TRIES).fetch_optional(db.pool()).await?)
 }
@@ -331,7 +331,7 @@ pub async fn change_password(db: &Db, user_id: &str, old: &str, new: &str, token
 /// A forgotten password: (name, address, code for the link), or None when nobody signs in with this email or a link
 /// went out a minute ago. The person asking is told the same either way.
 pub async fn forgot(db: &Db, email: &str) -> Result<Option<(String, String, String)>> {
-    let q = db.sql("SELECT id, name, email FROM users WHERE email = ? AND status = 'active' AND deleted_at IS NULL");
+    let q = db.sql("SELECT id, name, email FROM users WHERE email = ? AND status = 'active' AND can_sign_in = 1 AND deleted_at IS NULL");
     let found: Option<(String, String, String)> = sqlx::query_as(&q).bind(email.trim().to_lowercase()).fetch_optional(db.pool()).await?;
     let Some((id, name, to)) = found else { return Ok(None) };
     let q = db.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM sign_in_tickets WHERE user_id = ? AND kind = 'reset' AND created_at > ?");

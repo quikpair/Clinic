@@ -159,11 +159,17 @@ async fn staff(ad: Admin) -> ApiResult<Json<Value>> {
 }
 
 async fn new_staff(State(st): State<AppState>, ad: Admin, Json(s): Json<StaffInput>) -> ApiResult<Json<Value>> {
-    room(&st, &ad, "staff").await?;
+    if !s.never_signs_in {
+        room(&st, &ad, "staff").await?;
+    }
     ok(admin::save_staff(&ad.a.db, &ad.scope, &ad.a.user.id, None, &s).await?)
 }
 
-async fn save_staff(ad: Admin, Path(id): Path<String>, Json(s): Json<StaffInput>) -> ApiResult<Json<Value>> {
+async fn save_staff(State(st): State<AppState>, ad: Admin, Path(id): Path<String>, Json(s): Json<StaffInput>) -> ApiResult<Json<Value>> {
+    let now = admin::staff_one(&ad.a.db, &ad.scope, &id).await?;
+    if !s.never_signs_in && !now.can_sign_in && now.status == "active" {
+        room(&st, &ad, "staff").await?;
+    }
     ok(admin::save_staff(&ad.a.db, &ad.scope, &ad.a.user.id, Some(&id), &s).await?)
 }
 
@@ -173,7 +179,7 @@ struct Access {
 }
 
 async fn access(State(s): State<AppState>, ad: Admin, Path(id): Path<String>, Json(b): Json<Access>) -> ApiResult<Json<Value>> {
-    if b.on {
+    if b.on && admin::staff_one(&ad.a.db, &ad.scope, &id).await?.can_sign_in {
         room(&s, &ad, "staff").await?;
     }
     ok(admin::set_access(&ad.a.db, &ad.scope, &ad.a.user.id, &id, b.on).await?)

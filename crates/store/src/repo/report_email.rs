@@ -93,10 +93,11 @@ pub struct Letter {
 
 /// The email, or None when there is nothing to tell (a closed day) or the person may not see reports any more.
 pub async fn letter(db: &Db, user_id: &str, time: &str, from: &str, to: &str) -> Result<Option<Letter>> {
-    let active: i64 = sqlx::query_scalar(&db.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL"))
-        .bind(user_id)
-        .fetch_one(db.pool())
-        .await?;
+    let active: i64 =
+        sqlx::query_scalar(&db.sql("SELECT CAST(COUNT(*) AS BIGINT) FROM users WHERE id = ? AND status = 'active' AND can_sign_in = 1 AND deleted_at IS NULL"))
+            .bind(user_id)
+            .fetch_one(db.pool())
+            .await?;
     if active == 0 {
         return Ok(None);
     }

@@ -3,8 +3,9 @@
 
 use clinicflow_domain::attendance::{HOUR, MINUTE, Part, Review, Rules, Source, Status};
 use clinicflow_domain::booking::{add_days, minutes, weekday};
-use clinicflow_store::repo::admin::Scope;
+use clinicflow_store::repo::admin::{self, Grant, Scope, StaffInput};
 use clinicflow_store::repo::attendance::{self as att, AddTime, ClinicPlace, Decision, Fix, Press, ShiftInput, StaffShiftInput};
+use clinicflow_store::repo::auth;
 use clinicflow_store::repo::demo;
 use clinicflow_store::{Db, StoreError, day_ms, now_ms, today};
 
@@ -331,4 +332,80 @@ async fn what_a_manager_writes() {
     let (a, b) = tokio::join!(att::press(&t.db, &scan, Press::In, &f, t.at("09:00")), att::press(&t.db, &scan, Press::In, &f, t.at("09:00")));
     assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
     assert_eq!(t.info(&scan).await.sessions.len(), 1);
+}
+
+#[tokio::test]
+async fn with_a_pin_at_the_desk() {
+    let t = T::new("att-screen").await;
+    let owner = t.user("owner@demo").await;
+    let seats = admin::usage(&t.db).await.unwrap().staff;
+    let input = |role: &str, on: bool| StaffInput {
+        name: "Leela".into(),
+        email: if on { "leela@demo".into() } else { String::new() },
+        password: None,
+        roles: vec![Grant { role: role.into(), clinic_id: Some(t.clinic.clone()) }],
+        never_signs_in: !on,
+        ..StaffInput::default()
+    };
+    // Someone who never signs in: no email, no seat of the plan, never an admin.
+    assert!(admin::save_staff(&t.db, &t.all, &owner, None, &input("clinic_admin", false)).await.is_err());
+    let leela = admin::save_staff(&t.db, &t.all, &owner, None, &input("support_staff", false)).await.unwrap();
+    admin::save_staff(&t.db, &t.all, &owner, None, &StaffInput { name: "Mini".into(), ..input("support_staff", false) }).await.unwrap();
+    assert_eq!((leela.email.as_str(), leela.can_sign_in), ("", false));
+    assert_eq!(admin::usage(&t.db).await.unwrap().staff, seats);
+    assert!(admin::reset_password(&t.db, &t.all, &leela.id, "longenough1").await.is_err());
+
+    // On the screen only with a PIN, at their own clinic.
+    assert!(att::at_screen(&t.db, &t.clinic).await.unwrap().is_empty());
+    let press = async |pin: &str, what: Press, at: i64| att::press_at_screen(&t.db, &t.clinic, &leela.id, pin, what, at).await;
+    assert!(matches!(press("1111", Press::In, t.at("09:00")).await, Err(StoreError::NotFound)), "no PIN yet");
+    let pin = att::set_pin(&t.db, &t.all, &leela.id, true).await.unwrap().unwrap();
+    assert!(pin.len() == 4 && pin.chars().all(|c| c.is_ascii_digit()));
+    assert_eq!(t.count(&format!("change_log WHERE data LIKE '%{pin}%' AND table_name = 'staff_pins'")).await, 0);
+    let list = att::at_screen(&t.db, &t.clinic).await.unwrap();
+    assert_eq!(list.iter().map(|p| (p.name.as_str(), p.role, p.since)).collect::<Vec<_>>(), [("Leela", "Support staff", None)]);
+    assert!(att::press_at_screen(&t.db, "elsewhere", &leela.id, &pin, Press::In, t.at("09:00")).await.is_err());
+
+    // In and out; twice is refused.
+    assert!(matches!(press(&pin, Press::Out, t.at("08:59")).await, Err(StoreError::Conflict(_))));
+    press(&pin, Press::In, t.at("09:00")).await.unwrap();
+    assert!(matches!(press(&pin, Press::In, t.at("09:01")).await, Err(StoreError::Conflict(_))));
+    assert_eq!(att::at_screen(&t.db, &t.clinic).await.unwrap()[0].since, Some(t.at("09:00")));
+    press(&pin, Press::Out, t.at("13:00")).await.unwrap();
+    let page = att::day_page(&t.db, Some(&t.all), &leela.id, &t.day, now_ms()).await.unwrap();
+    assert_eq!((page.info.sessions.len(), page.info.sessions[0].end), (1, Some(t.at("13:00"))));
+    assert_eq!(page.trail[0].what, "Checked in at the attendance screen");
+
+    // Five wrong PINs: the right one has to wait too, and works after.
+    let wrong = if pin == "9876" { "9875" } else { "9876" };
+    for _ in 0..4 {
+        assert!(matches!(press(wrong, Press::In, t.at("16:00")).await, Err(StoreError::Invalid(_))));
+    }
+    press(&pin, Press::In, t.at("16:01")).await.unwrap();
+    for _ in 0..5 {
+        assert!(matches!(press(wrong, Press::Out, t.at("17:00")).await, Err(StoreError::Invalid(_))));
+    }
+    assert!(matches!(press(&pin, Press::Out, t.at("17:05")).await, Err(StoreError::Conflict(_))));
+    press(&pin, Press::Out, t.at("17:11")).await.unwrap();
+
+    // A new PIN ends the old one; without one they are off the screen.
+    let new = att::set_pin(&t.db, &t.all, &leela.id, true).await.unwrap().unwrap();
+    if new != pin {
+        assert!(press(&pin, Press::In, t.at("18:00")).await.is_err());
+    }
+    att::set_pin(&t.db, &t.all, &leela.id, false).await.unwrap();
+    assert!(att::at_screen(&t.db, &t.clinic).await.unwrap().is_empty());
+    let other = Scope { all: false, clinics: vec!["elsewhere".into()], company_admin: false };
+    assert!(att::set_pin(&t.db, &other, &leela.id, true).await.is_err(), "not their manager");
+
+    // Later they sign in after all: an email and a first password; turned off again, they are out at once.
+    let on = StaffInput { password: Some("first-pass-1".into()), ..input("support_staff", true) };
+    assert!(admin::save_staff(&t.db, &t.all, &owner, Some(&leela.id), &input("support_staff", true)).await.is_err(), "no password");
+    admin::save_staff(&t.db, &t.all, &owner, Some(&leela.id), &on).await.unwrap();
+    let (token, _) = auth::login(&t.db, "leela@demo", "first-pass-1", "d").await.unwrap();
+    assert_eq!(admin::usage(&t.db).await.unwrap().staff, seats + 1);
+    let off = admin::save_staff(&t.db, &t.all, &owner, Some(&leela.id), &input("support_staff", false)).await.unwrap();
+    assert_eq!((off.email.as_str(), off.can_sign_in), ("leela@demo", false));
+    assert!(auth::user_by_token(&t.db, &token).await.is_err() && auth::login(&t.db, "leela@demo", "first-pass-1", "d").await.is_err());
+    assert!(admin::save_staff(&t.db, &t.all, &owner, Some(&owner), &input("receptionist", false)).await.is_err(), "never oneself");
 }

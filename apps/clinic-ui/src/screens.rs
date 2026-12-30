@@ -1,7 +1,7 @@
 //! Paired devices (mock-up docs/mockups/queue-tv-kiosk.html, screens 3–4): the waiting-room TV at `/tv` (tokens
 //! only, never names; a newly called token flashes and chimes) and the check-in kiosk at `/kiosk` (phone number,
 //! 6-digit code, pick today's booking, token and waiting time). Each is paired once with a code from
-//! Settings › TVs and kiosks; the key is kept in this browser.
+//! Settings › TVs and kiosks, like the attendance screen at `/attendance` (a name, a PIN, Check in or Check out); the key is kept in this browser.
 
 use crate::api;
 use crate::pages::bookings::time_text;
@@ -17,13 +17,23 @@ use std::collections::HashMap;
 pub enum Kind {
     Tv,
     Kiosk,
+    Attendance,
 }
 
 impl Kind {
+    pub fn at(path: &str) -> Option<Kind> {
+        match path {
+            "/tv" => Some(Kind::Tv),
+            "/kiosk" => Some(Kind::Kiosk),
+            "/attendance" => Some(Kind::Attendance),
+            _ => None,
+        }
+    }
     fn word(self) -> &'static str {
         match self {
             Kind::Tv => "TV",
             Kind::Kiosk => "kiosk",
+            Kind::Attendance => "attendance screen",
         }
     }
 }
@@ -41,6 +51,7 @@ pub fn Screen(kind: Kind) -> impl IntoView {
             (false, _) => view! { <Pair kind=kind on_paired=Callback::new(move |_| paired.set(true))/> }.into_any(),
             (true, Kind::Tv) => view! { <Tv on_unpaired=unpair/> }.into_any(),
             (true, Kind::Kiosk) => view! { <Kiosk on_unpaired=unpair/> }.into_any(),
+            (true, Kind::Attendance) => view! { <Attendance on_unpaired=unpair/> }.into_any(),
         }}
     }
 }
@@ -663,6 +674,161 @@ fn Kiosk(on_unpaired: Callback<()>) -> impl IntoView {
                         </article>
                     })}
                 }.into_any() }
+            }}
+        </main>
+    }
+}
+
+// ---------------------------------------------------------------- attendance
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Worker {
+    id: String,
+    name: String,
+    role: String,
+    #[serde(default)]
+    since: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct Workers {
+    clinic: String,
+    people: Vec<Worker>,
+}
+
+#[derive(Deserialize)]
+struct Pressed {
+    at: i64,
+}
+
+#[derive(Clone, PartialEq)]
+enum At {
+    Names,
+    Pin(Worker),
+    Done(String),
+}
+
+/// For staff without a phone: their name, their PIN, Check in or Check out.
+#[component]
+fn Attendance(on_unpaired: Callback<()>) -> impl IntoView {
+    let clinic = RwSignal::new(String::new());
+    let people = RwSignal::new(None::<Vec<Worker>>);
+    let at = RwSignal::new(At::Names);
+    let pin = RwSignal::new(String::new());
+    let search = RwSignal::new(String::new());
+    let (busy, err) = (RwSignal::new(false), RwSignal::new(None::<String>));
+    let load = move || {
+        spawn_local(async move {
+            match api::device_get::<Workers>("/device/attendance").await {
+                Ok(w) => {
+                    if people.with_untracked(|p| p.is_none()) {
+                        err.set(None);
+                    }
+                    clinic.set(w.clinic);
+                    people.set(Some(w.people));
+                }
+                Err(e) if e == api::UNPAIRED => on_unpaired.run(()),
+                Err(e) => err.set(Some(e)),
+            }
+        })
+    };
+    load();
+    set_interval(load, std::time::Duration::from_secs(60));
+    // Every step moves this on, so an old timer never ends a newer step.
+    let turn = StoredValue::new(0u32);
+    let names = move || {
+        turn.update_value(|t| *t += 1);
+        pin.set(String::new());
+        search.set(String::new());
+        err.set(None);
+        at.set(At::Names);
+        load();
+    };
+    let back_in = move |secs: u64| {
+        turn.update_value(|t| *t += 1);
+        let mine = turn.get_value();
+        set_timeout(
+            move || {
+                if turn.try_get_value() == Some(mine) {
+                    names();
+                }
+            },
+            std::time::Duration::from_secs(secs),
+        );
+    };
+    // Someone who walks away in the middle: back to the names 30 seconds after the last key.
+    Effect::new(move |_| {
+        pin.track();
+        if matches!(at.get(), At::Pin(_)) {
+            back_in(30);
+        }
+    });
+    let press = move |w: Worker| {
+        busy.set(true);
+        err.set(None);
+        let what = if w.since.is_some() { "out" } else { "in" };
+        let body = json!({"user_id": w.id, "pin": pin.get_untracked(), "what": what});
+        spawn_local(async move {
+            match api::device_post::<Pressed>("/device/attendance/press", body).await {
+                Ok(p) => {
+                    let done = if what == "in" { "Checked in" } else { "Checked out" };
+                    at.set(At::Done(format!("{}, {} at {}", w.name, done.to_lowercase(), crate::util::clock(p.at))));
+                    back_in(5);
+                }
+                Err(e) if e == api::UNPAIRED => on_unpaired.run(()),
+                Err(e) => {
+                    pin.set(String::new());
+                    err.set(Some(e));
+                }
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <main class="public kiosk" class:wide=move || at.get() == At::Names>
+            <header class="public-head"><Logo/><h1>{move || if clinic.get().is_empty() { "Attendance".to_owned() } else { format!("{} attendance", clinic.get()) }}</h1></header>
+            <ErrorNote error=err/>
+            {move || match at.get() {
+                At::Names => view! {
+                    <section class="panel section">
+                        <h2>"Tap your name"</h2>
+                        {move || people.with(|p| p.as_ref().is_some_and(|p| p.len() > 12)).then(|| view! {
+                            <input class="input" type="search" placeholder="Find your name" aria-label="Find your name" prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))/>
+                        })}
+                        {move || match people.get() {
+                            None => view! { <p class="muted">"Loading…"</p> }.into_any(),
+                            Some(v) if v.is_empty() => view! { <p>"Nobody has a PIN yet. A manager gives one in Staff, Shifts, under the person's name."</p> }.into_any(),
+                            Some(v) => {
+                                let q = search.get().trim().to_lowercase();
+                                view! { <div class="names">{v.into_iter().filter(|w| w.name.to_lowercase().contains(&q)).map(|w| {
+                                    let sub = w.since.map(|s| format!("In since {}", crate::util::clock(s))).unwrap_or_else(|| w.role.clone());
+                                    let (name, is_in) = (w.name.clone(), w.since.is_some());
+                                    view! { <button class="place" class:in=is_in on:click=move |_| { err.set(None); at.set(At::Pin(w.clone())); }><span><strong>{name}</strong><span class="muted">{sub}</span></span></button> }
+                                }).collect_view()}</div> }.into_any()
+                            }
+                        }}
+                    </section>
+                }.into_any(),
+                At::Pin(w) => {
+                    let label = if w.since.is_some() { "Check out" } else { "Check in" };
+                    view! {
+                        <section class="panel section">
+                            <h2>{w.name.clone()}</h2>
+                            <p class="kiosk-value" class:empty=move || pin.get().is_empty()>{move || if pin.get().is_empty() { "Type your PIN".to_owned() } else { "●".repeat(pin.get().len()) }}</p>
+                            <Keypad value=pin max=4/>
+                            <div class="toolbar">
+                                <button class="btn" on:click=move |_| names()>"Back"</button>
+                                <button class="btn primary" disabled=move || busy.get() || pin.get().len() != 4 on:click=move |_| press(w.clone())>{label}</button>
+                            </div>
+                        </section>
+                    }.into_any()
+                }
+                At::Done(what) => view! {
+                    <section class="panel section">
+                        <h2>{what}</h2>
+                        <button class="btn primary" on:click=move |_| names()>"Done"</button>
+                    </section>
+                }.into_any(),
             }}
         </main>
     }
