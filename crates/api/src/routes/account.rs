@@ -258,9 +258,14 @@ struct Password {
 
 async fn start(State(s): State<AppState>, a: Auth, Json(b): Json<Password>) -> ApiResult<Json<Value>> {
     let set = sign_in::start(&a.db, s.tenants.sealer(), &a.user, &b.password).await?;
+    ok(authenticator(&set)?)
+}
+
+/// What the authenticator app needs: the key and the QR.
+pub(crate) fn authenticator(set: &sign_in::Setup) -> Result<Value, ApiError> {
     let qr = qrcode::QrCode::new(set.link.as_bytes()).map_err(|_| ApiError::invalid("Could not draw the QR"))?;
     let svg = qr.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).build();
-    ok(json!({"key": set.key, "qr": svg}))
+    Ok(json!({"key": set.key, "qr": svg}))
 }
 
 #[derive(Deserialize)]

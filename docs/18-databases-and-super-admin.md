@@ -72,4 +72,4 @@ On any failure the company stays in the common database and is made active again
 
 ## Not yet
 Devices and licences, backups and health pages (T-9's other sections);
-moving a company back into the common database; two-step sign-in for super admin.
+moving a company back into the common database.

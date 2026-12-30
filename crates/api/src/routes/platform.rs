@@ -9,7 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_store::addons::{self, Addon};
 use clinicflow_store::plans::{self, Agreed, Plan};
-use clinicflow_store::platform::{self, Admin, Place};
+use clinicflow_store::platform::{self, Admin, Place, SignedIn};
 use clinicflow_store::repo::setup::Company;
 use clinicflow_store::storage::{self, AccountIn};
 use clinicflow_store::{help, repo::admin::usage};
@@ -53,6 +53,10 @@ impl FromRequestParts<AppState> for PlatformAuth {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/platform/login", post(login))
+        .route("/platform/login/code", post(login_code))
+        .route("/platform/two-step/start", post(two_step_start))
+        .route("/platform/two-step/confirm", post(two_step_confirm))
+        .route("/platform/two-step/off", post(two_step_off))
         .route("/platform/logout", post(logout))
         .route("/platform/me", get(me))
         .route("/platform/admins", get(admins).post(admin_add))
@@ -95,11 +99,50 @@ async fn login(State(s): State<AppState>, h: axum::http::HeaderMap, Json(b): Jso
     if super::account::platform_wait(&b.email, &h, false) {
         return Err(ApiError::new(axum::http::StatusCode::CONFLICT, "conflict", "Too many wrong tries. Wait 5 minutes and try again."));
     }
-    let (token, admin) = platform::login(s.tenants.control(), &b.email, &b.password).await.map_err(|_| {
+    let signed = platform::login(s.tenants.control(), &b.email, &b.password).await.map_err(|_| {
         super::account::platform_wait(&b.email, &h, true);
         ApiError::invalid("Wrong email or password")
     })?;
+    Ok(Json(match signed {
+        SignedIn::Yes(token, admin) => json!({"token": format!("platform.{token}"), "admin": admin}),
+        SignedIn::Code(ticket) => json!({"two_step": ticket}),
+    }))
+}
+
+#[derive(Deserialize)]
+struct Code {
+    ticket: String,
+    code: String,
+}
+
+async fn login_code(State(s): State<AppState>, Json(b): Json<Code>) -> ApiResult<Json<Value>> {
+    let (token, admin) = platform::login_code(s.tenants.control(), s.tenants.sealer(), &b.ticket, &b.code).await?;
     Ok(Json(json!({"token": format!("platform.{token}"), "admin": admin})))
+}
+
+#[derive(Deserialize)]
+struct MyPassword {
+    password: String,
+}
+
+async fn two_step_start(State(s): State<AppState>, a: PlatformAuth, Json(b): Json<MyPassword>) -> ApiResult<Json<Value>> {
+    let set = platform::two_step_start(s.tenants.control(), s.tenants.sealer(), &a.admin, &b.password).await?;
+    Ok(Json(json!({"data": super::account::authenticator(&set)?})))
+}
+
+#[derive(Deserialize)]
+struct FirstCode {
+    code: String,
+}
+
+async fn two_step_confirm(State(s): State<AppState>, a: PlatformAuth, Json(b): Json<FirstCode>) -> ApiResult<Json<Value>> {
+    let codes = platform::two_step_confirm(s.tenants.control(), s.tenants.sealer(), &a.admin.id, &b.code).await?;
+    Ok(Json(json!({"data": {"codes": codes}})))
+}
+
+async fn two_step_off(State(s): State<AppState>, a: PlatformAuth, Json(b): Json<MyPassword>) -> ApiResult<Json<Value>> {
+    platform::two_step_off(s.tenants.control(), &a.admin.id, &b.password).await?;
+    Ok(Json(json!({"data": true})))
 }
 
 async fn admins(State(s): State<AppState>, _a: PlatformAuth) -> ApiResult<Json<Value>> {
@@ -122,6 +165,10 @@ async fn admin_add(State(s): State<AppState>, a: PlatformAuth, Json(b): Json<New
 
 async fn admin_switch(State(s): State<AppState>, a: PlatformAuth, Path((id, what)): Path<(String, String)>) -> ApiResult<Json<Value>> {
     let on = match what.as_str() {
+        "two-step-off" => {
+            platform::two_step_reset(s.tenants.control(), &a.admin.id, &id).await?;
+            return Ok(Json(json!({"data": true})));
+        }
         "on" => true,
         "off" => false,
         _ => return Err(clinicflow_store::StoreError::NotFound.into()),

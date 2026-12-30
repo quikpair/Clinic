@@ -1,4 +1,4 @@
-# Fast checks on every push and pull request (target: 2–3 minutes with a warm cache).
+# Checks on every push and pull request: three jobs side by side, each with its own build cache.
 # Installers and mobile builds run only on release tags (release.yml).
 name: CI
 on:
@@ -16,18 +16,10 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  rust:
+  lint:
+    name: Format, lint and web app
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # The cloud runs on Postgres: the store and WhatsApp tests run a second time against it.
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -39,11 +31,38 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets
-      - name: Tests on SQLite (rules, store, WhatsApp against fake Meta)
+      - name: Web app builds for the browser
+        run: cargo check -p clinicflow-clinic-ui --target wasm32-unknown-unknown
+
+  sqlite:
+    name: Tests on SQLite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests (rules, store, WhatsApp against fake Meta)
         run: cargo test --workspace
-      - name: Tests on Postgres (store, WhatsApp)
+
+  # The cloud runs on Postgres: the store, WhatsApp and API tests run a second time against it.
+  postgres:
+    name: Tests on Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests (store, WhatsApp, API)
         env:
           CF_TEST_POSTGRES: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: cargo test -p clinicflow-store -p clinicflow-notify -p clinicflow-api
-      - name: Web app builds for the browser
-        run: cargo check -p clinicflow-clinic-ui --target wasm32-unknown-unknown

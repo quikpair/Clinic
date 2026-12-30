@@ -4,8 +4,9 @@
 
 use crate::repo::auth::{hash_password, token_hash, verify_password};
 use crate::repo::setup::{self, Company};
+use crate::repo::sign_in;
 use crate::tenants::{TENANT_COLS, Tenant, Tenants, postgres_database_url};
-use crate::{Backend, Db, Result, StoreError, now_ms, valid_schema};
+use crate::{Backend, Db, Result, Sealer, StoreError, now_ms, valid_schema};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sqlx::{Executor, Row};
@@ -67,10 +68,15 @@ pub struct AdminRow {
     /// active | off
     pub status: String,
     pub last_login_at: Option<i64>,
+    /// 1: a code from their phone is asked after the password.
+    pub two_step: i64,
 }
 
 pub async fn admins(control: &Db) -> Result<Vec<AdminRow>> {
-    Ok(sqlx::query_as("SELECT id, email, name, status, last_login_at FROM platform_admins ORDER BY created_at").fetch_all(control.pool()).await?)
+    let q = "SELECT a.id, a.email, a.name, a.status, a.last_login_at, \
+             CAST((SELECT COUNT(*) FROM two_step t WHERE t.user_id = a.id AND t.confirmed_at IS NOT NULL) AS BIGINT) AS two_step \
+             FROM platform_admins a ORDER BY a.created_at";
+    Ok(sqlx::query_as(q).fetch_all(control.pool()).await?)
 }
 
 /// Switch a super admin off (signed out at once) or on again. Nobody switches themselves off, so one always stays.
@@ -102,11 +108,18 @@ pub async fn change_password(control: &Db, me: &str, token: &str, old: &str, new
     sqlx::query(&q).bind(hash_password(new)?).bind(me).execute(control.pool()).await?;
     let q = control.sql("DELETE FROM platform_sessions WHERE admin_id = ? AND token_hash <> ?");
     sqlx::query(&q).bind(me).bind(token_hash(token)).execute(control.pool()).await?;
+    sqlx::query(&control.sql("DELETE FROM sign_in_tickets WHERE user_id = ?")).bind(me).execute(control.pool()).await?;
     audit(control, Some(me), "admin.password", None, "").await
 }
 
-/// Check the password and open a session. The same error for a wrong email and a wrong password.
-pub async fn login(control: &Db, email: &str, password: &str) -> Result<(String, Admin)> {
+pub enum SignedIn {
+    Yes(String, Admin),
+    /// The password was right; the code from the authenticator app is still needed.
+    Code(String),
+}
+
+/// Check the password. The same error for a wrong email and a wrong password.
+pub async fn login(control: &Db, email: &str, password: &str) -> Result<SignedIn> {
     let row: Option<(String, String)> = sqlx::query_as(&control.sql("SELECT id, password_hash FROM platform_admins WHERE email = ? AND status = 'active'"))
         .bind(email.trim().to_lowercase())
         .fetch_optional(control.pool())
@@ -120,20 +133,79 @@ pub async fn login(control: &Db, email: &str, password: &str) -> Result<(String,
             return Err(wrong());
         }
     };
+    if sign_in::two_step_on(control, &id).await? {
+        return Ok(SignedIn::Code(sign_in::ticket(control, "super_admin", &id, sign_in::TWO_STEP_FOR).await?));
+    }
+    let (token, admin) = open_session(control, &id).await?;
+    Ok(SignedIn::Yes(token, admin))
+}
+
+/// The code after the password.
+pub async fn login_code(control: &Db, sealer: &Sealer, ticket: &str, code: &str) -> Result<(String, Admin)> {
+    let q = control.sql(
+        "SELECT a.id FROM sign_in_tickets t JOIN platform_admins a ON a.id = t.user_id \
+         WHERE t.token_hash = ? AND t.kind = 'super_admin' AND t.expires_at > ? AND a.status = 'active'",
+    );
+    let id: Option<String> = sqlx::query_scalar(&q).bind(token_hash(ticket)).bind(now_ms()).fetch_optional(control.pool()).await?;
+    let id = id.ok_or_else(sign_in::gone)?;
+    sign_in::pass(control, sealer, ticket, &id, code).await?;
+    open_session(control, &id).await
+}
+
+async fn my_password(control: &Db, me: &str, password: &str) -> Result<()> {
+    let q = control.sql("SELECT password_hash FROM platform_admins WHERE id = ?");
+    let hash: String = sqlx::query_scalar(&q).bind(me).fetch_optional(control.pool()).await?.ok_or(StoreError::NotFound)?;
+    sign_in::own_password(control, me, password, &hash).await
+}
+
+/// A new secret for the authenticator app. It counts only once a first code was entered.
+pub async fn two_step_start(control: &Db, sealer: &Sealer, me: &Admin, password: &str) -> Result<sign_in::Setup> {
+    my_password(control, &me.id, password).await?;
+    sign_in::begin(control, sealer, &me.id, &me.email).await
+}
+
+/// The first code was right: on from now. Returns the codes for a lost phone, shown once.
+pub async fn two_step_confirm(control: &Db, sealer: &Sealer, me: &str, code: &str) -> Result<Vec<String>> {
+    let (codes, hashes) = sign_in::first_code(control, sealer, me, code).await?;
+    sqlx::query(&control.sql(sign_in::CONFIRM)).bind(now_ms()).bind(hashes).bind(me).execute(control.pool()).await?;
+    audit(control, Some(me), "admin.two_step.on", None, "").await?;
+    Ok(codes)
+}
+
+pub async fn two_step_off(control: &Db, me: &str, password: &str) -> Result<()> {
+    my_password(control, me, password).await?;
+    two_step_remove(control, me, me).await
+}
+
+/// Off without the phone: by another super admin, for someone who lost theirs. Kept in the activity trail with the name.
+pub async fn two_step_reset(control: &Db, me: &str, id: &str) -> Result<()> {
+    if me == id {
+        return Err(StoreError::Conflict("Turn your own off with your password".into()));
+    }
+    two_step_remove(control, me, id).await
+}
+
+async fn two_step_remove(control: &Db, me: &str, id: &str) -> Result<()> {
+    let name = admin_by_id(control, id).await?.name;
+    sqlx::query(&control.sql("DELETE FROM two_step WHERE user_id = ?")).bind(id).execute(control.pool()).await?;
+    audit(control, Some(me), "admin.two_step.off", None, &name).await
+}
+
+async fn open_session(control: &Db, id: &str) -> Result<(String, Admin)> {
     let mut raw = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut raw);
     let token = hex::encode(raw);
     let now = now_ms();
     sqlx::query(&control.sql("INSERT INTO platform_sessions (token_hash, admin_id, created_at, expires_at) VALUES (?, ?, ?, ?)"))
         .bind(token_hash(&token))
-        .bind(&id)
+        .bind(id)
         .bind(now)
         .bind(now + SESSION_MS)
         .execute(control.pool())
         .await?;
-    sqlx::query(&control.sql("UPDATE platform_admins SET last_login_at = ? WHERE id = ?")).bind(now).bind(&id).execute(control.pool()).await?;
-    audit(control, Some(&id), "login", None, "").await?;
-    Ok((token, admin_by_id(control, &id).await?))
+    sqlx::query(&control.sql("UPDATE platform_admins SET last_login_at = ? WHERE id = ?")).bind(now).bind(id).execute(control.pool()).await?;
+    audit(control, Some(id), "login", None, "").await?;
+    Ok((token, admin_by_id(control, id).await?))
 }
 
 pub async fn admin_by_token(control: &Db, token: &str) -> Result<Admin> {

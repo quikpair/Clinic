@@ -29,8 +29,10 @@ struct Me {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct Login {
-    token: String,
+#[serde(untagged)]
+enum Login {
+    In { token: String },
+    Code { two_step: String },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -159,6 +161,8 @@ fn action_text(a: &str) -> &'static str {
         "admin.add" => "Added a super admin",
         "admin.off" => "Switched a super admin off",
         "admin.on" => "Switched a super admin on",
+        "admin.two_step.on" => "Turned two-step sign-in on",
+        "admin.two_step.off" => "Turned two-step sign-in off",
         "admin.password" => "Changed the password",
         "company.create" => "Created the company",
         "company.pause" => "Paused",
@@ -219,6 +223,9 @@ fn SignIn() -> impl IntoView {
     let password = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
+    // Set once the password was right and a code from the phone is needed.
+    let ticket = RwSignal::new(None::<String>);
+    let code = RwSignal::new(String::new());
     let submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
         if busy.get() {
@@ -227,10 +234,14 @@ fn SignIn() -> impl IntoView {
         busy.set(true);
         error.set(None);
         spawn_local(async move {
-            let body = json!({"email": email.get_untracked(), "password": password.get_untracked()});
-            match api::post::<Login>("/platform/login", body).await {
-                Ok(l) => {
-                    api::set_token(Some(l.token));
+            let (path, body) = match ticket.get_untracked() {
+                Some(t) => ("/platform/login/code", json!({"ticket": t, "code": code.get_untracked()})),
+                None => ("/platform/login", json!({"email": email.get_untracked(), "password": password.get_untracked()})),
+            };
+            match api::post::<Login>(path, body).await {
+                Ok(Login::Code { two_step }) => ticket.set(Some(two_step)),
+                Ok(Login::In { token }) => {
+                    api::set_token(Some(token));
                     match api::get::<Me>("/platform/me").await {
                         Ok(me) => pf.me.set(Some(me)),
                         Err(e) => error.set(Some(e)),
@@ -251,7 +262,20 @@ fn SignIn() -> impl IntoView {
                 </div>
             </div>
             <div class="signin-form">
-                <form on:submit=submit>
+                <Show when=move || ticket.get().is_some()>
+                    <form on:submit=submit>
+                        <h1>"Enter the code"</h1>
+                        <div class="field">
+                            <label for="pf-code">"Code from your authenticator app"</label>
+                            <input id="pf-code" class="input" autocomplete="one-time-code" inputmode="numeric" autofocus required prop:value=move || code.get() on:input=move |ev| code.set(event_target_value(&ev))/>
+                            <span class="hint">"Lost your phone? Use one of your saved codes, or ask another super admin."</span>
+                        </div>
+                        <ErrorNote error=error/>
+                        <button class="btn primary wide" type="submit" disabled=move || busy.get()>"Sign in"</button>
+                        <button class="btn ghost small" type="button" on:click=move |_| { error.set(None); code.set(String::new()); ticket.set(None) }>"Back"</button>
+                    </form>
+                </Show>
+                <form on:submit=submit hidden=move || ticket.get().is_some()>
                     <h1>"Super admin sign in"</h1>
                     <div class="field">
                         <label for="pf-email">"Email"</label>
@@ -881,6 +905,7 @@ struct AdminRow {
     name: String,
     status: String,
     last_login_at: Option<i64>,
+    two_step: i64,
 }
 
 /// Who may open super admin, and one's own password.
@@ -896,6 +921,7 @@ fn Admins(me: String) -> impl IntoView {
     let secret = |label, form, key, hint| text_with(label, form, key, "password", hint, Signal::derive(|| false));
     let load = move || crate::pages::settings::load("/platform/admins", list, error);
     load();
+    let mine_two = Memo::new(move |_| list.get().and_then(|l| l.into_iter().find(|a| me.with_value(|m| *m == a.id))).map(|a| a.two_step == 1));
     view! {
         <div class="page">
             <ErrorNote error=error/>
@@ -903,9 +929,16 @@ fn Admins(me: String) -> impl IntoView {
             <div class="panel">
                 <div class="list">{move || list.get().unwrap_or_default().into_iter().map(|a| {
                     let (mine, on, id) = (me.with_value(|m| *m == a.id), a.status == "active", a.id.clone());
+                    let (two, lost) = (a.two_step == 1, a.id.clone());
                     view! { <div class="li"><span class="grow"><strong>{if mine { format!("{} (you)", a.name) } else { a.name.clone() }}</strong>
                         <div class="sub">{format!("{}, {}", a.email, a.last_login_at.map(|t| format!("signed in {}", crate::util::ago_text(t))).unwrap_or_else(|| "never signed in".into()))}</div></span>
-                        {(!on).then(|| view! { <Badge tone="">"Off"</Badge> })}
+                        {two.then(|| view! { <Badge tone="ok">"Two-step"</Badge> })}
+                        {(!on).then(|| view! { <Badge tone="">"Switched off"</Badge> })}
+                        {(!mine && two).then(|| view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| {
+                            if confirm("Turn off their two-step sign-in? Do this only when they lost their phone and you are sure it is them.") {
+                                save(format!("/platform/admins/{lost}/two-step-off"), json!({}), busy, error, move |_| load());
+                            }
+                        }>"Lost phone"</button> })}
                         {(!mine).then(|| view! { <button class="btn small" disabled=move || busy.get() on:click=move |_| {
                             if !on || confirm("Switch this super admin off? They are signed out at once.") {
                                 save(format!("/platform/admins/{id}/{}", if on { "off" } else { "on" }), json!({}), busy, error, move |_| load());
@@ -913,6 +946,8 @@ fn Admins(me: String) -> impl IntoView {
                         }>{if on { "Switch off" } else { "Switch on" }}</button> })}</div> }
                 }).collect_view()}</div>
             </div>
+            // Drawn again only when it was switched: the codes for a lost phone must stay on screen until they are kept.
+            {move || mine_two.get().map(|on| view! { <crate::pages::account::TwoStep at="/platform/two-step" on=on changed=Callback::new(move |_| load())/> })}
             <div class="panel"><div class="section">
                 <div class="section-title">"Add a super admin"</div>
                 <div class="fields">{text("Name", person, "name")}{text("Email", person, "email")}{secret("First password", person, "password", "At least 10 characters")}</div>
