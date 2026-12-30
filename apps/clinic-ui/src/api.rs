@@ -99,6 +99,17 @@ pub fn in_phone_app() -> bool {
     in_app() && ["Android", "iPhone", "iPad"].iter().any(|p| agent.contains(p))
 }
 
+/// The Windows or Mac app, which has a server on this computer.
+pub fn in_desktop_app() -> bool {
+    in_app() && !in_phone_app()
+}
+
+/// Ask this computer's own server, whichever one is chosen.
+pub async fn own_get<T: DeserializeOwned>(path: &str) -> Result<T, String> {
+    let r = Request::get(&format!("{}/api{path}", default_base())).send().await.map_err(|_| "ClinicFlow on this PC does not answer".to_owned())?;
+    r.json().await.map_err(|_| "ClinicFlow on this PC does not answer".to_owned())
+}
+
 /// The server when none was chosen: the web app is served by the API itself, the desktop app has its own server, and
 /// the phone app uses ClinicFlow online.
 fn default_base() -> &'static str {
@@ -221,10 +232,18 @@ pub fn q(s: &str) -> String {
 
 /// Send a file as the request body (patient documents). `path` carries the other fields as a query.
 pub async fn upload<T: DeserializeOwned>(path: &str, file: &web_sys::File) -> Result<T, String> {
+    upload_with(path, file, None).await
+}
+
+/// [`upload`], with one more header.
+pub async fn upload_with<T: DeserializeOwned>(path: &str, file: &web_sys::File, header: Option<(&str, &str)>) -> Result<T, String> {
     let url = format!("{}/api{path}", base());
     let mut rb = Request::post(&url).header("Content-Type", &Some(file.type_()).filter(|t| !t.is_empty()).unwrap_or_else(|| "application/octet-stream".into()));
     if let Some(t) = TOKEN.with(|c| c.borrow().clone()) {
         rb = rb.header("Authorization", &format!("Bearer {t}"));
+    }
+    if let Some((k, v)) = header {
+        rb = rb.header(k, v);
     }
     let blob: &wasm_bindgen::JsValue = file.as_ref();
     let res = rb

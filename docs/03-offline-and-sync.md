@@ -108,7 +108,7 @@ numbering, no server-only defaults (no `SERIAL` business numbers, no DB triggers
 
 ## 10. What is built (slice 10, 2026-12-23)
 
-- **Connecting a PC.** First run of the desktop app offers *New clinic* or *Connect to ClinicFlow online*. A clinic
+- **Connecting a PC.** First run of the desktop app offers *New clinic* or *Connect online*. A clinic
   admin signs in with the online address, account, email and password. The cloud gives the PC a code (`S1`, `S2`…, in
   `sync_nodes`) and a token (only its hash is kept online; the PC keeps it sealed in `sync_state`). The whole company is
   copied to the PC before the first sign-in; staff then sign in on the PC with their usual password.
@@ -127,7 +127,12 @@ numbering, no server-only defaults (no `SERIAL` business numbers, no DB triggers
   (`PMN/V/261223/S1/001`) and count on their own. Tokens continue after the last token the queue already has.
 - **Cloud sync page** (admins). On a PC: in step or not, last sync, PC code, patient numbers left, *Sync now*, rows that
   need a person. Online: the PCs connected to the account, with *Disconnect* (its token stops working at once).
-- **Not yet:** per-device scopes (§2; a PC gets the whole company), LAN discovery (§7), WhatsApp messages sent from a
+- **Activity (2026-12-30).** Every round sends the PC's change log lines too, so Settings › Activity online shows who did
+  what on a PC. Lines about pay and staff papers stay on the PC.
+- **On the clinic network (2026-12-30).** Settings › This PC › Let them use this PC; it answers to `_clinicflow._tcp` and
+  other PCs find it from their sign-in screen. Tablets and phones type the address shown there.
+- **Not yet:** per-device scopes (§2; a PC gets the whole company), pairing with a code and a certificate on the clinic
+  network (§7), WhatsApp messages sent from a
   PC (they are queued on the PC; sending stays online), merging a standalone PC's data into an online account.
 
 **Stock counts (2026-12-24).** The `stock` table is not copied. Each `stock_movements` row that arrives is added to the

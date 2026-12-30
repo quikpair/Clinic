@@ -62,7 +62,7 @@ impl FromRequestParts<AppState> for Admin {
 }
 
 impl Admin {
-    fn company(&self) -> Result<(), ApiError> {
+    pub(super) fn company(&self) -> Result<(), ApiError> {
         if self.scope.company_admin { Ok(()) } else { Err(ApiError::forbidden("Only a company admin can change this")) }
     }
 }

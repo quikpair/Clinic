@@ -104,11 +104,13 @@ pub fn Setup() -> impl IntoView {
                 </div>
             </div>
             <div class="signin-form">
-                <h1>{move || if mode.get() == "new" { "Set up this clinic" } else { "Connect to ClinicFlow online" }}</h1>
+                <h1>{move || match mode.get().as_str() { "new" => "Set up this clinic", "restore" => "Restore a backup", _ => "Connect to ClinicFlow online" }}</h1>
                 <div class="seg setup-way">
-                    <Chips options=vec![("new".into(), "New clinic".into()), ("connect".into(), "Connect to ClinicFlow online".into())] selected=mode label="How to set up"/>
+                    <Chips options=vec![("new".into(), "New clinic".into()), ("connect".into(), "Connect online".into()), ("restore".into(), "Restore backup".into())] selected=mode label="How to set up"/>
                 </div>
-                {move || if mode.get() == "new" {
+                {move || if mode.get() == "restore" {
+                    view! { <Restore/> }.into_any()
+                } else if mode.get() == "new" {
                     view! {
                 <form on:submit=submit>
                             {input("su-name", "Clinic or company name", name, "text", "")}
@@ -153,5 +155,55 @@ pub fn Setup() -> impl IntoView {
                 }}
             </div>
         </div>
+    }
+}
+
+/// A clinic that was kept on another PC, from its backup file. Staff sign in as before.
+#[component]
+fn Restore() -> impl IntoView {
+    let file = NodeRef::<leptos::html::Input>::new();
+    let password = RwSignal::new(String::new());
+    let (busy, error, done) = (RwSignal::new(false), RwSignal::new(None::<String>), RwSignal::new(None::<(String, String)>));
+    let go = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let Some(f) = file.get_untracked().and_then(|i| i.files()).and_then(|l| l.get(0)) else {
+            error.set(Some("Choose the backup file".into()));
+            return;
+        };
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            let hidden: String = password.get_untracked().bytes().map(|b| format!("{b:02x}")).collect();
+            match api::upload_with::<Value>("/setup/restore", &f, Some(("X-Backup-Password", &hidden))).await {
+                Ok(v) => done.set(Some((v["name"].as_str().unwrap_or_default().into(), v["clinic"].as_str().unwrap_or_default().into()))),
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    move || {
+        match done.get() {
+        Some((name, account)) => view! {
+            <p class="note ok" role="status">{format!("{name} is back on this PC.")}</p>
+            <p>"Sign in as before. Clinic account: "<strong>{account}</strong></p>
+            <button class="btn primary wide" on:click=move |_| { let _ = web_sys::window().map(|w| w.location().reload()); }>"Go to sign in"</button>
+        }.into_any(),
+        None => view! {
+            <form on:submit=go>
+                <p class="muted">"For a clinic that was kept on a PC, not online. A clinic from ClinicFlow online does not need this: connect to it."</p>
+                <div class="field">
+                    <label for="rs-file">"Backup file"</label>
+                    <input id="rs-file" class="input" type="file" accept=".cfbackup" required node_ref=file/>
+                </div>
+                <div class="field">
+                    <label for="rs-pass">"Backup password"</label>
+                    <input id="rs-pass" class="input" type="password" required autocomplete="off" prop:value=move || password.get() on:input=move |ev| password.set(event_target_value(&ev))/>
+                </div>
+                <ErrorNote error=error/>
+                <button class="btn primary wide" type="submit" disabled=move || busy.get()>{move || if busy.get() { "Bringing it back…" } else { "Restore" }}</button>
+                <p class="hint">"This can take some minutes."</p>
+            </form>
+        }.into_any(),
+    }
     }
 }

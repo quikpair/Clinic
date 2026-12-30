@@ -104,9 +104,10 @@ async fn push(pc: Pc, Json(b): Json<PushBody>) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::to_value(applied).unwrap_or_default()))
 }
 
-async fn pull(pc: Pc, Json(b): Json<PullBody>) -> ApiResult<Json<Value>> {
+async fn pull(State(s): State<AppState>, pc: Pc, Json(b): Json<PullBody>) -> ApiResult<Json<Value>> {
     let mut reply = sync::serve_pull(&pc.db, &pc.node, &b).await?;
     reply.modules = Some(pc.tenant.modules.clone());
+    reply.licence = Some(clinicflow_store::licence::sign(&s.tenants, &pc.tenant, &pc.node.device_id, clinicflow_store::now_ms()).await?);
     Ok(Json(serde_json::to_value(reply).unwrap_or_default()))
 }
 
@@ -139,8 +140,19 @@ async fn file_in(State(s): State<AppState>, pc: Pc, Path(id): Path<String>, body
 }
 
 /// PC, for everybody: is there something to do about syncing?
-async fn notice(a: Auth) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"notice": sync::notice(&a.db).await?})))
+async fn notice(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
+    if !s.first_run_setup {
+        return Ok(Json(json!({"notice": null})));
+    }
+    let said = match clinicflow_store::licence::notice(&a.db, &a.tenant.slug).await? {
+        None => sync::notice(&a.db).await?,
+        some => some,
+    };
+    let said = match said {
+        None => clinicflow_store::backup::notice(&a.db).await?,
+        some => some,
+    };
+    Ok(Json(json!({"notice": said})))
 }
 
 async fn mrn_block(pc: Pc) -> ApiResult<Json<Value>> {
@@ -225,6 +237,7 @@ async fn reconnect(State(s): State<AppState>, a: Auth, Json(b): Json<Reconnect>)
     sync::set_state(&a.db, "node.token", &s.tenants.sealer().seal(token)?).await?;
     sync::set_state(&a.db, "node.code", code).await?;
     sync::set_state(&a.db, "last.removed", "").await?;
+    clinicflow_store::licence::forget(&a.db).await?;
     let _ = crate::sync::run_once(&s.tenants, &a.tenant, &a.db).await;
     Ok(Json(status_of(&a.db).await?))
 }

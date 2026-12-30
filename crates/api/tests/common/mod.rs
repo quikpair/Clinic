@@ -30,6 +30,15 @@ impl Web {
 
     /// With a stand-in for Quikpair at this address.
     pub async fn start_with(name: &str, modules: &str, quikpair: Option<String>) -> Web {
+        Web::build(name, modules, quikpair, false).await
+    }
+
+    /// As the desktop app on a clinic PC.
+    pub async fn start_pc(name: &str, modules: &str) -> Web {
+        Web::build(name, modules, None, true).await
+    }
+
+    async fn build(name: &str, modules: &str, quikpair: Option<String>, pc: bool) -> Web {
         let dir = std::env::temp_dir().join(format!("cf-{name}-{}", clinicflow_domain::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let control = Db::connect(&clinicflow_store::testing::database_url(&dir, "control").await.unwrap(), "test").await.unwrap();
@@ -51,7 +60,7 @@ impl Web {
             abdm: clinicflow_abdm::Abdm::new(Arc::new(clinicflow_abdm::Fake::default()), tenants.clone()),
             max_discount_pct: 20,
             ui_dir: Some(dir.join("ui")),
-            first_run_setup: false,
+            first_run_setup: pc,
             files_dir: dir.join("files"),
             links: Default::default(),
             tickets: Default::default(),

@@ -219,7 +219,7 @@ fn ConnectedPcs() -> impl IntoView {
             {move || {
                 let Some(pcs) = list.get() else { return view! { <p class="section muted">"Loading…"</p> }.into_any() };
                 if pcs.is_empty() {
-                    return view! { <Empty title="No PCs connected" hint="Install the ClinicFlow app on the clinic PC and choose Connect to ClinicFlow online."/> }.into_any();
+                    return view! { <Empty title="No PCs connected" hint="Install the ClinicFlow app on the clinic PC and choose Connect online."/> }.into_any();
                 }
                 view! {
                     <div class="list">

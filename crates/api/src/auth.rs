@@ -52,6 +52,14 @@ impl FromRequestParts<AppState> for Auth {
         open_for_staff(&tenant)?;
         let db = state.tenants.db(&tenant).await?;
         let user = auth::user_by_token(&db, token).await.map_err(|_| ApiError::unauthorized())?;
+        if state.first_run_setup && parts.method != axum::http::Method::GET {
+            // A PC long without ClinicFlow online shows everything and changes nothing, but can always sync.
+            let path = parts.uri.path();
+            let free = ["/sync/", "/auth/", "/this-pc"].iter().any(|p| path.strip_prefix("/api").unwrap_or(path).starts_with(p));
+            if !free && clinicflow_store::licence::ended(&db, &tenant.slug).await? {
+                return Err(ApiError::forbidden(clinicflow_store::licence::ENDED));
+            }
+        }
         let actor = match &user.helper {
             Some(h) => clinicflow_store::help::acting(h),
             None => user.id.clone(),

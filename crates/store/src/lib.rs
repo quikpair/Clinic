@@ -4,8 +4,10 @@
 //! change log in the same transaction (doc 03).
 
 pub mod addons;
+pub mod backup;
 mod db;
 pub mod help;
+pub mod licence;
 pub mod live;
 mod migrate;
 pub mod outbox;
@@ -18,7 +20,7 @@ pub mod sync;
 pub mod tenants;
 pub mod testing;
 
-pub use db::{Backend, Db, Tx, day_ms, day_of, now_ms, today, valid_schema};
+pub use db::{Backend, Db, Tx, day_ms, day_of, local_stamp, now_ms, today, valid_schema};
 pub use seal::Sealer;
 pub use tenants::{Places, Tenant, Tenants};
 
