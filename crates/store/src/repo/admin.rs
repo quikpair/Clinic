@@ -539,7 +539,12 @@ pub struct Staff {
     pub last_login_at: Option<i64>,
     pub roles: Vec<Grant>,
     pub default_clinic: Option<String>,
+    /// Off: on the staff list for attendance and salary only; not counted in the plan's staff.
+    pub can_sign_in: bool,
 }
+
+/// Someone who never signs in has no email; the column wants one of its own for each person.
+const NO_EMAIL: &str = "none:";
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct StaffInput {
@@ -553,6 +558,9 @@ pub struct StaffInput {
     pub roles: Vec<Grant>,
     #[serde(default)]
     pub default_clinic: Option<String>,
+    /// On the staff list only: no email and no password.
+    #[serde(default)]
+    pub never_signs_in: bool,
 }
 
 pub async fn staff(db: &Db, scope: &Scope) -> Result<Vec<Staff>> {
@@ -564,9 +572,11 @@ pub async fn staff(db: &Db, scope: &Scope) -> Result<Vec<Staff>> {
         phone: Option<String>,
         status: String,
         last_login_at: Option<i64>,
+        can_sign_in: i64,
     }
-    let users: Vec<Row> =
-        sqlx::query_as("SELECT id, name, email, phone, status, last_login_at FROM users WHERE deleted_at IS NULL ORDER BY name").fetch_all(db.pool()).await?;
+    let users: Vec<Row> = sqlx::query_as("SELECT id, name, email, phone, status, last_login_at, can_sign_in FROM users WHERE deleted_at IS NULL ORDER BY name")
+        .fetch_all(db.pool())
+        .await?;
     let grants: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT ur.user_id, r.key, ur.clinic_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.deleted_at IS NULL ORDER BY ur.updated_at",
     )
@@ -583,7 +593,9 @@ pub async fn staff(db: &Db, scope: &Scope) -> Result<Vec<Staff>> {
             continue;
         }
         let default_clinic = defaults.iter().find(|(id, _)| *id == u.id).map(|(_, c)| c.clone());
-        out.push(Staff { id: u.id, name: u.name, email: u.email, phone: u.phone, status: u.status, last_login_at: u.last_login_at, roles, default_clinic });
+        let email = if u.email.starts_with(NO_EMAIL) { String::new() } else { u.email };
+        let can_sign_in = u.can_sign_in == 1;
+        out.push(Staff { id: u.id, name: u.name, email, phone: u.phone, status: u.status, last_login_at: u.last_login_at, roles, default_clinic, can_sign_in });
     }
     Ok(out)
 }
@@ -633,18 +645,39 @@ async fn company_admins(tx: &mut Tx) -> Result<Vec<String>> {
 /// `actor` is the admin doing it: they cannot take admin away from themselves.
 pub async fn save_staff(db: &Db, scope: &Scope, actor: &str, id: Option<&str>, s: &StaffInput) -> Result<Staff> {
     let name = required(&s.name, "the name")?;
-    let email = s.email.trim().to_lowercase();
-    if !email.contains('@') || email.contains(' ') {
+    let mut email = s.email.trim().to_lowercase();
+    if !s.never_signs_in && (!email.contains('@') || email.contains(' ')) {
         return Err(StoreError::Invalid("Email is not valid".into()));
+    }
+    let before = match id {
+        Some(uid) => Some(staff_one(db, scope, uid).await?),
+        None => None,
+    };
+    // Turned on for someone who could not: they need a password of their own.
+    let starts = !s.never_signs_in && before.as_ref().is_some_and(|b| !b.can_sign_in);
+    let password = s.password.clone().unwrap_or_default();
+    if starts && password.chars().count() < 8 {
+        return Err(StoreError::Invalid("Give them a first password of at least 8 characters".into()));
+    }
+    if s.never_signs_in {
+        if id == Some(actor) {
+            return Err(StoreError::Invalid("You can't turn off your own sign-in".into()));
+        }
+        // An address they had is kept, for when they sign in again.
+        email = before.as_ref().map(|b| b.email.clone()).filter(|e| !e.is_empty()).unwrap_or_else(|| format!("{NO_EMAIL}{}", clinicflow_domain::new_id()));
     }
     let clinic_ids: Vec<String> = sqlx::query_scalar("SELECT id FROM clinics WHERE deleted_at IS NULL").fetch_all(db.pool()).await?;
     let grants = check_grants(scope, &s.roles, &clinic_ids)?;
+    if s.never_signs_in && grants.iter().any(|(r, _)| r.is_admin()) {
+        return Err(StoreError::Invalid("An admin has to sign in. Choose another role".into()));
+    }
     let phone = clean(&s.phone);
     let mut tx = db.begin().await?;
     let had_admin = !company_admins(&mut tx).await?.is_empty();
     let user_id = match id {
         None => {
-            let password = s.password.clone().unwrap_or_default();
+            // Nobody knows this one, and it is never asked for.
+            let password = if !s.never_signs_in { password.clone() } else { auth::new_token() };
             let (first_role, first_clinic) = grants[0].clone();
             // The first role at its own clinic, so nothing wider than asked for is ever given.
             auth::create_user(&mut tx, &email, &name, first_role, &password, first_clinic.as_deref())
@@ -652,7 +685,6 @@ pub async fn save_staff(db: &Db, scope: &Scope, actor: &str, id: Option<&str>, s
                 .map_err(|e| if e.is_unique_violation() { StoreError::Conflict(format!("{email} is already used by someone")) } else { e })?
         }
         Some(uid) => {
-            staff_one(db, scope, uid).await?;
             let (hlc, dev) = stamp(&tx);
             let q = tx.sql("UPDATE users SET name = ?, email = ?, phone = ?, version = version + 1, updated_at = ?, updated_by_device = ? WHERE id = ?");
             sqlx::query(&q).bind(&name).bind(&email).bind(&phone).bind(hlc).bind(dev).bind(uid).execute(&mut *tx.tx).await.map_err(|e| {
@@ -667,6 +699,31 @@ pub async fn save_staff(db: &Db, scope: &Scope, actor: &str, id: Option<&str>, s
         let (hlc, dev) = stamp(&tx);
         sqlx::query(&tx.sql("UPDATE users SET phone = ?, updated_at = ?, updated_by_device = ? WHERE id = ?"))
             .bind(&phone)
+            .bind(hlc)
+            .bind(dev)
+            .bind(&user_id)
+            .execute(&mut *tx.tx)
+            .await?;
+    }
+    if before.as_ref().is_none_or(|b| b.can_sign_in) == s.never_signs_in {
+        let (hlc, dev) = stamp(&tx);
+        sqlx::query(&tx.sql("UPDATE users SET can_sign_in = ?, updated_at = ?, updated_by_device = ? WHERE id = ?"))
+            .bind(i64::from(!s.never_signs_in))
+            .bind(hlc)
+            .bind(dev)
+            .bind(&user_id)
+            .execute(&mut *tx.tx)
+            .await?;
+        tx.log("users", &user_id, "update", &json!({"can_sign_in": !s.never_signs_in})).await?;
+        if s.never_signs_in {
+            sqlx::query(&tx.sql("DELETE FROM sessions WHERE user_id = ?")).bind(&user_id).execute(&mut *tx.tx).await?;
+        }
+    }
+    if starts {
+        let (hlc, dev) = stamp(&tx);
+        let hash = hash_password(&password)?;
+        sqlx::query(&tx.sql("UPDATE users SET password_hash = ?, updated_at = ?, updated_by_device = ? WHERE id = ?"))
+            .bind(hash)
             .bind(hlc)
             .bind(dev)
             .bind(&user_id)
@@ -804,7 +861,9 @@ pub async fn set_access(db: &Db, scope: &Scope, actor: &str, id: &str, on: bool)
 
 /// A new password set by an admin; the person is signed out everywhere.
 pub async fn reset_password(db: &Db, scope: &Scope, id: &str, password: &str) -> Result<()> {
-    staff_one(db, scope, id).await?;
+    if !staff_one(db, scope, id).await?.can_sign_in {
+        return Err(StoreError::Invalid("They don't sign in. Turn on Can sign in first".into()));
+    }
     if password.chars().count() < 8 {
         return Err(StoreError::Invalid("Password must be at least 8 characters".into()));
     }
@@ -927,7 +986,7 @@ pub async fn usage(db: &Db) -> Result<Usage> {
         .await?;
     Ok(Usage {
         clinics: n("SELECT COUNT(*) FROM clinics WHERE deleted_at IS NULL AND status = 'active'").await?,
-        staff: n("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND status = 'active'").await?,
+        staff: n("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND status = 'active' AND can_sign_in = 1").await?,
         patients: n("SELECT COUNT(*) FROM patients WHERE deleted_at IS NULL").await?,
         whatsapp_numbers: n("SELECT COUNT(*) FROM whatsapp_phone_numbers WHERE is_active = 1").await?,
         visits_this_month: visits,

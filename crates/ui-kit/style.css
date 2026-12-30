@@ -581,6 +581,8 @@ button.plain{border:0;background:none;padding:0;text-align:left;font:inherit;col
 fieldset.field{border:0;padding:0;margin:0;min-width:0}
 fieldset.field legend{padding:0;margin-bottom:4px}
 
+.kiosk .names{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px}
+.kiosk .names .in{border-color:var(--ok)}
 .kiosk-big{min-height:88px!important;font-size:22px!important}
 .kiosk-picks{display:grid;gap:10px}.kiosk-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .kiosk .place{padding:16px;font-size:18px;min-height:64px}.kiosk .place .muted{font-size:16px}
@@ -646,7 +648,7 @@ ul.plain{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 /* One list, two shapes. Nothing open: a full-width table. A row open: the list narrows to one line of name and one of
    detail (like a chat list) and the record fills the rest, each side scrolling by itself. */
 .room-day{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-content:start}
-.has-open>.room-day{gap:0}
+.has-open>.room-day{gap:0}.has-open>.room-day>.panel{border-width:0 0 1px;border-radius:0}
 .lab-split{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
 .lab-split.has-open{flex:1 1 0;min-height:460px;grid-template-columns:350px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:0;align-items:stretch;background:var(--paper);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .lab-split.has-open>*{overflow:auto;border:0;border-radius:0;min-width:0}

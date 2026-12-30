@@ -5,10 +5,12 @@ use super::attendance::{DayInfo, DayPage, MonthPick, days_text, how_long, month_
 use super::reports::download;
 use super::settings::{Sheet, get_str, loading, opts, save, select, text, text_with, tick};
 use super::stock::get;
+use crate::api;
 use crate::util::{clock, today_iso};
 use clinicflow_domain::attendance::{Part, Review, Status};
 use clinicflow_ui_kit::{Badge, Empty, ErrorNote, Icon, initials};
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
@@ -81,6 +83,7 @@ struct StaffShift {
     shift_id: Option<String>,
     off_days: String,
     checks_in: bool,
+    has_pin: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -664,6 +667,28 @@ fn PersonSheet(person: StaffShift, shifts: Vec<ShiftInfo>, on_close: Callback<bo
     let off = if person.shift_id.is_none() && person.off_days.is_empty() { "7".to_owned() } else { person.off_days.clone() };
     let form = RwSignal::new(json!({"shift_id": person.shift_id.clone().unwrap_or_default(), "off_days": off, "checks_in": person.checks_in}));
     let (busy, error) = (RwSignal::new(false), RwSignal::new(None::<String>));
+    let has_pin = RwSignal::new(person.has_pin);
+    let pin = RwSignal::new(None::<String>);
+    let name = person.name.clone();
+    let new_pin = move |_| {
+        save(format!("/staff-attendance/people/{}/pin", id.get_value()), json!({}), busy, error, move |v: Value| {
+            pin.set(v["pin"].as_str().map(str::to_owned));
+            has_pin.set(true);
+        });
+    };
+    let no_pin = move |_| {
+        busy.set(true);
+        spawn_local(async move {
+            match api::delete::<Value>(&format!("/staff-attendance/people/{}/pin", id.get_value())).await {
+                Ok(_) => {
+                    pin.set(None);
+                    has_pin.set(false);
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
     let mut list = opts(&[("", "No shift")]);
     list.extend(shifts.iter().map(|s| (s.id.clone(), format!("{}, {}", s.name, s.parts.iter().map(part_text).collect::<Vec<_>>().join(", ")))));
     view! {
@@ -683,8 +708,19 @@ fn PersonSheet(person: StaffShift, shifts: Vec<ShiftInfo>, on_close: Callback<bo
                     }>{n}</button> }
                 }).collect_view()}</div>
                 <p class="muted small">"This counts from today. Days before stay as they were."</p>
-                <ErrorNote error=error/>
-            </div></div>
+            </div>
+            {person.checks_in.then(|| view! { <div>
+                <span class="label">"PIN for the attendance screen"</span>
+                {move || match pin.get() {
+                    Some(p) => view! { <p class="pair-code mono">{p}</p><p class="muted small">{format!("Give this to {name}. It is not shown again.")}</p> }.into_any(),
+                    None => view! { <p class="muted small">{if has_pin.get() { "They have a PIN. If it is forgotten, make a new one." } else { "For someone without a phone: they check in on the screen at the desk." }}</p> }.into_any(),
+                }}
+                <div class="toolbar">
+                    <button class="btn" disabled=move || busy.get() on:click=new_pin>{move || if has_pin.get() { "New PIN" } else { "Give a PIN" }}</button>
+                    {move || has_pin.get().then(|| view! { <button class="btn ghost" disabled=move || busy.get() on:click=no_pin>"Remove PIN"</button> })}
+                </div>
+            </div> })}
+            <div><ErrorNote error=error/></div></div>
             <div class="sheet-foot">
                 <button class="btn" on:click=move |_| on_close.run(false)>"Cancel"</button>
                 <button class="btn primary" disabled=move || busy.get() on:click=move |_| {

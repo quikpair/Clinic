@@ -96,7 +96,7 @@ pub struct Options {
 pub async fn options(db: &Db, clinic_id: &str) -> Result<Options> {
     let rows: Vec<(String, String, String)> = sqlx::query_as(&db.sql(
         "SELECT u.id, u.name, r.key FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id \
-         WHERE u.status = 'active' AND u.deleted_at IS NULL AND ur.deleted_at IS NULL AND (ur.clinic_id IS NULL OR ur.clinic_id = ?) ORDER BY u.name, u.id",
+         WHERE u.status = 'active' AND u.can_sign_in = 1 AND u.deleted_at IS NULL AND ur.deleted_at IS NULL AND (ur.clinic_id IS NULL OR ur.clinic_id = ?) ORDER BY u.name, u.id",
     ))
     .bind(clinic_id)
     .fetch_all(db.pool())

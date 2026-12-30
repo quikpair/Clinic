@@ -32,6 +32,7 @@ pub fn routes() -> Router<AppState> {
         .route("/staff-attendance/shifts", get(shifts).post(save_shift))
         .route("/staff-attendance/shifts/{id}/remove", post(remove_shift))
         .route("/staff-attendance/people/{id}/shift", post(set_shift))
+        .route("/staff-attendance/people/{id}/pin", post(new_pin).delete(no_pin))
         .route("/admin/attendance-rules", get(rules).post(save_rules))
         .route("/admin/clinics/{id}/attendance-place", get(place).post(save_place))
 }
@@ -177,6 +178,15 @@ async fn remove_shift(m: Manager, Path(id): Path<String>) -> ApiResult<Json<Valu
 
 async fn set_shift(m: Manager, Path(id): Path<String>, Json(s): Json<StaffShiftInput>) -> ApiResult<Json<Value>> {
     att::set_staff_shift(&m.a.db, &m.scope, &id, &s, now_ms()).await?;
+    ok(true)
+}
+
+async fn new_pin(m: Manager, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    ok(json!({"pin": att::set_pin(&m.a.db, &m.scope, &id, true).await?}))
+}
+
+async fn no_pin(m: Manager, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    att::set_pin(&m.a.db, &m.scope, &id, false).await?;
     ok(true)
 }
 

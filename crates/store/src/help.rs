@@ -21,7 +21,9 @@ pub struct Person {
 
 /// Whom to open the company as.
 pub async fn people(db: &Db) -> Result<Vec<Person>> {
-    Ok(sqlx::query_as("SELECT id, name, email FROM users WHERE status = 'active' AND deleted_at IS NULL ORDER BY name").fetch_all(db.pool()).await?)
+    Ok(sqlx::query_as("SELECT id, name, email FROM users WHERE status = 'active' AND can_sign_in = 1 AND deleted_at IS NULL ORDER BY name")
+        .fetch_all(db.pool())
+        .await?)
 }
 
 pub async fn ticket(tenants: &Tenants, admin: &Admin, tenant: &str, user: &str, reason: &str, change: bool) -> Result<String> {

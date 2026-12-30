@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clinicflow_domain::roles::Permission;
+use clinicflow_store::repo::attendance as att;
 use clinicflow_store::repo::queue::{self as q, Device, DoctorStatus, NewDevice};
 use clinicflow_store::repo::{bookings as bk, doctors, patients};
 use clinicflow_store::{Db, Tenant};
@@ -34,6 +35,8 @@ pub fn routes() -> Router<AppState> {
         .route("/devices/{id}/remove", post(remove_device))
         .route("/devices/pair", post(pair))
         .route("/device/tv", get(tv))
+        .route("/device/attendance", get(attendance))
+        .route("/device/attendance/press", post(attendance_press))
         .route("/device/kiosk", get(kiosk_info))
         .route("/device/live", get(tv_live))
         .route("/device/kiosk/otp", post(kiosk_otp))
@@ -58,8 +61,13 @@ fn act(a: &Auth) -> Result<(), ApiError> {
     if a.can(Permission::EncountersCheckIn) || a.can(Permission::EncountersFinish) { Ok(()) } else { Err(ApiError::forbidden("You cannot call patients")) }
 }
 
+/// The module a screen belongs to.
+fn module_of(kind: &str) -> &'static str {
+    if kind == "attendance" { "hrm" } else { "reception" }
+}
+
 fn devices_admin(a: &Auth) -> Result<(), ApiError> {
-    a.module("reception")?;
+    a.module("reception").or_else(|_| a.module("hrm"))?;
     if a.is_admin() || a.user.roles.iter().any(|r| r == "tv_manager") { Ok(()) } else { Err(ApiError::forbidden("Only admins add TVs and kiosks")) }
 }
 
@@ -156,6 +164,7 @@ async fn devices(a: Auth) -> ApiResult<Json<Value>> {
 
 async fn add_device(State(s): State<AppState>, a: Auth, Json(d): Json<NewDevice>) -> ApiResult<Json<Value>> {
     devices_admin(&a)?;
+    a.module(module_of(&d.kind))?;
     clinicflow_store::plans::room(s.tenants.control(), &a.tenant, &a.db, "screens").await?;
     let (dev, code) = q::add_device(&a.db, &d, &six_digits(), Some(&a.user.id)).await?;
     Ok(Json(json!({"data": dev, "code": code, "company": a.tenant.slug})))
@@ -192,7 +201,10 @@ struct Pair {
 
 /// A TV or kiosk types its company and code once; it keeps the key it gets back.
 async fn pair(State(s): State<AppState>, Json(p): Json<Pair>) -> ApiResult<Json<Value>> {
-    let (t, db) = company_any(&s, &p.company, "reception").await?;
+    let (t, db) = match company_any(&s, &p.company, "reception").await {
+        Ok(found) => found,
+        Err(_) => company_any(&s, &p.company, "hrm").await?,
+    };
     let secret = hex::encode(rand::random::<[u8; 24]>());
     let d = q::pair(&db, &p.code, &secret).await?;
     Ok(Json(json!({"key": format!("{}.{secret}", t.slug), "device": d, "company": t.name})))
@@ -202,12 +214,31 @@ async fn device(s: &AppState, h: &HeaderMap, kind: &str) -> Result<(Tenant, Db, 
     let gone = || ApiError::new(StatusCode::UNAUTHORIZED, "device_unpaired", "This screen is not paired. Pair it again in Settings › Devices.");
     let key = h.get("x-device-key").and_then(|v| v.to_str().ok()).ok_or_else(gone)?;
     let (slug, secret) = key.split_once('.').ok_or_else(gone)?;
-    let (t, db) = company_any(s, slug, "reception").await.map_err(|_| gone())?;
+    let (t, db) = company_any(s, slug, module_of(kind)).await.map_err(|_| gone())?;
     let d = q::device_by_secret(&db, secret).await.map_err(|_| gone())?;
     if d.kind != kind {
         return Err(gone());
     }
     Ok((t, db, d))
+}
+
+async fn attendance(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let (_, db, d) = device(&s, &h, "attendance").await?;
+    Ok(Json(json!({"clinic": d.clinic_name, "people": att::at_screen(&db, &d.clinic_id).await?})))
+}
+
+#[derive(Deserialize)]
+struct PinPress {
+    user_id: String,
+    pin: String,
+    what: att::Press,
+}
+
+async fn attendance_press(State(s): State<AppState>, h: HeaderMap, Json(b): Json<PinPress>) -> ApiResult<Json<Value>> {
+    let (_, db, d) = device(&s, &h, "attendance").await?;
+    let now = clinicflow_store::now_ms();
+    att::press_at_screen(&db, &d.clinic_id, &b.user_id, &b.pin, b.what, now).await?;
+    Ok(Json(json!({"at": now})))
 }
 
 async fn tv(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {

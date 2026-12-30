@@ -112,6 +112,8 @@ Nothing here is used by a clinic yet.
 | 71 | Daily counter, sync and super admin repairs | Built 2026-12-29. Billing any earlier visit, bills put aside, token slip, a second verifier in the lab, changing medicines and suppliers. A PC says when it is out of step, can be connected again, and sends and fetches files. Tried for real between two servers on PostgreSQL: work done on the PC while the cloud was off arrived after it came back. Super admin: more admins, change password, each company's PCs |
 | 72 | Two-step sign-in for super admin (same look as `my-account.html`) | Built 2026-12-30. Super admins › Two-step sign-in: a code from the phone after the password, eight codes for a lost phone, five wrong codes end the try. Another super admin can turn it off for someone who lost their phone; both are in Activity. Not forced: each super admin turns it on |
 | 73 | Share a lab report by link (mock-up at the end of `laboratory.html`) | Built 2026-12-30. Lab › a given report › Share: a private link for 7 days, opened without signing in, always the newest report. Staff can stop it; making, opening and stopping are in "Who opened". Only a hash of its code is kept, and the code is never sent in an address. Made in ClinicFlow online, not on a clinic PC |
+| 74 | Family members, referring doctors, scans by room, running text on the TV (mock-ups at the end of `patient-portal.html`, `lab-scan-lists.html`, `radiology.html`, `queue-tv-kiosk.html`) | Built 2026-12-30. Portal › Add a family member: name, age, gender on the signed-in number; the same name opens the record that is there; ten people on a number at most. Tests and prices, and Scans and rooms › Referring doctors: one list for both, details, not in use. Scans › By room: any day, every room with its scans by time, free rooms too. Settings › Devices › a TV › Settings: which doctors, and one line of up to 200 letters along the bottom |
+| 75 | Attendance screen with a PIN, and staff who never sign in (doc 13, 1.3; mock-up at the end of `attendance.html`) | Built 2026-12-30. Settings › Devices › Add attendance screen: a PC or tablet at the desk, opened once at `/attendance` with a code. Staff tap their name, type a 4-digit PIN, and check in or out; five wrong PINs and it waits 10 minutes. A manager gives the PIN in Staff › Shifts › the person; it is shown once and kept only as a hash. It is copied to the clinic's PCs, so the screen works there without internet. Settings › Staff › Can sign in, off: no email, no password, not counted in the plan's staff; role Support staff |
 
 ## Port of the whole current app
 
@@ -159,9 +161,6 @@ The "Not yet" notes in the table were true when each row was written; most have 
   the licence is not signed, so there is no limit on how long a PC works offline; PCs do not find each other on the
   local network by themselves.
 - **ABDM:** never tried against the real sandbox, only against our stand-in.
-- **Smaller:** adding a family member in the patient portal, a radiology day by room, a list
-  of referring doctors to manage, the running text line on the TV.
-- **Staff:** the attendance screen with PIN and staff who never sign in (doc 13).
 
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.
 - **Left out for good (decided 2026-12-24):** commission to outside referring doctors; medical ethics rules in India forbid doctors taking it.

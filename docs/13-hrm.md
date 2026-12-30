@@ -56,9 +56,9 @@ One large button on Today and in **My attendance**.
 
 A PC has no GPS; its browser guesses from Wi-Fi and can be far out. So the geofence is for phones. For cleaners and
 others without a phone, an admin can pair one PC or tablet at the desk as an **attendance screen** (the pairing TVs and
-kiosks already use): pick your name, type your PIN. It counts as inside because it stays in the clinic. Off unless
-turned on for the clinic (open question H-1). **Not built.** Until then a manager writes their time (Staff › Today › Add
-time), or turns *Checks in and out* off for them.
+kiosks already use): pick your name, type your PIN. It counts as inside because it stays in the clinic. A clinic has it
+only once a screen is paired. Built 2026-12-30: Settings › Devices › Add attendance screen; the PIN is given in Staff ›
+Shifts › the person. Five wrong PINs and it waits 10 minutes.
 
 ### 1.4 Forgotten check-out (force checkout)
 
@@ -111,8 +111,8 @@ Managers see the distance ("23 m, inside"), not a trail. Exact points are blanke
 
 Designation, department, join and leave dates, address, emergency contact, ID, bank details (sealed, shown masked),
 documents with expiry and a reminder 30 days before (medical and nursing council, lab licence, AERB, contract).
-**Staff who never sign in** can be added with *Can sign in* off; they do not use up the plan's staff limit. (Not built: for
-now they are added like other staff.)
+**Staff who never sign in** can be added with *Can sign in* off; they do not use up the plan's staff limit. Built
+2026-12-30: Settings › Staff › Can sign in; role Support staff.
 
 ## 4. Salary
 
@@ -200,7 +200,7 @@ Mock-ups are agreed before each step. Each step can go live alone.
 |---|---|---|
 | **1. Attendance** (built 2026-12-26, phones not tried yet) | Attendance place per clinic, Check in / out, force checkout, corrections, shifts, Staff › Today and Month, Excel, Android location | Outside is refused, inside works, on a real Android phone and iPhone; a forgotten check-out closes by itself and shows To review |
 | **2. Expenses** (built 2026-12-29) | Doc 14: every clinic expense, bill photo, monthly bills, profit | December's profit agrees with the accounts by hand |
-| **3. Leave and roster** (built 2026-12-29, without the attendance screen with PIN and staff who never sign in) | Leave, holidays, week grid, attendance screen with PIN, staff who never sign in | A doctor's approved leave stops booking |
+| **3. Leave and roster** (built 2026-12-29; the attendance screen with PIN and staff who never sign in on 2026-12-30) | Leave, holidays, week grid, attendance screen with PIN, staff who never sign in | A doctor's approved leave stops booking |
 | **4. Salary** (built 2026-12-29, no real month tried yet) | Pay set-up, advances, monthly run, payslips, salaries into Expenses | One real month agrees with the clinic's own sheet |
 | **5. Extras** | PF / ESI / tax rules, payslip on WhatsApp (needs a Meta template) | Checked by an accountant |
 

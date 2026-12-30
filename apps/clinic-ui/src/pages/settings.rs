@@ -835,6 +835,7 @@ struct StaffRow {
     last_login_at: Option<i64>,
     roles: Vec<GrantRow>,
     default_clinic: Option<String>,
+    can_sign_in: bool,
 }
 
 fn role_label(key: &str) -> &'static str {
@@ -874,7 +875,7 @@ fn StaffPart(company_admin: bool) -> impl IntoView {
                 <div class="list">{rows.into_iter().map(|s| {
                     let where_ = s.roles.iter().map(|g| format!("{}, {}", role_label(&g.role), clinic_name(&g.clinic_id))).collect::<Vec<_>>().join("; ");
                     let where_ = if where_.is_empty() { "No roles yet".to_owned() } else { where_ };
-                    let seen = s.last_login_at.map(|t| format!("Signed in {}", ago_text(t))).unwrap_or_else(|| "Not signed in yet".into());
+                    let seen = s.last_login_at.map(|t| format!("Signed in {}", ago_text(t))).unwrap_or_else(|| if s.can_sign_in { "Not signed in yet" } else { "Does not sign in" }.into());
                     let off = s.status != "active";
                     let row = s.clone();
                     view! {
@@ -906,10 +907,10 @@ fn StaffSheet(who: Option<StaffRow>, clinics: Vec<ClinicRow>, company_admin: boo
         Some(s) => json!({
             "name": s.name, "email": s.email, "phone": s.phone,
             "roles": s.roles.iter().map(|g| json!({"role": g.role, "clinic_id": g.clinic_id.clone().unwrap_or_default()})).collect::<Vec<_>>(),
-            "default_clinic": s.default_clinic.clone().unwrap_or_default(),
+            "default_clinic": s.default_clinic.clone().unwrap_or_default(), "signs_in": s.can_sign_in, "password": "",
         }),
         None => {
-            json!({"name": "", "email": "", "password": "", "roles": [{"role": "receptionist", "clinic_id": first_clinic}], "default_clinic": first_clinic})
+            json!({"name": "", "email": "", "password": "", "roles": [{"role": "receptionist", "clinic_id": first_clinic}], "default_clinic": first_clinic, "signs_in": true})
         }
     };
     let form = RwSignal::new(start);
@@ -934,7 +935,26 @@ fn StaffSheet(who: Option<StaffRow>, clinics: Vec<ClinicRow>, company_admin: boo
     let opens_opts: Vec<(String, String)> = clinics.iter().map(|c| (c.id.clone(), c.name.clone())).collect();
 
     let path = if is_new { "/admin/staff".to_owned() } else { format!("/admin/staff/{id}") };
-    let on_save = move |_| save(path.clone(), form.get_untracked(), busy, error, move |_| on_close.run(true));
+    let could = who.as_ref().is_some_and(|s| s.can_sign_in);
+    let signs_in = Memo::new(move |_| form.with(|f| f["signs_in"] == true));
+    // Off for someone new: they are most likely support staff.
+    Effect::new(move |was: Option<bool>| {
+        let on = signs_in.get();
+        if is_new && was == Some(!on) {
+            form.update(|f| {
+                let (from, to) = if on { ("support_staff", "receptionist") } else { ("receptionist", "support_staff") };
+                if f["roles"][0]["role"] == from {
+                    f["roles"][0]["role"] = json!(to);
+                }
+            });
+        }
+        on
+    });
+    let on_save = move |_| {
+        let mut body = form.get_untracked();
+        body["never_signs_in"] = json!(!signs_in.get_untracked());
+        save(path.clone(), body, busy, error, move |_| on_close.run(true));
+    };
     let id2 = id.clone();
     let toggle = move |_| {
         let id = id2.clone();
@@ -996,9 +1016,16 @@ fn StaffSheet(who: Option<StaffRow>, clinics: Vec<ClinicRow>, company_admin: boo
             <div class="sheet-body">
                 <div>
                     {text("Name", form, "name")}
-                    {text_with("Email", form, "email", "email", "They sign in with this.", Signal::derive(|| false))}
                     {text_with("Phone", form, "phone", "tel", "", Signal::derive(|| false))}
-                    {is_new.then(|| text_with("First password", form, "password", "text", "At least 8 characters. Give it to them; they can change it later.", Signal::derive(|| false)))}
+                    {tick("Can sign in", form, "signs_in")}
+                    {move || if signs_in.get() {
+                        view! {
+                            {text_with("Email", form, "email", "email", "They sign in with this.", Signal::derive(|| false))}
+                            {(!could).then(|| text_with("First password", form, "password", "text", "At least 8 characters. Give it to them; they can change it later.", Signal::derive(|| false)))}
+                        }.into_any()
+                    } else {
+                        view! { <p class="muted small">"For cleaners, helpers and others who only need attendance and salary. They do not count in your plan's staff."</p> }.into_any()
+                    }}
                 </div>
                 <div>
                     <span class="label">"Roles and where"</span>
@@ -1009,7 +1036,7 @@ fn StaffSheet(who: Option<StaffRow>, clinics: Vec<ClinicRow>, company_admin: boo
                 <div>
                     {select("Opens in", form, "default_clinic", opens_opts)}
                 </div>
-                {(!is_new).then(|| view! {
+                {could.then(|| view! {
                     <div>
                         <span class="label">"Password"</span>
                         <div class="grant two">
@@ -1019,10 +1046,12 @@ fn StaffSheet(who: Option<StaffRow>, clinics: Vec<ClinicRow>, company_admin: boo
                         <button class="btn ghost small" disabled=move || busy.get() on:click=lost_phone.clone()>"Lost their phone? Turn off two-step sign-in"</button>
                         {move || note.get().map(|n| view! { <p class="note ok">{n}</p> })}
                     </div>
+                })}
+                {(!is_new).then(|| view! {
                     <div>
-                        <span class="label">"Access"</span>
-                        <p class="muted small">{if access_on { "Turning access off signs them out at once. Their history stays." } else { "Their access is off. Turn it on to let them sign in again." }}</p>
-                        <div><button class="btn" class:danger=access_on disabled=move || busy.get() on:click=toggle.clone()>{if access_on { "Turn off access" } else { "Turn on access" }}</button></div>
+                        <span class="label">{if could { "Access" } else { "Still works here" }}</span>
+                        <p class="muted small">{if !could { "Turn this off when they leave. Their attendance and salary history stays." } else if access_on { "Turning access off signs them out at once. Their history stays." } else { "Their access is off. Turn it on to let them sign in again." }}</p>
+                        <div><button class="btn" class:danger=access_on disabled=move || busy.get() on:click=toggle.clone()>{match (could, access_on) { (true, true) => "Turn off access", (true, false) => "Turn on access", (false, true) => "Turn off", (false, false) => "Turn on" }}</button></div>
                     </div>
                 })}
                 <ErrorNote error=error/>

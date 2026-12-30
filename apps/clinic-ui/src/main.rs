@@ -37,9 +37,8 @@ fn main() {
     } else if path == "/connect" {
         // An AI assistant asks to act for a staff member.
         leptos::mount::mount_to_body(pages::assistants::ConnectApp);
-    } else if path == "/tv" || path == "/kiosk" {
-        // A paired waiting-room TV or check-in kiosk: no staff sign-in.
-        let kind = if path == "/tv" { screens::Kind::Tv } else { screens::Kind::Kiosk };
+    } else if let Some(kind) = screens::Kind::at(&path) {
+        // A paired waiting-room TV, check-in kiosk or attendance screen: no staff sign-in.
         leptos::mount::mount_to_body(move || leptos::view! { <screens::Screen kind=kind/> });
     } else if path == "/platform" || path.starts_with("/platform/") {
         leptos::mount::mount_to_body(platform::PlatformApp);

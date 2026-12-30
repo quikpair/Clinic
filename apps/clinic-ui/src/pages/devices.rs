@@ -58,6 +58,14 @@ struct WithCode {
     company: String,
 }
 
+fn kind_name(kind: &str) -> &'static str {
+    match kind {
+        "tv" => "TV",
+        "attendance" => "Attendance screen",
+        _ => "Kiosk",
+    }
+}
+
 /// Where a device opens ClinicFlow: this server's address.
 fn screen_link(kind: &str) -> String {
     let b = api::base();
@@ -67,6 +75,7 @@ fn screen_link(kind: &str) -> String {
 
 #[component]
 pub fn DevicesPart() -> impl IntoView {
+    let hrm = expect_context::<crate::app::Ctx>().session.with_untracked(|s| s.as_ref().is_some_and(|s| s.has("hrm")));
     let list = RwSignal::new(None::<Vec<Device>>);
     let clinics = RwSignal::new(Vec::<Clinic>::new());
     let doctors = RwSignal::new(Vec::<Practitioner>::new());
@@ -120,12 +129,14 @@ pub fn DevicesPart() -> impl IntoView {
             <div class="section spread">
                 <span class="section-title">"TVs and kiosks"</span>
                 <div class="toolbar">
+                    {hrm.then(|| view! { <button class="btn" on:click=move |_| adding.set(Some("attendance"))><Icon name="plus"/>"Add attendance screen"</button> })}
                     <button class="btn" on:click=move |_| adding.set(Some("kiosk"))><Icon name="plus"/>"Add kiosk"</button>
                     <button class="btn primary" on:click=move |_| adding.set(Some("tv"))><Icon name="plus"/>"Add TV"</button>
                 </div>
             </div>
             <p class="section muted small">
                 "A TV shows each doctor's tokens in the waiting room (no patient names). A kiosk lets patients with a booking check themselves in with their phone; in its settings you can also let it give tokens without a booking."
+                {hrm.then_some(" An attendance screen stays at the desk: staff without a phone check in there with a PIN.")}
             </p>
             {move || match list.get() {
                 None => loading(),
@@ -143,10 +154,10 @@ pub fn DevicesPart() -> impl IntoView {
                                 <div class="li">
                                     <span class="grow">
                                         <strong>{d.name.clone()}</strong>
-                                        <div class="sub">{format!("{}, {}", if d.kind == "tv" { "TV" } else { "Kiosk" }, d.clinic_name)}</div>
+                                        <div class="sub">{format!("{}, {}", kind_name(&d.kind), d.clinic_name)}</div>
                                     </span>
                                     <Badge tone=tone>{state}</Badge>
-                                    <button class="btn small" on:click=move |_| setting.set(Some(d3.clone()))>"Settings"</button>
+                                    {(d.kind != "attendance").then(|| view! { <button class="btn small" on:click=move |_| setting.set(Some(d3.clone()))>"Settings"</button> })}
                                     <button class="btn small" on:click=move |_| new_code(id.clone())>"New code"</button>
                                     <button class="btn small danger" on:click=move |_| remove(d2.clone())>"Remove"</button>
                                 </div>
@@ -173,7 +184,9 @@ pub fn DevicesPart() -> impl IntoView {
 #[component]
 fn AddDevice(kind: &'static str, clinics: Vec<Clinic>, doctors: Vec<Practitioner>, on_close: Callback<()>, on_added: Callback<WithCode>) -> impl IntoView {
     let first = clinics.first().map(|c| c.id.clone()).unwrap_or_default();
-    let form = RwSignal::new(json!({"clinic_id": first, "name": if kind == "tv" { "Waiting room TV" } else { "Front desk kiosk" }}));
+    let form = RwSignal::new(
+        json!({"clinic_id": first, "name": match kind { "tv" => "Waiting room TV", "attendance" => "Attendance at the desk", _ => "Front desk kiosk" }}),
+    );
     let picked = RwSignal::new(Vec::<String>::new());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
@@ -190,7 +203,7 @@ fn AddDevice(kind: &'static str, clinics: Vec<Clinic>, doctors: Vec<Practitioner
         });
     };
     view! {
-        <Sheet title=if kind == "tv" { "Add TV" } else { "Add kiosk" } on_close=on_close>
+        <Sheet title=match kind { "tv" => "Add TV", "attendance" => "Add attendance screen", _ => "Add kiosk" } on_close=on_close>
             <div class="sheet-body">
                 <ErrorNote error=error/>
                 {text("Name", form, "name")}
@@ -305,11 +318,15 @@ fn KioskSheet(d: Device, doctors: Vec<Practitioner>, on_close: Callback<bool>) -
 
 #[component]
 fn CodeSheet(c: WithCode, on_close: Callback<()>) -> impl IntoView {
-    let kind = if c.data.kind == "tv" { "tv" } else { "kiosk" };
+    let (kind, thing) = match c.data.kind.as_str() {
+        "tv" => ("tv", "TV"),
+        "attendance" => ("attendance", "PC or tablet at the desk"),
+        _ => ("kiosk", "kiosk tablet"),
+    };
     view! {
         <Sheet title=format!("Pair {}", c.data.name) on_close=on_close>
             <div class="sheet-body">
-                <p>"On the " {if kind == "tv" { "TV" } else { "kiosk tablet" }} ", open:"</p>
+                <p>"On the " {thing} ", open:"</p>
                 <p><strong class="mono">{screen_link(kind)}</strong></p>
                 <p>"Type the clinic account and this code. It works once, for 10 minutes."</p>
                 <dl class="facts">
