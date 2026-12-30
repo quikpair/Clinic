@@ -187,6 +187,7 @@ pub fn TestsPart() -> impl IntoView {
                 }
             }}
         </div>
+        <ReferrersPart/>
         {move || open.get().map(|t| view! { <TestSheet test=t.clone() all=tests.get_untracked().unwrap_or_default() on_close=close/> })}
     }
 }
@@ -523,6 +524,7 @@ pub fn ScansPart() -> impl IntoView {
                 }).collect_view().into_any()
             })}
         </div>
+        <ReferrersPart/>
         {move || open.get().map(|s| view! { <ScanSheet scan=s on_close=close/> })}
         {move || room.get().map(|r| view! { <RoomSheet room=r clinics=rooms.get_untracked().map(|r| r.clinics).unwrap_or_default() on_close=close/> })}
     }
@@ -631,6 +633,89 @@ fn RoomSheet(room: Option<Room>, clinics: Vec<Clinic>, on_close: Callback<bool>)
             </div>
             <div class="sheet-foot">
                 {(!is_new).then(|| view! { <button class="btn ghost" disabled=move || busy.get() on:click=remove>"Remove room"</button> })}
+                <button class="btn" on:click=move |_| on_close.run(false)>"Cancel"</button>
+                <button class="btn primary" disabled=move || busy.get() on:click=on_save>{if is_new { "Add" } else { "Save changes" }}</button>
+            </div>
+        </Sheet>
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Referrer {
+    id: String,
+    name: String,
+    qualification: Option<String>,
+    hospital: Option<String>,
+    phone: Option<String>,
+    is_active: i64,
+}
+
+/// Outside doctors who send patients: one list for the lab and the scans. New names typed on an order come here too.
+#[component]
+fn ReferrersPart() -> impl IntoView {
+    let list = RwSignal::new(None::<Vec<Referrer>>);
+    let error = RwSignal::new(None::<String>);
+    let open = RwSignal::new(None::<Option<Referrer>>);
+    let reload = move || load("/referring-doctors", list, error);
+    reload();
+    let close = Callback::new(move |changed: bool| {
+        set_timeout(move || open.set(None), std::time::Duration::ZERO);
+        if changed {
+            reload();
+        }
+    });
+    view! {
+        <div class="panel">
+            <div class="section spread">
+                <span class="section-title grow">"Referring doctors"</span>
+                <span class="row-end"><button class="btn" on:click=move |_| open.set(Some(None))><Icon name="plus"/>"Add a doctor"</button></span>
+            </div>
+            <ErrorNote error=error/>
+            {move || list.get().map(|all| if all.is_empty() {
+                view! { <Empty title="No referring doctors" hint="Doctors typed on a lab or scan order are added here."/> }.into_any()
+            } else {
+                view! { <div class="list">{all.into_iter().map(|d| {
+                    let line = [&d.qualification, &d.hospital, &d.phone].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ");
+                    let (name, off) = (d.name.clone(), d.is_active == 0);
+                    view! {
+                        <button class="li" on:click=move |_| open.set(Some(Some(d.clone())))>
+                            <span class="grow"><strong>{name}</strong><div class="sub">{line}</div></span>
+                            {off.then(|| view! { <Badge tone="plain">"Not in use"</Badge> })}
+                        </button>
+                    }
+                }).collect_view()}</div> }.into_any()
+            })}
+        </div>
+        {move || open.get().map(|d| view! { <ReferrerSheet doctor=d on_close=close/> })}
+    }
+}
+
+#[component]
+fn ReferrerSheet(doctor: Option<Referrer>, on_close: Callback<bool>) -> impl IntoView {
+    let is_new = doctor.is_none();
+    let title = doctor.as_ref().map(|d| d.name.clone()).unwrap_or_else(|| "Add a referring doctor".into());
+    let path = doctor.as_ref().map(|d| format!("/referring-doctors/{}", d.id)).unwrap_or_else(|| "/referring-doctors".into());
+    let form = RwSignal::new(match &doctor {
+        Some(d) => json!({"name": d.name, "qualification": d.qualification.clone().unwrap_or_default(), "hospital": d.hospital.clone().unwrap_or_default(),
+            "phone": d.phone.clone().unwrap_or_default(), "is_active": d.is_active == 1}),
+        None => json!({"name": "", "qualification": "", "hospital": "", "phone": "", "is_active": true}),
+    });
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let on_save = move |_| save(path.clone(), form.get_untracked(), busy, error, move |_| on_close.run(true));
+    view! {
+        <Sheet title=title on_close=Callback::new(move |_| on_close.run(false))>
+            <div class="sheet-body">
+                <div>
+                    {text("Name", form, "name")}
+                    {text("Qualification", form, "qualification")}
+                    {text("Hospital or clinic", form, "hospital")}
+                    {text("Phone", form, "phone")}
+                    {(!is_new).then(|| tick("In use (shows when a new order is made)", form, "is_active"))}
+                </div>
+                <ErrorNote error=error/>
+            </div>
+            <div class="sheet-foot">
                 <button class="btn" on:click=move |_| on_close.run(false)>"Cancel"</button>
                 <button class="btn primary" disabled=move || busy.get() on:click=on_save>{if is_new { "Add" } else { "Save changes" }}</button>
             </div>

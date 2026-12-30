@@ -18,6 +18,8 @@ pub fn routes() -> Router<AppState> {
         .route("/lab/rules", get(rules).post(save_rules))
         .route("/lab/worklist", get(worklist))
         .route("/lab/referring-doctors", get(referring))
+        .route("/referring-doctors", get(referrers).post(referrer_add))
+        .route("/referring-doctors/{id}", post(referrer_save))
         .route("/lab/orders", post(register))
         .route("/lab/orders/{id}", get(order))
         .route("/lab/orders/{id}/cancel", post(cancel))
@@ -127,6 +129,26 @@ async fn worklist(a: Auth, Query(q): Query<Wl>) -> ApiResult<Json<Value>> {
     let stages: Vec<Value> =
         lab::STAGES.iter().map(|(k, label)| json!({"key": k, "label": label, "count": counts.iter().find(|c| c.0 == *k).map(|c| c.1).unwrap_or(0)})).collect();
     Ok(Json(json!({"data": cards, "stages": stages})))
+}
+
+/// Lab and scans share one list, so whoever keeps the tests or the scans keeps it.
+fn list_keeper(a: &Auth) -> Result<(), ApiError> {
+    keeper(a).or_else(|_| super::radiology::keeper(a))
+}
+
+async fn referrers(a: Auth) -> ApiResult<Json<Value>> {
+    list_keeper(&a)?;
+    ok(lab::referrers(&a.db).await?)
+}
+
+async fn referrer_add(a: Auth, Json(r): Json<lab::ReferrerInput>) -> ApiResult<Json<Value>> {
+    list_keeper(&a)?;
+    ok(json!({"id": lab::save_referrer(&a.db, None, &r).await?}))
+}
+
+async fn referrer_save(a: Auth, Path(id): Path<String>, Json(r): Json<lab::ReferrerInput>) -> ApiResult<Json<Value>> {
+    list_keeper(&a)?;
+    ok(json!({"id": lab::save_referrer(&a.db, Some(&id), &r).await?}))
 }
 
 async fn referring(a: Auth) -> ApiResult<Json<Value>> {

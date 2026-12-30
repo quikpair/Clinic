@@ -123,6 +123,20 @@ struct Room {
     modalities: String,
 }
 
+/// One room's day.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct RoomDay {
+    name: String,
+    scans: Vec<BookedScan>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct BookedScan {
+    #[serde(flatten)]
+    card: Card,
+    ends_at: i64,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Slot {
     starts_at: i64,
@@ -193,7 +207,31 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
     let open = RwSignal::new(None::<String>);
     let adding = RwSignal::new(false);
     let desk = role(&["radiology_technician", "radiologist"]);
+    // The day by room, beside the stages.
+    let by_room = RwSignal::new(false);
+    let day = RwSignal::new(crate::util::today_iso());
+    let rooms = RwSignal::new(None::<Vec<RoomDay>>);
+    let load_day = move || {
+        let d = day.get_untracked();
+        spawn_local(async move {
+            let r = api::get::<Data<Vec<RoomDay>>>(&format!("/radiology/day?date={}", q(&d))).await;
+            // Another day was picked meanwhile.
+            if day.try_get_untracked().as_ref() != Some(&d) {
+                return;
+            }
+            match r {
+                Ok(r) => rooms.set(Some(r.data)),
+                Err(e) => {
+                    ctx.check(&e);
+                    error.set(Some(e));
+                }
+            }
+        })
+    };
     let load = move || {
+        if by_room.get_untracked() {
+            load_day();
+        }
         let url = format!("/radiology/worklist?stage={}&search={}", stage.get_untracked(), q(&search.get_untracked()));
         spawn_local(async move {
             match api::get::<Worklist>(&url).await {
@@ -215,6 +253,13 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
         stage.track();
         load();
     });
+    Effect::new(move |_| {
+        day.track();
+        if by_room.get() {
+            rooms.set(None);
+            load_day();
+        }
+    });
     crate::live::refresh(&["scan_orders", "scan_exams", "scan_reports", "payments", "invoices"], 60, load);
     let reload = Callback::new(move |_| load());
     view! {
@@ -224,23 +269,33 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
                     let key = s.key.clone();
                     let k2 = s.key.clone();
                     view! {
-                        <button class="tab" role="radio" aria-checked=move || (stage.get() == key).to_string() class:on=move || stage.get() == k2
-                            on:click=move |_| { search.set(String::new()); open.set(None); stage.set(s.key.clone()); }>
+                        <button class="tab" role="radio" aria-checked=move || (!by_room.get() && stage.get() == key).to_string() class:on=move || !by_room.get() && stage.get() == k2
+                            on:click=move |_| { search.set(String::new()); open.set(None); by_room.set(false); stage.set(s.key.clone()); }>
                             {s.label.clone()}<span class="count">{s.count}</span>
                         </button>
                     }
                 }).collect_view()}
+                <button class="tab" role="radio" aria-checked=move || by_room.get().to_string() class:on=move || by_room.get()
+                    on:click=move |_| { search.set(String::new()); open.set(None); by_room.set(true); }>"By room"</button>
             </div>
             <div class="toolbar">
+                {move || by_room.get().then(|| view! {
+                    <input class="input" style="width:auto" type="date" aria-label="Day" prop:value=move || day.get()
+                        on:change=move |ev| { let d = event_target_value(&ev); if !d.is_empty() { open.set(None); day.set(d); } }/>
+                })}
                 <input class="input grow" type="search" placeholder="Scan a slip barcode, or search scan no., MRN, name, phone" aria-label="Search scans"
                     prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev))
-                    on:keydown=move |ev| if ev.key() == "Enter" { load(); }/>
+                    on:keydown=move |ev| if ev.key() == "Enter" { by_room.set(false); load(); }/>
                 {role(&["radiologist"]).then(|| view! { <button class="btn" on:click=move |_| on_lists.run(())>"Scans and rooms"</button> })}
                 {desk.then(|| view! { <button class="btn primary" on:click=move |_| adding.set(true)><Icon name="plus"/>"New scan"</button> })}
             </div>
             <ErrorNote error=error/>
             <div class="lab-split" style="--cols:76px minmax(180px,1.6fr) minmax(140px,1fr) minmax(180px,2fr) minmax(110px,1fr) 120px" class:has-open=move || open.get().is_some()>
-                <div class="panel lab-list">
+                {move || if by_room.get() { view! { <div class="room-day lab-list">{move || match rooms.get() {
+                    None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
+                    Some(r) if r.is_empty() => view! { <div class="panel"><Empty title="No scan rooms" hint="A radiologist adds them in Scans and rooms."/></div> }.into_any(),
+                    Some(r) => r.into_iter().map(|r| view! { <RoomPanel r=r open=open/> }).collect_view().into_any(),
+                }}</div> }.into_any() } else { view! { <div class="panel lab-list">
                     {move || match cards.get() {
                         None => view! { <p class="section muted">"Loading…"</p> }.into_any(),
                         Some(list) if list.is_empty() => view! { <Empty title="Nothing here" hint="Scans move here as their work moves on."/> }.into_any(),
@@ -272,13 +327,14 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
                             </div>
                         }.into_any(),
                     }}
-                </div>
+                </div> }.into_any() }}
                 {move || open.get().map(|id| view! { <ExamPanel id=id close=Callback::new(move |_| open.set(None)) reload=reload/> })}
             </div>
             <Show when=move || adding.get()>
                 <NewScan on_close=Callback::new(move |made: Option<String>| {
                     adding.set(false);
                     if let Some(id) = made {
+                        by_room.set(false);
                         stage.set("book".into());
                         open.set(Some(id));
                         load();
@@ -286,6 +342,37 @@ fn ScansWork(on_lists: Callback<()>) -> impl IntoView {
                 })/>
             </Show>
         </div>
+    }
+}
+
+/// A room and its scans by time; a tap opens the scan.
+#[component]
+fn RoomPanel(r: RoomDay, open: RwSignal<Option<String>>) -> impl IntoView {
+    view! {
+        <section class="panel">
+            <div class="section spread"><h2 class="section-title grow">{r.name}</h2>
+                <span class="muted small">{match r.scans.len() { 0 => "Free all day".to_owned(), 1 => "1 scan".to_owned(), n => format!("{n} scans") }}</span></div>
+            <div class="list">
+                {r.scans.into_iter().map(|s| {
+                    let (id, id2) = (s.card.id.clone(), s.card.id.clone());
+                    let (tone, state) = match s.card.status.as_str() {
+                        "in_progress" => ("info", "Scanning"),
+                        "done" => ("warn", "To report"),
+                        "reported" => ("ok", "Signed"),
+                        _ if s.card.priority == "urgent" => ("bad", "Urgent"),
+                        _ => ("plain", ""),
+                    };
+                    view! {
+                        <button class="li" class:sel=move || open.get().as_deref() == Some(id2.as_str()) on:click=move |_| open.set(Some(id.clone()))>
+                            <span class="grow"><strong>{who(&s.card)}</strong>
+                                <div class="sub">{format!("{} to {}", clock(s.card.starts_at.unwrap_or_default()), clock(s.ends_at))}</div>
+                                <div class="sub">{s.card.scan.clone()}</div></span>
+                            {(!state.is_empty()).then(|| view! { <Badge tone=tone>{state}</Badge> })}
+                        </button>
+                    }
+                }).collect_view()}
+            </div>
+        </section>
     }
 }
 

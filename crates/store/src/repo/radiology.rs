@@ -599,6 +599,53 @@ fn stage_sql(stage: &str) -> (&'static str, &'static str, usize) {
     }
 }
 
+/// One room's day: its scans by time.
+#[derive(Debug, Clone, Serialize)]
+pub struct RoomDay {
+    pub id: String,
+    pub clinic_id: String,
+    pub name: String,
+    pub scans: Vec<BookedScan>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BookedScan {
+    #[serde(flatten)]
+    pub card: Card,
+    pub ends_at: i64,
+}
+
+/// A day by room (today's "schedule"): every room, free ones too, and a removed room while it still has scans that day.
+pub async fn day_by_room(db: &Db, day: &str) -> Result<Vec<RoomDay>> {
+    provision(db).await?;
+    let from = midnight(day)?;
+    let of_day = "e.deleted_at IS NULL AND e.status <> 'cancelled' AND e.starts_at >= ? AND e.starts_at < ?";
+    let cards: Vec<Card> =
+        sqlx::query_as(&db.sql(&format!("{CARD} WHERE {of_day} ORDER BY e.starts_at, e.id"))).bind(from).bind(from + 86_400_000).fetch_all(db.pool()).await?;
+    let places: Vec<(String, Option<String>, i64)> =
+        sqlx::query_as(&db.sql(&format!("SELECT e.id, e.room_id, e.duration_minutes FROM scan_exams e WHERE {of_day}")))
+            .bind(from)
+            .bind(from + 86_400_000)
+            .fetch_all(db.pool())
+            .await?;
+    let rooms: Vec<(String, String, String, Option<i64>)> =
+        sqlx::query_as("SELECT id, clinic_id, name, deleted_at FROM scan_rooms ORDER BY clinic_id, sort, name").fetch_all(db.pool()).await?;
+    let mut out: Vec<RoomDay> = Vec::new();
+    for (id, clinic_id, name, removed) in rooms {
+        let mut scans = Vec::new();
+        for c in &cards {
+            let Some((_, _, minutes)) = places.iter().find(|p| p.0 == c.id && p.1.as_deref() == Some(id.as_str())) else { continue };
+            let mut card = c.clone();
+            card.age = card.birth_date.as_deref().and_then(|b| super::patients::age_on(b, &today()));
+            scans.push(BookedScan { ends_at: card.starts_at.unwrap_or(from) + minutes * MINUTE, card });
+        }
+        if removed.is_none() || !scans.is_empty() {
+            out.push(RoomDay { id, clinic_id, name, scans });
+        }
+    }
+    Ok(out)
+}
+
 /// Counts per stage and the scans in one stage. `search` matches the scan no. (slip barcode), order no., MRN, name, phone.
 pub async fn worklist(db: &Db, stage: &str, search: Option<&str>) -> Result<(Vec<(String, i64)>, Vec<Card>)> {
     provision(db).await?;

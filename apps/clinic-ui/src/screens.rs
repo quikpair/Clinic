@@ -116,6 +116,8 @@ struct Column {
 struct TvData {
     clinic: String,
     columns: Vec<Column>,
+    #[serde(default)]
+    ticker: Option<String>,
 }
 
 /// A short two-note tone when a token is called (no music).
@@ -200,6 +202,14 @@ fn Tv(on_unpaired: Callback<()>) -> impl IntoView {
                     }).collect_view().into_any()
                 })}
             </div>
+            // Kept apart from the tokens, so a call does not start the text again.
+            {
+                let line = Memo::new(move |_| data.with(|d| d.as_ref().and_then(|d| d.ticker.clone())));
+                move || line.get().map(|t| {
+                    let secs = 14 + t.chars().count() / 6;
+                    view! { <p class="tv-run"><span style=format!("animation-duration:{secs}s")>{t}</span></p> }
+                })
+            }
         </main>
     }
 }

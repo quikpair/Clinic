@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
         .route("/portal/{slug}/sign-in", post(sign_in))
         .route("/portal/{slug}/sign-out", post(sign_out))
         .route("/portal/{slug}/me", get(me))
+        .route("/portal/{slug}/people", post(add_person))
         .route("/portal/{slug}/people/{id}", get(overview))
         .route("/portal/{slug}/people/{id}/pay", post(pay))
         .route("/portal/{slug}/people/{id}/reports/{kind}/{report}", get(report))
@@ -142,6 +143,12 @@ async fn set_choices(State(s): State<AppState>, Path(slug): Path<String>, h: Hea
 async fn me(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let (db, phone) = patient(&s, &slug, &h).await?;
     ok(json!({"people": portal::people(&db, &phone).await?}))
+}
+
+async fn add_person(State(s): State<AppState>, Path(slug): Path<String>, h: HeaderMap, Json(n): Json<portal::NewPerson>) -> ApiResult<Json<Value>> {
+    let (db, phone) = patient(&s, &slug, &h).await?;
+    let id = portal::add_person(&db, &phone, &n).await?;
+    ok(json!({"id": id, "people": portal::people(&db, &phone).await?}))
 }
 
 async fn overview(State(s): State<AppState>, Path((slug, id)): Path<(String, String)>, h: HeaderMap) -> ApiResult<Json<Value>> {

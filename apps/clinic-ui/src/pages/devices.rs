@@ -24,6 +24,16 @@ struct Device {
     last_seen_at: Option<i64>,
     #[serde(default)]
     kiosk: Option<Rules>,
+    #[serde(default)]
+    tv: Option<TvRules>,
+}
+
+/// What a TV shows.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+struct TvRules {
+    doctors: Vec<String>,
+    #[serde(default)]
+    ticker: Option<String>,
 }
 
 /// What a kiosk may do.
@@ -136,7 +146,7 @@ pub fn DevicesPart() -> impl IntoView {
                                         <div class="sub">{format!("{}, {}", if d.kind == "tv" { "TV" } else { "Kiosk" }, d.clinic_name)}</div>
                                     </span>
                                     <Badge tone=tone>{state}</Badge>
-                                    {(d.kind == "kiosk").then(|| view! { <button class="btn small" on:click=move |_| setting.set(Some(d3.clone()))>"Settings"</button> })}
+                                    <button class="btn small" on:click=move |_| setting.set(Some(d3.clone()))>"Settings"</button>
                                     <button class="btn small" on:click=move |_| new_code(id.clone())>"New code"</button>
                                     <button class="btn small danger" on:click=move |_| remove(d2.clone())>"Remove"</button>
                                 </div>
@@ -151,8 +161,10 @@ pub fn DevicesPart() -> impl IntoView {
                 on_close=Callback::new(move |_| adding.set(None))
                 on_added=Callback::new(move |c: WithCode| { adding.set(None); code.set(Some(c)); reload(); })/>
         })}
-        {move || setting.get().map(|d| view! {
-            <KioskSheet d=d doctors=doctors.get_untracked() on_close=Callback::new(move |saved: bool| { setting.set(None); if saved { reload(); } })/>
+        {move || setting.get().map(|d| {
+            let on_close = Callback::new(move |saved: bool| { setting.set(None); if saved { reload(); } });
+            let doctors = doctors.get_untracked();
+            if d.kind == "tv" { view! { <TvSheet d=d doctors=doctors on_close=on_close/> }.into_any() } else { view! { <KioskSheet d=d doctors=doctors on_close=on_close/> }.into_any() }
         })}
         {move || code.get().map(|c| view! { <CodeSheet c=c on_close=Callback::new(move |_| code.set(None))/> })}
     }
@@ -219,6 +231,39 @@ fn DoctorTicks(title: &'static str, doctors: Vec<Practitioner>, clinic: Signal<S
                 }).collect_view()
             }}
         </fieldset>
+    }
+}
+
+/// A TV's settings: which doctors, and the running text.
+#[component]
+fn TvSheet(d: Device, doctors: Vec<Practitioner>, on_close: Callback<bool>) -> impl IntoView {
+    let r = d.tv.clone().unwrap_or_default();
+    let form = RwSignal::new(json!({"ticker": r.ticker.unwrap_or_default()}));
+    let picked = RwSignal::new(r.doctors);
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let (id, clinic) = (d.id, d.clinic_id);
+    let keep = move |_| {
+        let mut body = form.get_untracked();
+        body["doctors"] = json!(picked.get_untracked());
+        save(format!("/devices/{id}/tv"), body, busy, error, move |_| on_close.run(true));
+    };
+    let clinic = Signal::derive(move || clinic.clone());
+    view! {
+        <Sheet title=d.name on_close=Callback::new(move |()| on_close.run(false))>
+            <div class="sheet-body">
+                <ErrorNote error=error/>
+                <div>
+                    {text("Running text along the bottom", form, "ticker")}
+                    <p class="muted small">"One line, e.g. the clinic's hours. Leave it empty for none. The TV shows a change within a minute."</p>
+                </div>
+                <DoctorTicks title="Doctors on this TV" doctors=doctors clinic=clinic picked=picked/>
+            </div>
+            <div class="sheet-foot">
+                <button class="btn" on:click=move |_| on_close.run(false)>"Cancel"</button>
+                <button class="btn primary" disabled=move || busy.get() on:click=keep>"Save"</button>
+            </div>
+        </Sheet>
     }
 }
 
