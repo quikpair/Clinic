@@ -48,6 +48,7 @@ pub mod queue;
 pub mod radiology;
 pub mod reminders;
 pub mod report_email;
+pub mod report_links;
 pub mod reports;
 pub mod reservations;
 pub mod sale_returns;

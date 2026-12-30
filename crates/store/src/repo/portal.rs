@@ -336,6 +336,11 @@ fn text(v: &Value) -> Option<String> {
 /// Open the newest given report of a lab order or a scan.
 pub async fn report(db: &Db, phone: &str, patient_id: &str, kind: &str, id: &str) -> Result<Opened> {
     allowed(db, phone, patient_id).await?;
+    opened(db, patient_id, kind, id, "on the portal").await
+}
+
+/// The report itself, for someone already let in; `how` says in "Who opened" how they got here.
+pub(super) async fn opened(db: &Db, patient_id: &str, kind: &str, id: &str, how: &str) -> Result<Opened> {
     let sql = match kind {
         "lab" => {
             "SELECT r.snapshot, r.status, r.released_at FROM lab_reports r JOIN lab_orders o ON o.id = r.lab_order_id WHERE o.id = ? AND o.patient_id = ? \
@@ -371,7 +376,7 @@ pub async fn report(db: &Db, phone: &str, patient_id: &str, kind: &str, id: &str
         })
         .collect();
     let title = text(&v["scan"]).unwrap_or_else(|| "Lab report".into());
-    patient_record::log_access(db, patient_id, None, "portal", Some(&format!("{title} opened by the patient on the portal"))).await?;
+    patient_record::log_access(db, patient_id, None, "portal", Some(&format!("{title} opened by the patient {how}"))).await?;
     Ok(Opened {
         title,
         patient: text(&v["patient"]).unwrap_or_default(),

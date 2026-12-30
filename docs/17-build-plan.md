@@ -111,6 +111,7 @@ Nothing here is used by a clinic yet.
 | 70 | Leave, holidays, roster, staff record, salary (doc 13 steps 3 and 4) | Built 2026-12-29. **Attendance** also shows the week ahead, one's own leave and salary slips. **Staff:** Leave (answer, give, holidays, kinds), Roster, Records (dates, bank account sealed, documents with a reminder 30 days before they run out), Salary (pay from a month on, advances, the month from draft to approved to paid, slip as PDF). Approving closes the month. Salary is for company admins and accountants, is never copied to clinic PCs, and is in no export or AI answer. No real clinic month was compared yet |
 | 71 | Daily counter, sync and super admin repairs | Built 2026-12-29. Billing any earlier visit, bills put aside, token slip, a second verifier in the lab, changing medicines and suppliers. A PC says when it is out of step, can be connected again, and sends and fetches files. Tried for real between two servers on PostgreSQL: work done on the PC while the cloud was off arrived after it came back. Super admin: more admins, change password, each company's PCs |
 | 72 | Two-step sign-in for super admin (same look as `my-account.html`) | Built 2026-12-30. Super admins › Two-step sign-in: a code from the phone after the password, eight codes for a lost phone, five wrong codes end the try. Another super admin can turn it off for someone who lost their phone; both are in Activity. Not forced: each super admin turns it on |
+| 73 | Share a lab report by link (mock-up at the end of `laboratory.html`) | Built 2026-12-30. Lab › a given report › Share: a private link for 7 days, opened without signing in, always the newest report. Staff can stop it; making, opening and stopping are in "Who opened". Only a hash of its code is kept, and the code is never sent in an address. Made in ClinicFlow online, not on a clinic PC |
 
 ## Port of the whole current app
 
@@ -158,7 +159,7 @@ The "Not yet" notes in the table were true when each row was written; most have 
   the licence is not signed, so there is no limit on how long a PC works offline; PCs do not find each other on the
   local network by themselves.
 - **ABDM:** never tried against the real sandbox, only against our stand-in.
-- **Smaller:** a link to share a lab report, adding a family member in the patient portal, a radiology day by room, a list
+- **Smaller:** adding a family member in the patient portal, a radiology day by room, a list
   of referring doctors to manage, the running text line on the TV.
 - **Staff:** the attendance screen with PIN and staff who never sign in (doc 13).
 

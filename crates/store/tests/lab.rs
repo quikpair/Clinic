@@ -10,6 +10,7 @@ use clinicflow_store::repo::doctors::{self, ClinicFee, DoctorInput};
 use clinicflow_store::repo::encounters::{self, CheckIn};
 use clinicflow_store::repo::lab::{self, NewOrder, ResultIn};
 use clinicflow_store::repo::patients::{self, NewPatient};
+use clinicflow_store::repo::report_links;
 use clinicflow_store::repo::{admin, setup};
 
 async fn company() -> (Db, String, String, std::path::PathBuf) {
@@ -129,6 +130,8 @@ async fn lab_order_to_report() {
     .unwrap();
     assert_eq!(o.card.status, "to_verify");
 
+    assert!(report_links::make(&db, &order_id, "u1").await.is_err(), "nothing to share before the report is given");
+
     // Verify: not by the person who typed them.
     assert!(lab::verify(&db, &order_id, "u1").await.is_err());
     let o = lab::verify(&db, &order_id, "u2").await.unwrap();
@@ -141,6 +144,8 @@ async fn lab_order_to_report() {
     let seen = lab::of_patient(&db, &p.id, 5).await.unwrap();
     let abn = seen[0].abnormal.clone().unwrap();
     assert!(abn.contains("HbA1c 7.9 H") && abn.contains("Haemoglobin 11.0 L"), "{abn}");
+
+    let link = report_links::make(&db, &order_id, "u2").await.unwrap();
 
     // Amend: a new version, the old one superseded.
     assert!(lab::amend(&db, &order_id, &[], "  ", "u2").await.is_err());
@@ -156,6 +161,21 @@ async fn lab_order_to_report() {
     let p2 = lab::printed(&db, &r2.id).await.unwrap();
     assert_eq!((p1["replaced"].as_bool(), p1["letterhead"]["clinic"].as_str()), (Some(true), Some("Main")));
     assert_eq!((p2["version"].as_i64(), p2["reason"].as_str(), p2["replaced"].as_bool()), (Some(2), Some("Typing mistake"), Some(false)));
+
+    // The link shared before the change opens the corrected report. Only a hash of its code is kept.
+    let kept: String = sqlx::query_scalar("SELECT token_hash FROM report_links").fetch_one(db.pool()).await.unwrap();
+    assert_ne!(kept, link.token);
+    let seen = report_links::open(&db, &link.token).await.unwrap();
+    assert!(seen.corrected && seen.rows.iter().any(|r| r.name == "Haemoglobin" && r.value.starts_with("12.4")));
+    assert!(report_links::open(&db, "wrong").await.is_err() && report_links::open(&db, &kept).await.is_err());
+    // An old one ends, and so does one that was stopped.
+    let late = report_links::make(&db, &order_id, "u2").await.unwrap();
+    assert_eq!(report_links::working(&db, &order_id).await.unwrap(), 2);
+    let q = db.sql("UPDATE report_links SET expires_at = 1 WHERE token_hash = ?");
+    sqlx::query(&q).bind(&kept).execute(db.pool()).await.unwrap();
+    assert!(report_links::open(&db, &link.token).await.is_err() && report_links::open(&db, &late.token).await.is_ok());
+    report_links::stop(&db, &order_id, "u2").await.unwrap();
+    assert!(report_links::open(&db, &late.token).await.is_err());
 
     // Walk-in with an outside doctor typed in: billed and paid at the lab.
     let pay = serde_json::from_value(serde_json::json!({"method": "cash"})).unwrap();
