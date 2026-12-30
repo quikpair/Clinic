@@ -134,6 +134,69 @@ pub async fn people(db: &Db, phone: &str) -> Result<Vec<Person>> {
     Ok(rows.into_iter().map(|(id, name, mrn)| Person { id, name: patients::shown_name(&name), mrn }).collect())
 }
 
+/// At most this many people on one number, so nobody fills the clinic's list from a phone.
+const FAMILY_MOST: usize = 10;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewPerson {
+    pub name: String,
+    pub gender: String,
+    /// `YYYY-MM-DD`, or the age in years.
+    #[serde(default)]
+    pub birth_date: Option<String>,
+    #[serde(default)]
+    pub age: Option<i64>,
+}
+
+/// Someone in the family adds another person on their own number (today's "add patient"). The same name again opens the
+/// record that is there. Only for a number the clinic already knows.
+pub async fn add_person(db: &Db, phone: &str, n: &NewPerson) -> Result<String> {
+    let name = n.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() || name.chars().count() > 120 {
+        return Err(StoreError::Invalid("Write the full name".into()));
+    }
+    if !["male", "female", "other"].contains(&n.gender.as_str()) {
+        return Err(StoreError::Invalid("Choose male, female or other".into()));
+    }
+    let born = n.birth_date.as_deref().map(str::trim).filter(|b| !b.is_empty());
+    let known = match (born, n.age) {
+        (Some(b), _) => patients::age_on(b, &today()).is_some_and(|a| a <= 130),
+        (None, Some(a)) => (0..=130).contains(&a),
+        (None, None) => false,
+    };
+    if !known {
+        return Err(StoreError::Invalid("Give the date of birth, or the age in years".into()));
+    }
+    let family = people(db, phone).await?;
+    let Some(first) = family.first() else {
+        return Err(StoreError::Conflict("Ask the clinic to register you first".into()));
+    };
+    if let Some(p) = family.iter().find(|p| p.name.to_lowercase() == name.to_lowercase()) {
+        return Ok(p.id.clone());
+    }
+    if family.len() >= FAMILY_MOST {
+        return Err(StoreError::Conflict("This number has many people already. Ask the clinic to add more.".into()));
+    }
+    let q = db.sql("SELECT registered_clinic_id FROM patients WHERE id = ?");
+    let mut clinic: Option<String> = sqlx::query_scalar(&q).bind(&first.id).fetch_one(db.pool()).await?;
+    if clinic.is_none() {
+        clinic = sqlx::query_scalar("SELECT id FROM clinics WHERE deleted_at IS NULL ORDER BY id LIMIT 1").fetch_optional(db.pool()).await?;
+    }
+    let new = patients::NewPatient {
+        name,
+        phone: Some(phone.to_owned()),
+        gender: Some(n.gender.clone()),
+        birth_date: born.map(str::to_owned),
+        age: n.age,
+        ..Default::default()
+    };
+    let mut tx = db.begin().await?;
+    let made = patients::create(&mut tx, &new, clinic.as_deref(), None).await?;
+    patient_record::log_in(&mut tx, &made.id, None, "portal", Some("Added by the family on the portal")).await?;
+    tx.commit().await?;
+    Ok(made.id)
+}
+
 /// This patient, if the phone may see them.
 pub async fn allowed(db: &Db, phone: &str, patient_id: &str) -> Result<()> {
     if people(db, phone).await?.iter().any(|p| p.id == patient_id) { Ok(()) } else { Err(StoreError::NotFound) }

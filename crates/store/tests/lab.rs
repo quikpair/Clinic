@@ -199,6 +199,26 @@ async fn lab_order_to_report() {
     tx.commit().await.unwrap();
     assert_eq!((reg.bill.total, reg.bill.balance), (100_000, 0));
     assert_eq!(lab::referring_doctors(&db).await.unwrap().len(), 1);
+
+    // The list is looked after: details, no doubles, and one not in use is no longer offered.
+    let mut menon = lab::ReferrerInput {
+        name: "dr. menon".into(),
+        qualification: Some("MD".into()),
+        hospital: Some(" ".into()),
+        phone: Some("0483 270 0000".into()),
+        is_active: true,
+    };
+    assert!(lab::save_referrer(&db, None, &menon).await.is_err(), "already in the list");
+    let known = lab::referrers(&db).await.unwrap().remove(0);
+    menon.name = "Dr. R. Menon".into();
+    assert_eq!(lab::save_referrer(&db, Some(&known.id), &menon).await.unwrap(), known.id);
+    let now = lab::referrers(&db).await.unwrap().remove(0);
+    assert_eq!((now.name.as_str(), now.qualification.as_deref(), now.hospital), ("Dr. R. Menon", Some("MD"), None));
+    menon.is_active = false;
+    lab::save_referrer(&db, Some(&known.id), &menon).await.unwrap();
+    assert!(lab::referring_doctors(&db).await.unwrap().is_empty() && lab::referrers(&db).await.unwrap().len() == 1);
+    menon.name = " ".into();
+    assert!(lab::save_referrer(&db, None, &menon).await.is_err() && lab::save_referrer(&db, Some("nobody"), &menon).await.is_err());
     let o = lab::order(&db, &reg.order_id).await.unwrap();
     assert_eq!(o.card.doctor.as_deref(), Some("Dr. Menon"));
     lab::collect(&db, &reg.order_id, Some("u1")).await.unwrap();

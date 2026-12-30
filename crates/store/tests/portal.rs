@@ -60,6 +60,31 @@ async fn patients_see_only_their_own() {
     assert_eq!(people.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [me.as_str()], "not the person this phone is a contact for");
     assert!(matches!(portal::overview(&db, PHONE, &other).await, Err(StoreError::NotFound)));
 
+    // Someone else in the family, on the same number. The same name again is the same person.
+    let person = |v: serde_json::Value| -> portal::NewPerson { serde_json::from_value(v).unwrap() };
+    let baby = person(serde_json::json!({"name": " Baby  Amina ", "gender": "female", "age": 0}));
+    let id = portal::add_person(&db, PHONE, &baby).await.unwrap();
+    assert_eq!(portal::add_person(&db, PHONE, &baby).await.unwrap(), id);
+    let family = portal::people(&db, PHONE).await.unwrap();
+    assert!(family.len() == people.len() + 1 && family.iter().any(|p| p.id == id && p.name == "Baby Amina" && !p.mrn.is_empty()));
+    assert!(portal::overview(&db, PHONE, &id).await.unwrap().visits.is_empty());
+    assert!(portal::add_person(&db, "+919811199999", &baby).await.is_err(), "a number the clinic does not know");
+    for bad in [
+        serde_json::json!({"name": " ", "gender": "male", "age": 4}),
+        serde_json::json!({"name": "Ali", "gender": "x", "age": 4}),
+        serde_json::json!({"name": "Ali", "gender": "male"}),
+        serde_json::json!({"name": "Ali", "gender": "male", "age": 200}),
+        serde_json::json!({"name": "Ali", "gender": "male", "birth_date": "2999-01-01"}),
+    ] {
+        assert!(portal::add_person(&db, PHONE, &person(bad)).await.is_err());
+    }
+    for n in family.len()..10 {
+        portal::add_person(&db, PHONE, &person(serde_json::json!({"name": format!("Person {n}"), "gender": "other", "birth_date": "2001-02-03"})))
+            .await
+            .unwrap();
+    }
+    assert!(portal::add_person(&db, PHONE, &person(serde_json::json!({"name": "One More", "gender": "male", "age": 4}))).await.is_err());
+
     let o = portal::overview(&db, PHONE, &me).await.unwrap();
     assert!(o.reports.iter().any(|r| r.kind == "lab" && r.id == order));
     let r = portal::report(&db, PHONE, &me, "lab", &order).await.unwrap();

@@ -76,7 +76,7 @@ async fn rooms(a: Auth) -> ApiResult<Json<Value>> {
     ok(rooms)
 }
 
-fn keeper(a: &Auth) -> Result<(), ApiError> {
+pub(super) fn keeper(a: &Auth) -> Result<(), ApiError> {
     need(a, Permission::ScanCatalog)
 }
 

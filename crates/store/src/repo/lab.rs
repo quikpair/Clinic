@@ -483,6 +483,70 @@ pub struct ReferringDoctor {
     pub commission_value: i64,
 }
 
+/// The list to look after, with those not in use.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct KeptReferrer {
+    pub id: String,
+    pub name: String,
+    pub qualification: Option<String>,
+    pub hospital: Option<String>,
+    pub phone: Option<String>,
+    pub is_active: i64,
+}
+
+pub async fn referrers(db: &Db) -> Result<Vec<KeptReferrer>> {
+    let q = "SELECT id, name, qualification, hospital, phone, is_active FROM referring_doctors WHERE deleted_at IS NULL ORDER BY is_active DESC, name";
+    Ok(sqlx::query_as(q).fetch_all(db.pool()).await?)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReferrerInput {
+    pub name: String,
+    pub qualification: Option<String>,
+    pub hospital: Option<String>,
+    pub phone: Option<String>,
+    pub is_active: bool,
+}
+
+/// Add an outside doctor (`id` = None) or change one. Old orders keep the name they were printed with.
+pub async fn save_referrer(db: &Db, id: Option<&str>, r: &ReferrerInput) -> Result<String> {
+    let short = |v: &Option<String>, what: &str| match v.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned) {
+        Some(t) if t.chars().count() > 120 => Err(StoreError::Invalid(format!("{what} is too long"))),
+        t => Ok(t),
+    };
+    let name = short(&Some(r.name.clone()), "The name")?.ok_or_else(|| StoreError::Invalid("Write the doctor's name".into()))?;
+    let (qualification, hospital, phone) = (short(&r.qualification, "Qualification")?, short(&r.hospital, "Hospital")?, short(&r.phone, "Phone")?);
+    let same = referrers(db).await?;
+    if id.is_some_and(|id| !same.iter().any(|d| d.id == id)) {
+        return Err(StoreError::NotFound);
+    }
+    if same.iter().any(|d| Some(d.id.as_str()) != id && d.name.to_lowercase() == name.to_lowercase() && d.hospital == hospital) {
+        return Err(StoreError::Conflict("This doctor is already in the list".into()));
+    }
+    let mut cols = vec![
+        ("name", V::T(Some(&name))),
+        ("qualification", V::T(qualification.as_deref())),
+        ("hospital", V::T(hospital.as_deref())),
+        ("phone", V::T(phone.as_deref())),
+        ("is_active", V::N(Some(i64::from(r.is_active)))),
+    ];
+    let mut tx = db.begin().await?;
+    let id = match id {
+        Some(id) => {
+            update(&mut tx, "referring_doctors", id, &cols).await?;
+            id.to_owned()
+        }
+        None => {
+            let id = new_id();
+            cols.extend([("commission_type", V::T(Some("percent"))), ("commission_value", V::N(Some(0))), ("created_at", V::N(Some(now_ms())))]);
+            insert(&mut tx, "referring_doctors", &id, &cols).await?;
+            id
+        }
+    };
+    tx.commit().await?;
+    Ok(id)
+}
+
 pub async fn referring_doctors(db: &Db) -> Result<Vec<ReferringDoctor>> {
     Ok(sqlx::query_as(
         "SELECT id, name, qualification, hospital, phone, commission_type, commission_value FROM referring_doctors WHERE is_active = 1 AND deleted_at IS NULL ORDER BY name",

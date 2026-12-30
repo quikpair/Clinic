@@ -183,6 +183,8 @@ pub fn Portal() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let people = RwSignal::new(None::<Vec<Person>>);
     let ready = RwSignal::new(false);
+    // Whose records to open first: someone just added.
+    let start = RwSignal::new(None::<String>);
     crate::portal_push::manifest();
     spawn_local(async move {
         match api::get::<Data<Info>>(&path("")).await {
@@ -234,7 +236,7 @@ pub fn Portal() -> impl IntoView {
                     </section>
                 }.into_any(),
                 (true, Some(p)) => view! {
-                    <Records people=p booking=info.with_untracked(|i| i.as_ref().is_some_and(|i| i.booking)) on_signed_out=Callback::new(move |_| { keep(None); people.set(None); })/>
+                    <Records people=p start=start.get_untracked() on_family=Callback::new(move |(id, p): (String, Vec<Person>)| { start.set(Some(id)); people.set(Some(p)); }) booking=info.with_untracked(|i| i.as_ref().is_some_and(|i| i.booking)) on_signed_out=Callback::new(move |_| { keep(None); people.set(None); })/>
                     <footer class="row-end">
                         <button class="btn small" on:click=move |_| sign_out(true)>"Sign out on all phones"</button>
                         <button class="btn small" on:click=move |_| sign_out(false)>"Sign out"</button>
@@ -428,9 +430,69 @@ fn Choose() -> impl IntoView {
     }
 }
 
+/// Someone else in the family, on the same number.
 #[component]
-fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> impl IntoView {
-    let who = RwSignal::new(people[0].id.clone());
+fn AddPerson(done: Callback<(String, Vec<Person>)>, on_signed_out: Callback<()>) -> impl IntoView {
+    let open = RwSignal::new(false);
+    let (name, age, gender) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(String::new()));
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let add = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let Ok(years) = age.get_untracked().trim().parse::<i64>() else { return error.set(Some("Write the age in whole years; 0 for a baby".into())) };
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            let body = json!({"name": name.get_untracked(), "gender": gender.get_untracked(), "age": years});
+            match api::post::<Data<Added>>(&path("/people"), body).await {
+                Ok(a) => done.run((a.data.id, a.data.people)),
+                Err(e) if e == api::SIGNED_OUT => on_signed_out.run(()),
+                Err(e) => {
+                    error.set(Some(e));
+                    busy.set(false);
+                }
+            }
+        });
+    };
+    view! {
+        <Show when=move || open.get() fallback=move || view! { <div class="row-end"><button class="btn small" on:click=move |_| open.set(true)>"Add a family member"</button></div> }>
+            <section class="panel section">
+                <h2>"Add a family member"</h2>
+                <form class="portal-form" on:submit=add>
+                    <div class="field"><label for="fam-name">"Full name"</label>
+                        <input id="fam-name" class="input" required maxlength="120" autocomplete="off" prop:value=move || name.get() on:input=move |e| name.set(event_target_value(&e))/></div>
+                    <div class="field"><label for="fam-age">"Age in years"</label>
+                        <input id="fam-age" class="input" required inputmode="numeric" autocomplete="off" prop:value=move || age.get() on:input=move |e| age.set(event_target_value(&e))/></div>
+                    <div class="field"><label for="fam-gender">"Gender"</label>
+                        <select id="fam-gender" class="input" required on:change=move |e| gender.set(event_target_value(&e))>
+                            <option value="">"Choose"</option><option value="female">"Female"</option><option value="male">"Male"</option><option value="other">"Other"</option>
+                        </select></div>
+                    <ErrorNote error=error/>
+                    <div class="row-end">
+                        <button class="btn" type="button" on:click=move |_| { error.set(None); open.set(false) }>"Cancel"</button>
+                        <button class="btn primary" disabled=move || busy.get()>"Add"</button>
+                    </div>
+                </form>
+            </section>
+        </Show>
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Added {
+    id: String,
+    people: Vec<Person>,
+}
+
+#[component]
+fn Records(
+    people: Vec<Person>,
+    start: Option<String>,
+    on_family: Callback<(String, Vec<Person>)>,
+    booking: bool,
+    on_signed_out: Callback<()>,
+) -> impl IntoView {
+    let who = RwSignal::new(start.filter(|s| people.iter().any(|p| p.id == *s)).unwrap_or_else(|| people[0].id.clone()));
     let tab = RwSignal::new("home".to_string());
     let data = RwSignal::new(None::<Overview>);
     let opened = RwSignal::new(None::<Opened>);
@@ -550,6 +612,7 @@ fn Records(people: Vec<Person>, booking: bool, on_signed_out: Callback<()>) -> i
     view! {
         {(names.len() > 1).then(|| view! { <Chips options=names.clone() selected=who label="Whose records"/> })}
         {(names.len() == 1).then(|| view! { <p class="muted">{format!("{}, {}", people[0].name, people[0].mrn)}</p> })}
+        <AddPerson done=on_family on_signed_out=on_signed_out/>
         <Tabs options=vec![("home".into(), "Home".into()), ("visits".into(), "Visits".into()), ("reports".into(), "Reports".into()), ("documents".into(), "Documents".into()), ("bills".into(), "Bills".into())] selected=tab label="Show"/>
         <ErrorNote error=error/>
         {move || {
