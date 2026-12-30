@@ -28,6 +28,12 @@ pub fn day_of(ms: i64) -> String {
     format!("{:04}-{:02}-{:02}", ist.year(), ist.month() as u8, ist.day())
 }
 
+/// `2026-12-30-1305`, clinic time: for file names, which then sort by time.
+pub fn local_stamp(ms: i64) -> String {
+    let ist = time::OffsetDateTime::from_unix_timestamp(ms / 1000 + 19_800).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    format!("{}-{:02}{:02}{:02}", day_of(ms), ist.hour(), ist.minute(), ist.second())
+}
+
 /// Midnight IST of a `YYYY-MM-DD` day, in Unix ms (0 when the day does not parse).
 pub fn day_ms(day: &str) -> i64 {
     let p = |r: std::ops::Range<usize>| day.get(r).and_then(|x| x.parse::<i64>().ok());
@@ -118,6 +124,11 @@ impl Db {
             .connect(&url)
             .await?;
         Ok(Db { pool, backend, device_id: device_id.into(), clock: Arc::new(Mutex::new(Clock::default())), live: Arc::new(Live::new(now_ms())), actor: None })
+    }
+
+    /// Only the first `n` migrations: the tables as an older ClinicFlow had them, for restoring its backup.
+    pub(crate) async fn migrate_tenant_to(&self, n: i64) -> Result<()> {
+        migrate::run(self, &migrate::TENANT[..migrate::TENANT.len().min(n.max(1) as usize)]).await
     }
 
     pub async fn migrate_tenant(&self) -> Result<()> {

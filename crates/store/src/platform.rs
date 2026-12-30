@@ -509,6 +509,26 @@ impl Tenants {
         }
     }
 
+    /// A clinic PC that lost power while its clinic was being set up or restored: take the half-made one away, so the
+    /// first screen is there again. Nobody has worked in it. A database still in use stays (no FORCE).
+    pub async fn clear_unfinished(&self, files: &std::path::Path) -> Result<usize> {
+        let mut cleared = 0;
+        for t in self.list().await?.into_iter().filter(|t| t.status == "setting_up") {
+            let (Some(server), name) = (self.places().server.clone(), database_for(&t.slug)) else { continue };
+            if t.database_kind != "own" || !valid_schema(&name) {
+                continue;
+            }
+            self.forget(&t.id).await;
+            drop_in(&server, &format!("DROP DATABASE IF EXISTS {name}")).await?;
+            let q = self.control().sql("DELETE FROM tenants WHERE id = ? AND status = 'setting_up'");
+            sqlx::query(&q).bind(&t.id).execute(self.control().pool()).await?;
+            let _ = std::fs::remove_dir_all(files.join(&t.slug));
+            tracing::warn!(company = %t.slug, "a set-up that did not finish was cleared");
+            cleared += 1;
+        }
+        Ok(cleared)
+    }
+
     async fn tenant_by_id(&self, id: &str) -> Result<Tenant> {
         sqlx::query_as(&self.control().sql(&format!("SELECT {TENANT_COLS} FROM tenants WHERE id = ?")))
             .bind(id)
@@ -534,6 +554,17 @@ impl Tenants {
     /// Make a company's database, then fill it with `fill` (a new company's first clinic and owner, or a clinic PC's
     /// first copy from the cloud). If anything fails, the company and what was made for it are removed again.
     pub async fn create_with<F, Fut>(&self, slug: &str, name: &str, modules: &str, wa_limit: i64, place: &Place, fill: F) -> Result<Tenant>
+    where
+        F: FnOnce(Db) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        self.create_at(slug, name, modules, wa_limit, place, crate::sync::schema_version(), fill).await
+    }
+
+    /// [`Tenants::create_with`], where `fill` finds the tables of an older ClinicFlow (a backup); they are brought up
+    /// to date after it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn create_at<F, Fut>(&self, slug: &str, name: &str, modules: &str, wa_limit: i64, place: &Place, schema: i64, fill: F) -> Result<Tenant>
     where
         F: FnOnce(Db) -> Fut,
         Fut: std::future::Future<Output = Result<()>>,
@@ -572,8 +603,19 @@ impl Tenants {
         }
         let setup = async {
             let t = self.tenant_by_id(&id).await?;
-            let db = self.db(&t).await?;
-            fill(db).await?;
+            if schema < crate::sync::schema_version() {
+                let old = self.open(&t).await?;
+                let filled = async {
+                    old.migrate_tenant_to(schema).await?;
+                    fill(old.clone()).await
+                }
+                .await;
+                old.close().await;
+                filled?;
+                self.db(&t).await?;
+            } else {
+                fill(self.db(&t).await?).await?;
+            }
             sqlx::query(&self.control().sql("UPDATE tenants SET status = 'active' WHERE id = ?")).bind(&id).execute(self.control().pool()).await?;
             Ok::<_, StoreError>(())
         }

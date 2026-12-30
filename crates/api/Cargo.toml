@@ -23,6 +23,10 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["fs"] }
 # Already in the tree through axum: sends an export file as it is read.
 tokio-util = { version = "0.7", features = ["io"] }
+# Already in the tree through axum: takes a backup file as it arrives.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Clinic PCs find each other on the clinic network.
+mdns-sd = "0.23"
 tracing.workspace = true
 sha2.workspace = true
 hmac.workspace = true

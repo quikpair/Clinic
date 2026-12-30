@@ -40,6 +40,7 @@ mod staff;
 pub(crate) mod stock;
 mod sync;
 mod tasks;
+pub mod this_pc;
 pub(crate) mod transfers;
 mod whatsapp;
 
@@ -84,6 +85,7 @@ pub(crate) fn api() -> Router<AppState> {
         .merge(platform::routes())
         .merge(setup::routes())
         .merge(sync::routes())
+        .merge(this_pc::routes())
         .merge(admin::routes())
         .merge(patients::routes())
         .merge(doctors::routes())

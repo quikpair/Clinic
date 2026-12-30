@@ -93,3 +93,8 @@ Turning a module **off** hides it and blocks writes; data stays. Turning it back
 Same as the Billing app (its docs/19): a device activates by signing in, by activation key, or by offline code. The
 server returns an Ed25519-signed licence (tenant, device, modules, limits, renew-by, grace-until). Verified on every
 start and hourly, offline too; renews silently when online. Expired → read-only after grace.
+
+**Built 2026-12-30** (`crates/store/src/licence.rs`) for PCs connected to ClinicFlow online: signed at every sync round,
+30 days, then the PC only shows until it syncs. The signing key is made on first use and sealed in the control database
+(`push_keys`, id `licence`); a PC keeps the public half from its first round. Connecting again takes the key anew. Not
+built: activation codes for a clinic kept only on a PC, which has no limit.

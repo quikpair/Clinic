@@ -88,3 +88,12 @@ share / a "Google Drive for desktop" folder), `platform` (our bucket).
 - Health board turns red when no backup has left the clinic in 48 h.
 
 Same as Billing app docs/31 and docs/38, so code and UX can follow what already works there.
+
+## A clinic PC's own backup (built 2026-12-30)
+
+For a clinic kept only on a PC (`crates/store/src/backup.rs`, Settings › This PC). One file, `clinicflow-<account>-<time>.cfbackup`:
+every table as rows of plain values, then every uploaded file, sealed in pieces with XChaCha20-Poly1305 under a key from
+the password (Argon2id). A file cut short or changed does not open. Secrets locked with the PC's own key are opened into
+the backup and locked again with the new PC's key. Sign-ins are left out. The file is read back once before it gets its
+name. Restore: only on a PC without a clinic; a backup from an older ClinicFlow is brought up to date, one from a newer is
+refused. A PC connected to ClinicFlow online needs none: connect another PC instead.

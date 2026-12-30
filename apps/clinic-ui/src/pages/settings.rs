@@ -38,6 +38,7 @@ enum Part {
     Export,
     Plan,
     Sync,
+    ThisPc,
 }
 
 impl Part {
@@ -66,6 +67,7 @@ impl Part {
             Part::Export => "Export data",
             Part::Plan => "Plan",
             Part::Sync => "Cloud sync",
+            Part::ThisPc => "This PC",
         }
     }
 }
@@ -147,10 +149,19 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
         })
         .collect();
     let part = RwSignal::new(parts[0]);
+    // Only the desktop app has a PC of its own to look after.
+    let parts = RwSignal::new(parts);
+    if company_admin {
+        spawn_local(async move {
+            if api::get::<Value>("/this-pc").await.is_ok() {
+                parts.update(|p| p.push(Part::ThisPc));
+            }
+        });
+    }
     view! {
         <div class="settings">
             <nav class="set-nav" aria-label="Settings">
-                {parts.into_iter().map(|p| view! {
+                {move || parts.get().into_iter().map(|p| view! {
                     <button class="set-item" class:on=move || part.get() == p aria-current=move || (part.get() == p).then_some("page") on:click=move |_| part.set(p)>
                         {p.label()}
                     </button>
@@ -181,6 +192,7 @@ pub fn Settings(company_admin: bool) -> impl IntoView {
                     Part::Abdm => view! { <super::abdm::AbdmPart/> }.into_any(),
                     Part::Plan => view! { <super::plan::PlanPart/> }.into_any(),
                     Part::Sync => view! { <super::sync::CloudSync/> }.into_any(),
+                    Part::ThisPc => view! { <super::this_pc::ThisPcPart/> }.into_any(),
                 }}
             </div>
         </div>

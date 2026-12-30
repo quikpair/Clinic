@@ -115,6 +115,11 @@ pub async fn run_once(tenants: &Tenants, t: &Tenant, db: &Db) -> Result<Option<R
             sync::set_state(db, "last.ok_at", &now_ms().to_string()).await?;
             sync::set_state(db, "last.error", "").await?;
             sync::set_state(db, "last.removed", "").await?;
+            if let Some(l) = &r.licence
+                && let Err(e) = clinicflow_store::licence::keep(db, &t.slug, l).await
+            {
+                tracing::warn!(error = %e, "licence not taken");
+            }
             if let Some(m) = &r.modules
                 && tenants.follow_modules(t, m).await?
             {

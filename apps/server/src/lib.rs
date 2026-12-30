@@ -202,10 +202,15 @@ pub async fn run(a: Options) -> std::io::Result<()> {
 
     // Desktop app: keep a connected clinic PC in step with ClinicFlow online (doc 03).
     if a.first_run_setup {
+        if let Err(e) = tenants.clear_unfinished(&a.data.join("files")).await {
+            tracing::warn!(error = %e, "a set-up that did not finish could not be cleared");
+        }
         tokio::spawn(clinicflow_api::sync::forever(tenants.clone(), a.data.join("files")));
+        tokio::spawn(clinicflow_api::routes::this_pc::backups_forever(tenants.clone(), a.data.join("files")));
     }
 
     let max_discount_pct = std::env::var("MAX_DISCOUNT_PCT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
+    let here = tenants.clone();
     let app = router(AppState {
         tenants,
         whatsapp,
@@ -220,6 +225,13 @@ pub async fn run(a: Options) -> std::io::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind(&a.listen).await?;
     tracing::info!("ClinicFlow listening on http://{}", a.listen);
+    // Desktop app, open to the clinic network: other PCs find it by itself.
+    let _seen = if a.first_run_setup && !a.listen.starts_with("127.") {
+        let name = here.list().await.ok().and_then(|l| l.into_iter().next()).map(|t| t.name).unwrap_or_else(|| "Clinic PC".into());
+        listener.local_addr().ok().and_then(|at| clinicflow_api::routes::this_pc::announce(&name, at.port()))
+    } else {
+        None
+    };
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

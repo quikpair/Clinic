@@ -46,6 +46,7 @@ pub mod staff;
 pub mod stock;
 pub mod sync;
 pub mod tasks;
+pub mod this_pc;
 pub mod today;
 pub mod transfers;
 pub mod vitals;

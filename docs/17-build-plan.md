@@ -114,6 +114,7 @@ Nothing here is used by a clinic yet.
 | 73 | Share a lab report by link (mock-up at the end of `laboratory.html`) | Built 2026-12-30. Lab › a given report › Share: a private link for 7 days, opened without signing in, always the newest report. Staff can stop it; making, opening and stopping are in "Who opened". Only a hash of its code is kept, and the code is never sent in an address. Made in ClinicFlow online, not on a clinic PC |
 | 74 | Family members, referring doctors, scans by room, running text on the TV (mock-ups at the end of `patient-portal.html`, `lab-scan-lists.html`, `radiology.html`, `queue-tv-kiosk.html`) | Built 2026-12-30. Portal › Add a family member: name, age, gender on the signed-in number; the same name opens the record that is there; ten people on a number at most. Tests and prices, and Scans and rooms › Referring doctors: one list for both, details, not in use. Scans › By room: any day, every room with its scans by time, free rooms too. Settings › Devices › a TV › Settings: which doctors, and one line of up to 200 letters along the bottom |
 | 75 | Attendance screen with a PIN, and staff who never sign in (doc 13, 1.3; mock-up at the end of `attendance.html`) | Built 2026-12-30. Settings › Devices › Add attendance screen: a PC or tablet at the desk, opened once at `/attendance` with a code. Staff tap their name, type a 4-digit PIN, and check in or out; five wrong PINs and it waits 10 minutes. A manager gives the PIN in Staff › Shifts › the person; it is shown once and kept only as a hash. It is copied to the clinic's PCs, so the screen works there without internet. Settings › Staff › Can sign in, off: no email, no password, not counted in the plan's staff; role Support staff |
+| 76 | Clinic PCs: their work on the Activity page, backup and restore, a signed licence, finding each other (docs 02 §6, 03 §10, 04; mock-up at the end of `cloud-sync.html`) | Built 2026-12-30. **Activity:** each sync round also sends the PC's change log, except pay and staff papers. **Settings › This PC** (desktop app, company admin): for a clinic kept only on that PC, a backup of everything, patient documents too, in one file locked with a password, by hand or daily (the last 14 kept); it is read back once before it counts. First run › Restore backup, on a PC without a clinic, also from an older version. **Licence:** ClinicFlow online signs (Ed25519) what a connected PC may use and until when, new at every round; after 30 days without a round the PC shows everything and changes nothing until it syncs; everybody is told in the last 10 days. A clinic kept only on a PC has no limit. **Finding:** Let other devices use this PC, then on another PC Sign in › Change server › Find in this clinic (mDNS) |
 
 ## Port of the whole current app
 
@@ -157,9 +158,6 @@ Order of the port, each with its screens from the agreed mock-ups:
 The "Not yet" notes in the table were true when each row was written; most have been done since. The daily work of today's app is ported; this list is what is not
 (checked again against the old app on 2026-12-29).
 
-- **Clinic PCs:** the cloud's Activity page does not show work done on a PC; no backup or restore from the PC's own screen;
-  the licence is not signed, so there is no limit on how long a PC works offline; PCs do not find each other on the
-  local network by themselves.
 - **ABDM:** never tried against the real sandbox, only against our stand-in.
 
 - **Pharmacy:** purchase requests are left out on purpose: any stock keeper can write a draft order and large ones wait for approval.

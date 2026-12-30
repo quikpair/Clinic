@@ -14,13 +14,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// One setup at a time, so two clicks never make two companies.
-static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/setup", get(status).post(setup)).route("/setup/connect", post(connect))
 }
 
-async fn needed(s: &AppState) -> ApiResult<bool> {
+pub(super) async fn needed(s: &AppState) -> ApiResult<bool> {
     Ok(s.first_run_setup && s.tenants.list().await?.is_empty())
 }
 

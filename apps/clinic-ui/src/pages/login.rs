@@ -168,7 +168,8 @@ fn SignIn() -> impl IntoView {
                         <div class="field">
                             <label for="server">"Server"</label>
                             <input id="server" class="input" placeholder="http://192.168.1.20:7420" prop:value=move || server.get() on:input=move |ev| server.set(event_target_value(&ev))/>
-                            <span class="hint">"The clinic hub on your network, or leave empty for ClinicFlow cloud."</span>
+                            <span class="hint">"A PC in the clinic, or leave empty for this device's own."</span>
+                            {api::in_desktop_app().then(|| view! { <Nearby server=server/> })}
                         </div>
                     </Show>
                     <ErrorNote error=error/>
@@ -183,5 +184,46 @@ fn SignIn() -> impl IntoView {
                 </form>
             </div>
         </div>
+    }
+}
+
+#[derive(Clone, Deserialize)]
+struct Near {
+    name: String,
+    address: String,
+}
+
+#[derive(Deserialize)]
+struct Found {
+    data: Vec<Near>,
+}
+
+/// PCs on the clinic network that let others use them.
+#[component]
+fn Nearby(server: RwSignal<String>) -> impl IntoView {
+    let found = RwSignal::new(None::<Vec<Near>>);
+    let (busy, error) = (RwSignal::new(false), RwSignal::new(None::<String>));
+    let look = move |_| {
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::own_get::<Found>("/nearby").await {
+                Ok(f) => found.set(Some(f.data)),
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <div class="toolbar"><button class="btn small" type="button" disabled=move || busy.get() on:click=look>{move || if busy.get() { "Looking…" } else { "Find in this clinic" }}</button></div>
+        <ErrorNote error=error/>
+        {move || found.get().map(|f| if f.is_empty() {
+            view! { <p class="muted small" role="status">"None found. On the main PC open Settings, This PC, and let other devices use it. Both must be on the same Wi-Fi."</p> }.into_any()
+        } else {
+            view! { <div class="list">{f.into_iter().map(|n| {
+                let a = n.address.clone();
+                view! { <button class="li" type="button" on:click=move |_| server.set(a.clone())><span class="grow"><strong>{n.name}</strong><div class="sub">{n.address}</div></span></button> }
+            }).collect_view()}</div> }.into_any()
+        })}
     }
 }

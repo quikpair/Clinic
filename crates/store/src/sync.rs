@@ -39,7 +39,6 @@ const LOCAL_ONLY: &[&str] = &[
 ];
 
 /// Pay and staff papers never leave the database they were written in: a PC at the front desk must not hold them.
-#[cfg(test)]
 const PRIVATE: &[&str] = &["staff_profiles", "staff_documents", "staff_pay", "staff_advances", "payroll_runs", "payroll_lines"];
 
 /// MRNs the cloud reserves for a PC at a time, and when the PC asks for more.
@@ -80,6 +79,13 @@ impl Table {
 
 /// Every synced table of this database (those with `updated_by_device`), by name.
 pub async fn tables(db: &Db) -> Result<BTreeMap<String, Table>> {
+    let mut all = every_table(db).await?;
+    all.retain(|name, t| !LOCAL_ONLY.contains(&name.as_str()) && t.int("updated_by_device").is_some() && t.int("synced_at").is_some());
+    Ok(all)
+}
+
+/// Every table of this database, by name.
+pub(crate) async fn every_table(db: &Db) -> Result<BTreeMap<String, Table>> {
     let cols: Vec<(String, String, String, i64)> = match db.backend() {
         Backend::Postgres => {
             sqlx::query_as(
@@ -113,7 +119,6 @@ pub async fn tables(db: &Db) -> Result<BTreeMap<String, Table>> {
     }
     Ok(all
         .into_iter()
-        .filter(|(name, (t, _))| !LOCAL_ONLY.contains(&name.as_str()) && t.int("updated_by_device").is_some() && t.int("synced_at").is_some())
         .map(|(name, (mut t, mut pk))| {
             pk.sort();
             t.pk = pk.into_iter().map(|(_, c)| c).collect();
@@ -799,6 +804,33 @@ pub struct PushBody {
     /// WhatsApp jobs queued on the PC; the cloud sends them (only it holds the WhatsApp connection).
     #[serde(default)]
     pub jobs: Vec<Job>,
+    /// Who did what on the PC, for Settings › Activity online.
+    #[serde(default)]
+    pub log: Vec<LogLine>,
+}
+
+/// One line of the change log, as it was written on the PC.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, sqlx::FromRow)]
+pub struct LogLine {
+    pub id: String,
+    pub hlc: i64,
+    pub table_name: String,
+    pub row_id: String,
+    pub op: String,
+    pub data: String,
+    pub user_id: Option<String>,
+}
+
+/// How far the PC's change log is online: the clock value of the last line sent.
+const LOG_CURSOR: &str = "push.log";
+
+/// PC: its own lines after `since`, oldest first. What is never synced (pay, staff documents) is not told either.
+async fn log_after(db: &Db, since: i64) -> Result<Vec<LogLine>> {
+    let not = PRIVATE.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(", ");
+    let q = db.sql(&format!(
+        "SELECT id, hlc, table_name, row_id, op, data, user_id FROM change_log WHERE device_id = ? AND hlc > ? AND table_name NOT IN ({not}) ORDER BY hlc, id LIMIT {PAGE}"
+    ));
+    Ok(sqlx::query_as(&q).bind(db.device_id()).bind(since).fetch_all(db.pool()).await?)
 }
 
 /// An outbox job handed from a PC to the cloud.
@@ -839,6 +871,9 @@ pub struct PullReply {
     /// What the company may use, as set by super admin; the PC follows it.
     #[serde(default)]
     pub modules: Option<String>,
+    /// What the PC may use and until when, signed.
+    #[serde(default)]
+    pub licence: Option<crate::licence::Signed>,
 }
 
 fn same_schema(schema: i64) -> Result<()> {
@@ -872,6 +907,26 @@ pub async fn serve_push(db: &Db, node: &Node, body: &PushBody) -> Result<Applied
         }
         let payload: Value = serde_json::from_str(&j.payload).map_err(|_| StoreError::Invalid("bad job payload".into()))?;
         crate::outbox::enqueue(&mut tx, &j.kind, &j.dedupe_key, &payload).await?;
+    }
+    let ahead = (now_ms() << 16) + AHEAD;
+    let q = tx
+        .sql("INSERT INTO change_log (id, hlc, device_id, table_name, row_id, op, data, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING");
+    for l in &body.log {
+        if PRIVATE.contains(&l.table_name.as_str()) || l.hlc > ahead {
+            continue;
+        }
+        // Always under the PC's own name, whatever it says.
+        sqlx::query(&q)
+            .bind(&l.id)
+            .bind(l.hlc)
+            .bind(&node.device_id)
+            .bind(&l.table_name)
+            .bind(&l.row_id)
+            .bind(&l.op)
+            .bind(&l.data)
+            .bind(l.user_id.as_deref())
+            .execute(&mut *tx.tx)
+            .await?;
     }
     tx.commit().await?;
     if body.tables.contains_key("stock_movements") {
@@ -922,6 +977,8 @@ pub struct Report {
     pub mrn_left: i64,
     #[serde(default)]
     pub modules: Option<String>,
+    #[serde(skip)]
+    pub licence: Option<crate::licence::Signed>,
 }
 
 /// PC: one sync round. Send this PC's changes, take the cloud's, and top up the reserved MRNs. Progress is saved
@@ -972,7 +1029,7 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
         if jobs.is_empty() {
             break;
         }
-        link.push(&PushBody { schema: schema_version(), tables: BTreeMap::new(), jobs: jobs.clone() }).await?;
+        link.push(&PushBody { schema: schema_version(), tables: BTreeMap::new(), jobs: jobs.clone(), log: vec![] }).await?;
         for j in &jobs {
             sqlx::query(&db.sql("UPDATE outbox SET status = 'done', done_at = ?, last_error = 'handed to ClinicFlow online' WHERE id = ?"))
                 .bind(now_ms())
@@ -981,6 +1038,22 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
                 .await?;
         }
         report.jobs += jobs.len() as i64;
+    }
+    // Who did what, for the Activity page online. Again from two minutes back: a slow save writes an older clock value.
+    let told: i64 = state(db, LOG_CURSOR).await?.and_then(|s| s.parse().ok()).unwrap_or(0);
+    let mut after = (told - OVERLAP).max(0);
+    loop {
+        let log = log_after(db, after).await?;
+        let Some(last) = log.last().map(|l| l.hlc) else { break };
+        let full = log.len() as i64 >= PAGE;
+        if last > told || full {
+            link.push(&PushBody { schema: schema_version(), log, ..Default::default() }).await?;
+            set_state(db, LOG_CURSOR, &told.max(last).to_string()).await?;
+        }
+        after = last;
+        if !full {
+            break;
+        }
     }
     set_state(db, "push.at", &now_ms().to_string()).await?;
 
@@ -991,6 +1064,7 @@ pub async fn round<L: Link>(db: &Db, link: &L) -> Result<Report> {
     for _ in 0..10_000 {
         let reply = link.pull(&PullBody { schema: schema_version(), everything, cursors: ask.clone() }).await?;
         report.modules = reply.modules.clone().or(report.modules);
+        report.licence = reply.licence.clone().or(report.licence);
         let mut tx = db.begin().await?;
         for (name, rows) in &reply.tables {
             if let Some(t) = tables.get(name) {
