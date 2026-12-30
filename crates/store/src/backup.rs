@@ -530,7 +530,7 @@ pub async fn notice(db: &Db) -> Result<Option<String>> {
         return Ok(Some(format!("The last backup was not made: {e} An admin can look in Settings, This PC.")));
     }
     let old = p.last_at.is_some_and(|at| now_ms() - at > 7 * 86_400_000);
-    Ok(old.then(|| "No backup for more than a week. An admin can make one in Settings, Backup.".into()))
+    Ok(old.then(|| "No backup for more than a week. An admin can make one in Settings, This PC.".into()))
 }
 
 #[cfg(test)]
