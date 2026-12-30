@@ -15,6 +15,8 @@
   --fs:14px; --fs-s:12.5px; --ctl:36px; --row:48px; --pad:20px;
 }
 *{box-sizing:border-box}
+/* A layout rule must not bring back what the page hides. */
+[hidden]{display:none!important}
 html,body{margin:0;height:100%}
 body{font:16px/1.4 var(--font);color:var(--ink);background:var(--base);-webkit-font-smoothing:antialiased;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -955,7 +957,7 @@ details>summary{cursor:pointer}
 .rules{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:center}.rules .input{width:120px;text-align:right}.rules .sub{color:var(--muted);font-size:var(--fs-s)}
 .who-row .t{font-family:var(--mono);min-width:110px;text-align:right}
 .mday{cursor:pointer;font-family:inherit;font-size:inherit}i.mday{cursor:default}
-.nav[hidden]{display:none!important}
+
 .att-form{display:grid;gap:16px}.att-form p{margin:6px 0 0}.att-form input[type=range]{width:100%;min-height:var(--ctl);accent-color:var(--blue)}
 .plain{border:0;background:none;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}.plain:hover strong{text-decoration:underline}
 .opt .input{width:130px}.sheet-body.decide{flex:none;border-top:1px solid var(--line);max-height:60%}.set-two.shifts{align-items:start}
